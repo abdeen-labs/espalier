@@ -101,6 +101,12 @@ struct HomeScreen: View {
             },
             menu: { key in
                 HomeContextMenu.content(key, context: context)
+            },
+            dismiss: { key in
+                context.app.dismissWork(key)
+            },
+            showDismissed: { id in
+                context.app.showDismissedWork(of: id)
             }
         )
     }
@@ -265,9 +271,9 @@ enum HomeSteps {
     }
 }
 
-/// A piece of work's context menu on Home: Pin or Unpin Repository, the
-/// repository popover's menu for its repository, and for a linked worktree
-/// the worktree's menu.
+/// A piece of work's context menu on Home: Dismiss for one that needs the
+/// user, Pin or Unpin Repository, the repository popover's menu for its
+/// repository, and for a linked worktree the worktree's menu.
 @MainActor
 enum HomeContextMenu {
     @MenuBuilder
@@ -275,6 +281,11 @@ enum HomeContextMenu {
         let app = context.app
         let id = key.repositoryID
         let isPinned = app.worktreeActivity.pinnedRepositoryIDs.contains(id)
+        if app.board.needsYou.contains(where: { $0.id == key }) {
+            MenuAction("Dismiss") {
+                app.dismissWork(key)
+            }
+        }
         MenuAction(isPinned ? "Unpin Repository" : "Pin Repository") {
             if isPinned {
                 app.worktreeActivity.unpin(id)

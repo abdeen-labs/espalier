@@ -32,6 +32,7 @@ private struct Builder {
     var lastChanged: [WorktreeKey: Date] = [:]
     var open: WorktreeKey?
     var pinned: [RepositoryID] = []
+    var dismissed: [WorktreeKey: Set<NeedsYouReason>] = [:]
 
     /// Adds a repository titled `title` whose worktree is `kind`, with its
     /// latest activity `activityAt` (none when nil), and returns its key.
@@ -67,6 +68,7 @@ private struct Builder {
             lastChanged: lastChanged,
             openWorktree: open,
             pinned: pinned,
+            dismissed: dismissed,
             now: now
         ))
     }
@@ -197,6 +199,22 @@ struct WorkBoardTests {
 
         #expect(board.unseenNeedsYouCount == 1)
         #expect(board.pushAll.map(\.title) == ["delta", "golf"])
+    }
+
+    @Test("dismissed work leaves Needs You and the shelf, and its repository is quiet and says so")
+    func dismissed() {
+        var builder = Builder()
+        builder.add("alpha", .needsYou)
+        let bravo = builder.add("bravo", .needsYou)
+        builder.add("charlie", .quiet)
+        builder.dismissed[bravo] = [.uncommittedChanges]
+
+        let board = builder.board()
+
+        #expect(board.needsYou.map(\.title) == ["alpha"])
+        #expect(board.quietRepositories.map(\.title) == ["bravo", "charlie"])
+        #expect(board.quietRepositories.map(\.isDismissed) == [true, false])
+        #expect(builder.shelf(.needsYou).work.map(\.title) == ["alpha"])
     }
 
     @Test("the shelf has the work that needs the user or is in progress, and the open worktree even when it's quiet, under either arrangement", arguments: [

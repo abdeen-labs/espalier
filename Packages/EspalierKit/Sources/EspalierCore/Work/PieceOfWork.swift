@@ -152,6 +152,9 @@ public struct PieceOfWork: Sendable, Equatable, Identifiable {
     public let latestActivity: Date?
     /// The reasons it needs the user, among those that count.
     public let reasons: Set<NeedsYouReason>
+    /// Whether the user dismissed it on Home with every reason it has now
+    /// (`WorkInputs.dismissed`): it's quiet where it would need the user.
+    public let isDismissed: Bool
     public let phase: WorkPhase
     /// The first of its reasons that count; nil without one.
     public let headline: WorkHeadline?
@@ -225,6 +228,8 @@ public struct WorkInputs: Sendable {
     public var openWorktree: WorktreeKey?
     /// `WorktreeActivityModel.pinnedRepositoryIDs`.
     public var pinned: [RepositoryID]
+    /// `WorktreeActivityModel.dismissed`.
+    public var dismissed: [WorktreeKey: Set<NeedsYouReason>]
     public var settings: WorkSettings
     /// The time the phases are told at.
     public var now: Date
@@ -238,6 +243,7 @@ public struct WorkInputs: Sendable {
         unpushedCommits: [WorktreeKey: UnpushedCommits] = [:],
         openWorktree: WorktreeKey? = nil,
         pinned: [RepositoryID] = [],
+        dismissed: [WorktreeKey: Set<NeedsYouReason>] = [:],
         settings: WorkSettings = WorkSettings(),
         now: Date
     ) {
@@ -249,6 +255,7 @@ public struct WorkInputs: Sendable {
         self.unpushedCommits = unpushedCommits
         self.openWorktree = openWorktree
         self.pinned = pinned
+        self.dismissed = dismissed
         self.settings = settings
         self.now = now
     }
@@ -266,12 +273,15 @@ public struct WorkInputs: Sendable {
 ///   for changes; a branch whose merged pull request's head is its tip,
 ///   with no changed files (the default branch never has a merged one);
 ///   and a branch with an upstream and no pull request.
-/// - **Phase**, with `R` the reasons that count: Needs You when `R` has a
+/// - **Dismissed**: `R`, the reasons that count, isn't empty and every one
+///   is among those the worktree was dismissed with (`WorkInputs.dismissed`).
+/// - **Phase**: for work that isn't dismissed, Needs You when `R` has a
 ///   stopped operation, pull request attention, or a merged branch; else
 ///   In Progress (changing now) when `R` isn't empty and it changed less
 ///   than `PieceOfWork.changingNowInterval` before `now`; else Needs You
-///   when `R` isn't empty; else In Progress (waiting on checks) when its
-///   pull request is open with checks pending; else Quiet.
+///   when `R` isn't empty. Else, and for dismissed work, In Progress
+///   (waiting on checks) when its pull request is open with checks
+///   pending; else Quiet.
 /// - **Headline**: the first of `R` in `WorkHeadline`'s order.
 /// - **Unseen and latest activity**: as `WorktreeActivity` tells them, among
 ///   the kinds of activity that count.
@@ -299,6 +309,7 @@ public func makePiecesOfWork(_ inputs: WorkInputs) -> [PieceOfWork] {
             let indicator = facts.indicator
             let lastChanged = inputs.lastChanged[key]
             let reasons = allReasons(facts).intersection(inputs.settings.needsYouReasons)
+            let isDismissed = !reasons.isEmpty && inputs.dismissed[key].map(reasons.isSubset(of:)) == true
             let activity = inputs.activity[key]
             let isOpen = key == inputs.openWorktree
             work.append(PieceOfWork(
@@ -324,7 +335,8 @@ public func makePiecesOfWork(_ inputs: WorkInputs) -> [PieceOfWork] {
                 lastChanged: lastChanged,
                 latestActivity: activity?.latest(among: kinds),
                 reasons: reasons,
-                phase: phase(reasons, facts: facts, lastChanged: lastChanged, now: inputs.now),
+                isDismissed: isDismissed,
+                phase: phase(isDismissed ? [] : reasons, facts: facts, lastChanged: lastChanged, now: inputs.now),
                 headline: headline(reasons, facts: facts),
                 isPinned: pinned.contains(record.id)
             ))

@@ -30,9 +30,12 @@ private let logger = Log.logger(category: "worktree-activity")
 ///   while it's open, and when it's left. Activity later than that is
 ///   unseen.
 /// - **Pins.** In the order they were pinned.
+/// - **Dismissals.** A worktree dismissed on Home keeps the reasons it
+///   needed the user for then (`dismissed`), until its files, its HEAD, or
+///   its pull request change, or the user shows it again.
 ///
 /// Removing a repository drops its pin, activity, and snapshots. All of it
-/// is saved in `worktree-activity.json`: a pin at once, the rest
+/// is saved in `worktree-activity.json`: a pin or a dismissal at once, the rest
 /// `saveDelay` after the first change not yet saved (while
 /// `BackgroundServices.worktreeActivityAutosave` is among the
 /// environment's services), and whatever is left on `flush()`,
@@ -50,6 +53,10 @@ public final class WorktreeActivityModel {
 
     /// The pinned repositories, in the order they were pinned.
     public private(set) var pinnedRepositoryIDs: [RepositoryID] = []
+
+    /// The worktrees dismissed on Home, each with the reasons it needed the
+    /// user for when it was (`PieceOfWork.isDismissed`).
+    public private(set) var dismissed: [WorktreeKey: Set<NeedsYouReason>] = [:]
 
     /// The open worktree: the selected repository's, where its record
     /// points. Nothing in it is unseen.
@@ -260,6 +267,10 @@ public final class WorktreeActivityModel {
             entry.lastOpen = now
         }
         activity[key] = entry
+        // Its work changed: a dismissal ends.
+        if !kinds.isDisjoint(with: Self.kindsEndingDismissal), dismissed[key] != nil {
+            dismissed[key] = nil
+        }
         didChange()
     }
 
@@ -340,6 +351,33 @@ public final class WorktreeActivityModel {
         didChange(savingNow: true)
     }
 
+    // MARK: Dismissals
+
+    /// The kinds of activity that end a worktree's dismissal: its own work
+    /// changing. Commits arriving upstream don't.
+    static let kindsEndingDismissal: Set<WorktreeActivityKind> = [.files, .head, .pullRequest]
+
+    /// Dismisses the worktree `key` with `reasons`, the ones it needs the
+    /// user for now: it's quiet until its files, its HEAD, or its pull
+    /// request change, or it has a reason that isn't among them. Nothing
+    /// without reasons, or for a repository that isn't in the list.
+    public func dismiss(_ key: WorktreeKey, reasons: Set<NeedsYouReason>) {
+        guard isListed(key.repositoryID), !reasons.isEmpty, dismissed[key] != reasons else {
+            return
+        }
+        dismissed[key] = reasons
+        didChange(savingNow: true)
+    }
+
+    /// Ends the dismissal of the worktree `key`, if it has one.
+    public func endDismissal(of key: WorktreeKey) {
+        guard dismissed[key] != nil else {
+            return
+        }
+        dismissed[key] = nil
+        didChange(savingNow: true)
+    }
+
     // MARK: Removing
 
     /// Repository `id` left the list: drops its pin, and its worktrees'
@@ -362,6 +400,15 @@ public final class WorktreeActivityModel {
     /// Drops the activity and snapshots of the worktrees `shouldForget`
     /// picks.
     private func forget(_ shouldForget: (WorktreeKey) -> Bool) {
+        let forgottenDismissals = dismissed.keys.filter(shouldForget)
+        if !forgottenDismissals.isEmpty {
+            var remaining = dismissed
+            for key in forgottenDismissals {
+                remaining[key] = nil
+            }
+            dismissed = remaining
+            didChange()
+        }
         let forgottenActivity = activity.keys.filter(shouldForget)
         let forgottenSnapshots = snapshots.keys.filter(shouldForget)
         let forgottenTimes = lastChanged.keys.filter(shouldForget)
@@ -424,11 +471,16 @@ public final class WorktreeActivityModel {
         var activity: [WorktreeKey: WorktreeActivity] = [:]
         var snapshots: [WorktreeKey: WorktreeStatusSnapshot] = [:]
         var commits: [WorktreeKey: UnpushedCommits] = [:]
+        var dismissed: [WorktreeKey: Set<NeedsYouReason>] = [:]
         for worktree in document.worktrees where listed.contains(worktree.repositoryID) {
             let key = WorktreeKey(repositoryID: worktree.repositoryID, path: worktree.path)
             activity[key] = worktree.activity
             snapshots[key] = worktree.snapshot
             commits[key] = worktree.unpushedCommits
+            let reasons = Set((worktree.dismissedReasons ?? []).compactMap(NeedsYouReason.init(rawValue:)))
+            if !reasons.isEmpty {
+                dismissed[key] = reasons
+            }
         }
         // What the pieces of work were made of, for the repositories still
         // in the list; a missing one shows nothing of it.
@@ -453,6 +505,7 @@ public final class WorktreeActivityModel {
         lastChanged = snapshots.compactMapValues(\.lastChanged)
         changedFilesSamples = snapshots.compactMapValues { $0.changedFilesSample.isEmpty ? nil : $0.changedFilesSample }
         unpushedCommits = commits
+        self.dismissed = dismissed
         rememberedFacts = facts
         rememberedPullRequests = pullRequests
         work = document.work ?? []
@@ -470,13 +523,28 @@ public final class WorktreeActivityModel {
                 path: key.path,
                 snapshot: snapshot,
                 activity: activity[key],
-                unpushedCommits: unpushedCommits[key]
+                unpushedCommits: unpushedCommits[key],
+                dismissedReasons: storedReasons(dismissed[key])
             ))
         }
         for (key, entry) in activity where snapshots[key] == nil {
-            worktrees.append(.init(repositoryID: key.repositoryID, path: key.path, snapshot: nil, activity: entry))
+            worktrees.append(.init(
+                repositoryID: key.repositoryID,
+                path: key.path,
+                snapshot: nil,
+                activity: entry,
+                dismissedReasons: storedReasons(dismissed[key])
+            ))
+        }
+        for (key, reasons) in dismissed where snapshots[key] == nil && activity[key] == nil {
+            worktrees.append(.init(repositoryID: key.repositoryID, path: key.path, dismissedReasons: storedReasons(reasons)))
         }
         return WorktreeActivityDocument(pinnedRepositoryIDs: pinnedRepositoryIDs, worktrees: worktrees, work: work)
+    }
+
+    /// A dismissal's reasons as they're saved, in a stable order.
+    private func storedReasons(_ reasons: Set<NeedsYouReason>?) -> [String]? {
+        reasons.map { $0.map(\.rawValue).sorted() }
     }
 
     /// Something that's saved changed: it's written now, or, while saves

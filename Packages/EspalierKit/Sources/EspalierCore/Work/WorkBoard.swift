@@ -18,6 +18,9 @@ public struct QuietRepository: Sendable, Equatable, Identifiable {
     public let head: RepositoryIndicator.Head?
     /// When the latest of its worktrees last changed on disk.
     public let lastChanged: Date?
+    /// Whether one of its pieces of work is dismissed
+    /// (`PieceOfWork.isDismissed`): it isn't clean and in sync.
+    public let isDismissed: Bool
 
     public var id: RepositoryID {
         record.id
@@ -123,7 +126,8 @@ private func quietRepositories(_ work: [PieceOfWork]) -> [QuietRepository] {
                 title: first.title,
                 needsDisambiguation: first.needsDisambiguation,
                 head: current.head,
-                lastChanged: all.compactMap(\.lastChanged).max()
+                lastChanged: all.compactMap(\.lastChanged).max(),
+                isDismissed: all.contains(where: \.isDismissed)
             ),
             titleKey(first.title),
             quiet.count

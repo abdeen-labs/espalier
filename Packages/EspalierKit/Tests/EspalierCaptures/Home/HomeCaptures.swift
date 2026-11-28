@@ -123,11 +123,12 @@ struct HomeCaptureBoard {
     var lastChanged: [WorktreeKey: Date] = [:]
     var samples: [WorktreeKey: [ChangedFileSample]] = [:]
     var commits: [WorktreeKey: UnpushedCommits] = [:]
+    var dismissed: [WorktreeKey: Set<NeedsYouReason>] = [:]
     var pushKey: WorktreeKey!
     let now = Date()
 
-    /// Six headlines that need the user, three in progress, and 23 quiet
-    /// repositories, unless left out.
+    /// Six headlines that need the user, three in progress, and 25 quiet
+    /// repositories, two of them with dismissed work, unless left out.
     static func full(needsYou: Bool = true, inProgress: Bool = true) -> HomeCaptureBoard {
         var board = HomeCaptureBoard()
         let url = URL(string: "https://github.com/joe/harbor/pull/1")!
@@ -186,6 +187,11 @@ struct HomeCaptureBoard {
                 )
                 index += 1
             }
+        }
+        // Two whose changed files, left for weeks, were dismissed.
+        for (owner, name) in [("harbor-co", "tide-tables"), ("joe", "scratch")] {
+            let key = board.add(name, branch: "main", changed: 2, minutesAgo: 40000, owner: owner)
+            board.dismissed[key] = [.uncommittedChanges]
         }
         return board
     }
@@ -274,6 +280,7 @@ struct HomeCaptureBoard {
             lastChanged: lastChanged,
             changedFilesSamples: samples,
             unpushedCommits: commits,
+            dismissed: dismissed,
             now: now
         ))
         let board = makeBoard(pieces, pinned: [], isStatusOff: false)

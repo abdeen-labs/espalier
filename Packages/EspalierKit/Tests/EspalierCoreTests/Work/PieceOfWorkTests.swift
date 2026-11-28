@@ -1,7 +1,7 @@
 // The pieces of work from plain values: each Needs You reason and its
 // setting, merged and ready to clean up, the phase rules and the 10-minute
-// boundary, the headline's priority, what's unseen, and which worktrees are
-// pieces of work.
+// boundary, dismissed work, the headline's priority, what's unseen, and
+// which worktrees are pieces of work.
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
@@ -70,8 +70,12 @@ struct WorktreeCase: Sendable {
 }
 
 /// The one piece of work of a repository whose record points at a worktree
-/// that is `worktree`.
-private func piece(_ worktree: WorktreeCase, settings: WorkSettings = WorkSettings()) throws -> PieceOfWork {
+/// that is `worktree`, dismissed with `dismissed` (not dismissed when nil).
+private func piece(
+    _ worktree: WorktreeCase,
+    settings: WorkSettings = WorkSettings(),
+    dismissed: Set<NeedsYouReason>? = nil
+) throws -> PieceOfWork {
     let record = ModelFixtures.record(path: "/repositories/harbor")
     let key = WorktreeKey(repositoryID: record.id, path: record.path)
     let work = makePiecesOfWork(WorkInputs(
@@ -84,6 +88,7 @@ private func piece(_ worktree: WorktreeCase, settings: WorkSettings = WorkSettin
             pullRequest: worktree.pullRequest
         )]],
         lastChanged: worktree.changedAgo.map { [key: now.addingTimeInterval(-$0)] } ?? [:],
+        dismissed: dismissed.map { [key: $0] } ?? [:],
         settings: settings,
         now: now
     ))
@@ -186,6 +191,58 @@ struct PieceOfWorkTests {
     ])
     func phases(_ testCase: NamedCase<(WorktreeCase, WorkPhase)>) throws {
         #expect(try piece(testCase.value.0).phase == testCase.value.1)
+    }
+
+    // MARK: Dismissed
+
+    @Test("dismissed work is quiet and keeps its headline while every reason it has is one it was dismissed with")
+    func dismissed() throws {
+        let changes = WorktreeCase(status: status(changed: 2), changedAgo: 60 * 60)
+        #expect(try piece(changes).phase == .needsYou)
+
+        let work = try piece(changes, dismissed: [.uncommittedChanges])
+        #expect(work.isDismissed)
+        #expect(work.phase == .quiet)
+        #expect(work.headline == .filesChanged(2))
+
+        // Changing now, it's still dismissed.
+        #expect(try piece(WorktreeCase(status: status(changed: 2), changedAgo: 60), dismissed: [.uncommittedChanges]).phase == .quiet)
+        // Dismissed with more than it has now.
+        #expect(try piece(changes, dismissed: [.uncommittedChanges, .commitsToPush]).isDismissed)
+    }
+
+    @Test("a reason it wasn't dismissed with brings dismissed work back", arguments: [
+        NamedCase("commits to push", WorktreeCase(status: status(changed: 2, ahead: 1), changedAgo: 60 * 60)),
+        NamedCase("a stopped operation", WorktreeCase(status: status(changed: 2, stopped: .merge), changedAgo: 60 * 60)),
+        NamedCase(
+            "checks failing",
+            WorktreeCase(status: status(changed: 2), pullRequest: .open(openPullRequest(checks: .failing)), changedAgo: 60 * 60)
+        ),
+    ])
+    func dismissedWithOtherReasons(_ testCase: NamedCase<WorktreeCase>) throws {
+        let work = try piece(testCase.value, dismissed: [.uncommittedChanges])
+        #expect(!work.isDismissed)
+        #expect(work.phase == .needsYou)
+    }
+
+    @Test("a reason that counts again after its setting was off brings dismissed work back, and work with no reasons isn't dismissed")
+    func dismissedAndSettings() throws {
+        let behind = WorktreeCase(status: status(changed: 2, ahead: 0, behind: 3), changedAgo: 60 * 60)
+        #expect(try piece(behind, dismissed: [.uncommittedChanges]).isDismissed)
+        #expect(try !piece(behind, settings: everyReason, dismissed: [.uncommittedChanges]).isDismissed)
+
+        let clean = try piece(WorktreeCase(status: status()), dismissed: [.uncommittedChanges])
+        #expect(!clean.isDismissed)
+        #expect(clean.phase == .quiet)
+    }
+
+    @Test("dismissed work whose pull request's checks are running is in progress")
+    func dismissedWaitingOnChecks() throws {
+        let work = try piece(
+            WorktreeCase(status: status(changed: 1), pullRequest: .open(openPullRequest(checks: .pending)), changedAgo: 60 * 60),
+            dismissed: [.uncommittedChanges]
+        )
+        #expect(work.phase == .inProgress(.waitingOnChecks(pullRequest: 7)))
     }
 
     // MARK: Headline

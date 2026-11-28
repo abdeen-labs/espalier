@@ -29,6 +29,10 @@ struct HomeViewActions {
     var turnOnStatus: () -> Void = {}
     /// A piece of work's context menu.
     var menu: (WorktreeKey) -> MenuContent = { _ in MenuContent() }
+    /// Dismisses a card: its work is quiet until it changes.
+    var dismiss: (WorktreeKey) -> Void = { _ in }
+    /// Shows a quiet repository's dismissed work in Needs You again.
+    var showDismissed: (RepositoryID) -> Void = { _ in }
 }
 
 /// Home's screen, from values.
@@ -73,7 +77,12 @@ struct HomeView: View {
                         .transition(motion.animates ? .opacity : .identity)
                 }
                 if !content.quiet.isEmpty {
-                    HomeQuietSection(content: content, isOpen: $isQuietOpen, openRepository: actions.openRepository)
+                    HomeQuietSection(
+                        content: content,
+                        isOpen: $isQuietOpen,
+                        openRepository: actions.openRepository,
+                        showDismissed: actions.showDismissed
+                    )
                         .transition(motion.animates ? .opacity : .identity)
                 }
             }
@@ -593,6 +602,9 @@ extension Metrics {
         public static let markSize: CGFloat = 14
         /// The dot of unseen work.
         public static let unseenDot: CGFloat = 8
+        /// A card's Dismiss button, and its symbol.
+        public static let dismissSize: CGFloat = 20
+        public static let dismissSymbolSize: CGFloat = 10
         /// A row of In Progress.
         public static let progressRowHeight: CGFloat = 40
         /// Inside In Progress's card.

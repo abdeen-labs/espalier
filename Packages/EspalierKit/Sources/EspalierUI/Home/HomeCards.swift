@@ -1,7 +1,8 @@
-// Home's pieces: a card of Needs You (its head, headline with its time,
-// peek, and the next step beside the pending counts), the same as a plain
-// row where the theme draws plainly, In Progress's rows, and the Quiet line
-// that opens into the quiet repositories, a group for each owner.
+// Home's pieces: a card of Needs You (its head with Dismiss, headline with
+// its time, peek, and the next step beside the pending counts), the same as
+// a plain row where the theme draws plainly, In Progress's rows, and the
+// Quiet line that opens into the quiet repositories, a group for each
+// owner, the ones with dismissed work saying so.
 
 import EspalierCore
 import EspalierSupport
@@ -30,6 +31,9 @@ struct HomeCardView: View {
                 Spacer(minLength: Metrics.insetSmall)
                 if card.isUnseen {
                     HomeUnseenDot()
+                }
+                HomeDismissButton {
+                    actions.dismiss(card.id)
                 }
             }
             HomeHeadlineLine(card: card)
@@ -121,6 +125,9 @@ struct HomeCardRow: View {
             HomePendingCounts(card: card)
             HomeStepButton(card: card, takeStep: actions.takeStep)
                 .controlSize(.small)
+            HomeDismissButton {
+                actions.dismiss(card.id)
+            }
         }
         .padding(.vertical, Metrics.Home.plainRowPadding)
         .selectableRow(isSelected: card.isFocused)
@@ -212,6 +219,25 @@ struct HomeUnseenDot: View {
             .frame(width: Metrics.Home.unseenDot, height: Metrics.Home.unseenDot)
             .tooltip("Changed since you last looked")
             .accessibilityLabel("Changed since you last looked")
+    }
+}
+
+/// A card's Dismiss: a small cross in tertiary text. The work is quiet
+/// until it changes.
+struct HomeDismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "xmark")
+                .font(.system(size: Metrics.Home.dismissSymbolSize, weight: .semibold))
+                .foregroundStyle(.text3)
+                .frame(width: Metrics.Home.dismissSize, height: Metrics.Home.dismissSize)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.bare(.circle))
+        .tooltip("Dismiss until it changes")
+        .accessibilityLabel("Dismiss")
     }
 }
 
@@ -543,12 +569,14 @@ struct HomeProgressRowView: View {
 // MARK: - Quiet
 
 /// The Quiet line: the chevron, "Quiet", how many repositories are clean
-/// and in sync, and their names trailing off; open, the repositories in
-/// groups, one for each owner (`HomeQuietGroups`).
+/// and in sync and how many are dismissed, and their names trailing off;
+/// open, the repositories in groups, one for each owner
+/// (`HomeQuietGroups`).
 struct HomeQuietSection: View {
     let content: HomeContent
     @Binding var isOpen: Bool
     let openRepository: (RepositoryID) -> Void
+    var showDismissed: (RepositoryID) -> Void = { _ in }
     @Environment(\.numberFormat) private var numberFormat
     @Environment(\.motion) private var motion
 
@@ -574,7 +602,7 @@ struct HomeQuietSection: View {
                         .lineLimit(1)
                         .layoutPriority(1)
                         .contentTransition(motion.animates ? .numericText() : .identity)
-                        .motion(Motion.kindChange, value: content.quiet.count)
+                        .motion(Motion.kindChange, value: content.quietSummary(numberFormat))
                     if !isOpen {
                         Text(content.quiet.map(\.name).joined(separator: ", "))
                             .font(Typography.row)
@@ -592,7 +620,7 @@ struct HomeQuietSection: View {
             .accessibilityValue(isOpen ? "Open" : "Closed")
             .padding(.horizontal, Metrics.Home.labelInset)
             if isOpen {
-                HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository)
+                HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository, showDismissed: showDismissed)
                     .transition(motion.animates ? .opacity : .identity)
             }
         }
@@ -612,6 +640,7 @@ extension HomeQuietRepository {
 struct HomeQuietGroups: View {
     let groups: [HomeQuietGroup]
     let openRepository: (RepositoryID) -> Void
+    var showDismissed: (RepositoryID) -> Void = { _ in }
     @Environment(\.scheduler) private var scheduler
     @Environment(\.motion) private var motion
 
@@ -621,7 +650,7 @@ struct HomeQuietGroups: View {
             let now = scheduler.now
             HomeColumns(spacing: Metrics.Home.cardSpacing) {
                 ForEach(groups) { group in
-                    HomeQuietGroupView(group: group, now: now, openRepository: openRepository)
+                    HomeQuietGroupView(group: group, now: now, openRepository: openRepository, showDismissed: showDismissed)
                         .transition(motion.animates ? .opacity : .identity)
                 }
             }
@@ -636,6 +665,7 @@ struct HomeQuietGroupView: View {
     let group: HomeQuietGroup
     let now: Date
     let openRepository: (RepositoryID) -> Void
+    var showDismissed: (RepositoryID) -> Void = { _ in }
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
@@ -677,6 +707,8 @@ struct HomeQuietGroupView: View {
             ForEach(group.repositories) { repository in
                 HomeQuietRow(repository: repository, now: now) {
                     openRepository(repository.id)
+                } showDismissed: {
+                    showDismissed(repository.id)
                 }
             }
         }
@@ -685,11 +717,13 @@ struct HomeQuietGroupView: View {
 
 /// A quiet repository: its title, its folder where its group has another
 /// of that title, its branch when it's off its default branch, and when it
-/// last changed at the trailing edge. A click opens it.
+/// last changed at the trailing edge, or "Dismissed" for one with dismissed
+/// work, whose context menu shows it in Needs You again. A click opens it.
 struct HomeQuietRow: View {
     let repository: HomeQuietRepository
     let now: Date
     let open: () -> Void
+    var showDismissed: () -> Void = {}
     @State private var isHovered = false
     @Environment(\.dateTimeFormatting) private var formatting
     @Environment(\.timeZone) private var timeZone
@@ -715,7 +749,13 @@ struct HomeQuietRow: View {
                     HomeBranchView(branch: branch, size: .small)
                 }
                 Spacer(minLength: Metrics.insetSmall)
-                if let lastChanged = repository.lastChanged {
+                if repository.isDismissed {
+                    Text("Dismissed")
+                        .font(Typography.secondary)
+                        .foregroundStyle(.text3)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else if let lastChanged = repository.lastChanged {
                     Text(RelativeTime.describe(lastChanged, now: now, formatting: formatting, timeZone: timeZone))
                         .font(Typography.secondary)
                         .foregroundStyle(.text3)
@@ -735,6 +775,26 @@ struct HomeQuietRow: View {
         }
         .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
         .onHover { isHovered = $0 }
+        .modifier(DismissedWorkMenu(isDismissed: repository.isDismissed, show: showDismissed))
+    }
+}
+
+/// The context menu of a quiet repository with dismissed work: Show in
+/// Needs You.
+private struct DismissedWorkMenu: ViewModifier {
+    let isDismissed: Bool
+    let show: () -> Void
+
+    func body(content: Content) -> some View {
+        if isDismissed {
+            content.contextMenuCard {
+                MenuAction("Show in Needs You") {
+                    show()
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

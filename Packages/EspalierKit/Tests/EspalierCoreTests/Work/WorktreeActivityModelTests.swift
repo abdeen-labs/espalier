@@ -398,6 +398,109 @@ struct WorktreeActivityModelTests {
         await app.idle()
     }
 
+    // MARK: Dismissals
+
+    /// A loaded app with a listed repository on `main` with two changed
+    /// files, whose status has been told once.
+    private func appWithChanges(_ harness: AppHarness) async -> (AppModel, WorktreeKey) {
+        let app = await harness.loadedApp()
+        let record = RepositoryRecord(path: "/repositories/harbor")
+        app.insertRecord(record)
+        app.setIndicator(RepositoryIndicator(head: .branch(name: "main"), aheadBehind: nil, changedFilesCount: 2), for: record.id)
+        app.worktreeActivity.recordStatus(
+            WorktreeStatusSnapshot(tip: "abc", branch: "main", changedFiles: "files", lastChanged: harness.scheduler.now.addingTimeInterval(-60 * 60)),
+            forWorktreeAt: record.path,
+            of: record.id
+        )
+        return (app, WorktreeKey(repositoryID: record.id, path: record.path))
+    }
+
+    @Test("dismissing work takes it out of Needs You with the reasons it has, and showing it again brings it back")
+    func dismissing() async throws {
+        let harness = try AppHarness()
+        let (app, key) = await appWithChanges(harness)
+        #expect(app.board.needsYou.map(\.id) == [key])
+
+        app.dismissWork(key)
+        #expect(app.worktreeActivity.dismissed == [key: [.uncommittedChanges]])
+        #expect(app.board.needsYou.isEmpty)
+        #expect(app.board.quietRepositories.map(\.isDismissed) == [true])
+
+        // Work that isn't on the board, and a repository that isn't in the
+        // list, dismiss nothing.
+        app.dismissWork(WorktreeKey(repositoryID: key.repositoryID, path: "/repositories/elsewhere"))
+        app.worktreeActivity.dismiss(WorktreeKey(repositoryID: RepositoryID(), path: "/somewhere"), reasons: [.commitsToPush])
+        #expect(app.worktreeActivity.dismissed == [key: [.uncommittedChanges]])
+
+        app.showDismissedWork(of: key.repositoryID)
+        #expect(app.worktreeActivity.dismissed.isEmpty)
+        #expect(app.board.needsYou.map(\.id) == [key])
+        await app.idle()
+    }
+
+    @Test("its files, its HEAD, or its pull request changing ends a dismissal; commits arriving upstream don't", arguments: [
+        NamedCase("files", (WorktreeActivityKind.files, true)),
+        NamedCase("head", (.head, true)),
+        NamedCase("pull request", (.pullRequest, true)),
+        NamedCase("server", (.server, false)),
+    ])
+    func activityEndsADismissal(_ testCase: NamedCase<(WorktreeActivityKind, Bool)>) async throws {
+        let harness = try AppHarness()
+        let (app, key) = await appWithChanges(harness)
+        app.dismissWork(key)
+
+        app.worktreeActivity.recordActivity(testCase.value.0, forWorktreeAt: key.path, of: key.repositoryID)
+
+        #expect(app.worktreeActivity.dismissed.isEmpty == testCase.value.1)
+        #expect(app.board.needsYou.map(\.id) == (testCase.value.1 ? [key] : []))
+        await app.idle()
+    }
+
+    @Test("a status that finds the changed files changed ends a dismissal, and one that finds nothing new doesn't")
+    func statusEndsADismissal() async throws {
+        let harness = try AppHarness()
+        let (app, key) = await appWithChanges(harness)
+        app.dismissWork(key)
+        let lastChanged = harness.scheduler.now.addingTimeInterval(-60 * 60)
+
+        app.worktreeActivity.recordStatus(
+            WorktreeStatusSnapshot(tip: "abc", branch: "main", changedFiles: "files", lastChanged: lastChanged),
+            forWorktreeAt: key.path,
+            of: key.repositoryID
+        )
+        #expect(app.worktreeActivity.dismissed[key] != nil)
+
+        app.worktreeActivity.recordStatus(
+            WorktreeStatusSnapshot(tip: "abc", branch: "main", changedFiles: "other files", lastChanged: lastChanged),
+            forWorktreeAt: key.path,
+            of: key.repositoryID
+        )
+        #expect(app.worktreeActivity.dismissed.isEmpty)
+        await app.idle()
+    }
+
+    @Test("a dismissal is saved at once, kept between launches, and gone with its worktree")
+    func dismissalsAreKept() async throws {
+        let harness = try AppHarness(backgroundServices: [.worktreeActivityAutosave])
+        let first = await harness.loadedApp()
+        let model = try await add(try await committedRepository(), to: first)
+        await status(model)
+        let file = harness.environment.directories.worktreeActivity.path(percentEncoded: false)
+
+        // No time passes.
+        first.worktreeActivity.dismiss(key(model), reasons: [.uncommittedChanges, .commitsToPush])
+        try await waitUntilFileExists(atPath: file)
+        #expect(try savedState(harness).worktrees.map(\.dismissedReasons) == [["commits-to-push", "uncommitted-changes"]])
+        await first.prepareForTermination()
+
+        let app = await harness.loadedApp()
+        #expect(app.worktreeActivity.dismissed == [key(model): [.uncommittedChanges, .commitsToPush]])
+
+        app.worktreeActivity.forgetWorktrees(of: model.id, except: [])
+        #expect(app.worktreeActivity.dismissed.isEmpty)
+        await app.idle()
+    }
+
     // MARK: Pins
 
     @Test("pins keep the order they were pinned in, between launches too")

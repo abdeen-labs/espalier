@@ -117,6 +117,23 @@ extension AppModel {
         makeShelf(piecesOfWork, pinned: worktreeActivity.pinnedRepositoryIDs, arrangement: preferences.repositoryArrangement)
     }
 
+    /// Dismisses the piece of work `key` on Home with the reasons it needs
+    /// the user for now (`WorktreeActivityModel.dismiss`).
+    public func dismissWork(_ key: WorktreeKey) {
+        guard let piece = piecesOfWork.first(where: { $0.id == key }) else {
+            return
+        }
+        worktreeActivity.dismiss(key, reasons: piece.reasons)
+    }
+
+    /// Ends the dismissals of repository `id`'s pieces of work: they show
+    /// in Needs You again.
+    public func showDismissedWork(of id: RepositoryID) {
+        for key in worktreeActivity.dismissed.keys where key.repositoryID == id {
+            worktreeActivity.endDismissal(of: key)
+        }
+    }
+
     /// The pieces of work's inputs, from the live state at `now`.
     func workInputs(now: Date) -> WorkInputs {
         var worktrees: [RepositoryID: [WorktreeFacts]] = [:]
@@ -132,6 +149,7 @@ extension AppModel {
             unpushedCommits: worktreeActivity.unpushedCommits,
             openWorktree: worktreeActivity.openWorktree,
             pinned: worktreeActivity.pinnedRepositoryIDs,
+            dismissed: worktreeActivity.dismissed,
             settings: preferences.workSettings,
             now: now
         )

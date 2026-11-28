@@ -1,7 +1,7 @@
 // What Home shows, as values: the heading's counts, a card for each piece of
 // work that needs the user (its head, headline, peek, next step, and pending
-// counts), a row for each one in progress, and the quiet repositories, which
-// it groups by owner. Built
+// counts), a row for each one in progress, and the quiet repositories (the
+// clean ones and those with dismissed work), which it groups by owner. Built
 // from the board (`AppModel.board`) and what Home is running, so captures
 // and tests draw and check Home from values. Also where each next step
 // goes, and how the arrow keys move the focus between cards.
@@ -25,8 +25,8 @@ struct HomeContent: Equatable {
     var cards: [HomeCard] = []
     /// The pieces of work in progress, in the board's order.
     var inProgress: [HomeProgressRow] = []
-    /// The repositories that are clean and in sync, by title; those whose
-    /// status hasn't loaded aren't among them yet.
+    /// The repositories that are clean and in sync or have dismissed work,
+    /// by title; those whose status hasn't loaded aren't among them yet.
     var quiet: [HomeQuietRepository] = []
     /// How many cards changed since the user last looked.
     var unseenCount = 0
@@ -126,7 +126,7 @@ struct HomeProgressRow: Equatable, Identifiable {
     var phase: WorkPhase.InProgress
 }
 
-/// A repository that's clean and in sync.
+/// A repository that's clean and in sync, or whose work is dismissed.
 struct HomeQuietRepository: Equatable, Identifiable {
     let id: RepositoryID
     var title: String
@@ -143,6 +143,8 @@ struct HomeQuietRepository: Equatable, Identifiable {
     var branch: HomeBranchLabel?
     /// When it last changed on disk.
     var lastChanged: Date?
+    /// It has dismissed work: it says so in place of the time.
+    var isDismissed = false
 }
 
 /// The quiet repositories of one owner, or in one folder.
@@ -256,7 +258,8 @@ extension HomeContent {
                 owner: owner(repository.record, repository.needsDisambiguation),
                 group: RepositoryRowContent.disambiguation(for: repository.record),
                 branch: quietBranch(repository, isDefault: isDefaultBranch, color: branchColor),
-                lastChanged: repository.lastChanged
+                lastChanged: repository.lastChanged,
+                isDismissed: repository.isDismissed
             )
         }
         // Two of one title in one group (one GitHub repository in two
@@ -433,8 +436,9 @@ extension HomeContent {
     /// What's true under the title: how many changed since the user last
     /// looked, how many are in progress, and that Espalier is looking in
     /// the watched folders for repositories, or else how many repositories
-    /// are still being checked; with none of these and nothing that needs
-    /// the user, that everything is clean. Nil with nothing to say.
+    /// are still being checked; with none of these, nothing that needs
+    /// the user, and nothing dismissed, that everything is clean. Nil with
+    /// nothing to say.
     func summary(_ format: NumberFormat) -> String? {
         var sentences: [String] = []
         if unseenCount > 0 {
@@ -449,17 +453,25 @@ extension HomeContent {
             sentences.append("Looking for repositories…")
         } else if checkingCount > 0 {
             sentences.append(checkingCount == 1 ? "Checking 1 repository…" : "Checking \(formatCount(checkingCount, format)) repositories…")
-        } else if cards.isEmpty, inProgress.isEmpty {
+        } else if cards.isEmpty, inProgress.isEmpty, !quiet.contains(where: \.isDismissed) {
             sentences.append("Everything is clean and in sync.")
         }
         return sentences.isEmpty ? nil : sentences.joined(separator: " ")
     }
 
-    /// "23 repositories are clean and in sync".
+    /// "23 repositories are clean and in sync", with ", 2 dismissed" when
+    /// some have dismissed work; "2 repositories are dismissed" when all
+    /// have.
     func quietSummary(_ format: NumberFormat) -> String {
-        quiet.count == 1
+        let dismissed = quiet.count(where: \.isDismissed)
+        let clean = quiet.count - dismissed
+        guard clean > 0 else {
+            return dismissed == 1 ? "1 repository is dismissed" : "\(formatCount(dismissed, format)) repositories are dismissed"
+        }
+        let sentence = clean == 1
             ? "1 repository is clean and in sync"
-            : "\(formatCount(quiet.count, format)) repositories are clean and in sync"
+            : "\(formatCount(clean, format)) repositories are clean and in sync"
+        return dismissed > 0 ? "\(sentence), \(formatCount(dismissed, format)) dismissed" : sentence
     }
 
     /// The quiet repositories by group: the groups by name, ignoring case,

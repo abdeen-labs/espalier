@@ -46,6 +46,9 @@ struct WorktreeActivityDocument: Codable, Sendable, Equatable {
         var activity: WorktreeActivity?
         /// The commits it had to push.
         var unpushedCommits: UnpushedCommits?
+        /// The reasons it was dismissed with on Home, by their raw values
+        /// (`WorktreeActivityModel.dismissed`); nil when it isn't.
+        var dismissedReasons: [String]?
     }
 
     /// What one repository's pieces of work were made of: its worktrees
