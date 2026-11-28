@@ -54,11 +54,21 @@ nonisolated public struct ChangesThemeStyle: Sendable, Equatable {
         case rows
     }
 
+    /// What goes into the commit, under the header's title ("All in the
+    /// commit").
+    public enum Included: Sendable, Equatable {
+        /// On a pill of the accent's tint.
+        case pill
+        /// As text in the accent.
+        case text
+    }
+
     public var statusBadge: StatusBadge
     public var panes: Panes
     public var lineCounts: LineCounts
     public var fileRows: FileRows
     public var noChanges: NoChanges
+    public var included: Included
 
     /// The current theme's.
     public static var current: ChangesThemeStyle {
@@ -71,7 +81,8 @@ nonisolated public struct ChangesThemeStyle: Sendable, Equatable {
         panes: .cards,
         lineCounts: .pills,
         fileRows: .roomy,
-        noChanges: .cards
+        noChanges: .cards,
+        included: .pill
     )
     /// Frost's.
     public static let frost = ChangesThemeStyle(
@@ -79,6 +90,7 @@ nonisolated public struct ChangesThemeStyle: Sendable, Equatable {
         panes: .hairlines,
         lineCounts: .text,
         fileRows: .compact,
-        noChanges: .rows
+        noChanges: .rows,
+        included: .text
     )
 }

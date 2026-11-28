@@ -30,7 +30,9 @@ nonisolated extension ThemeDefinition {
             line: ThemeColor.wash(.black, 0.10, .white, 0.08),
             line2: ThemeColor.wash(.black, 0.17, .white, 0.14),
             quiet: ThemeColor.surface(0xFFFFFF, 0x1C1C1E),
-            soft: ThemeColor.fill(0xEAEAEC, 0x232325),
+            // Secondary buttons are a step deeper than the quiet ones
+            // beside them.
+            soft: ThemeColor.fill(0xDDDDE0, 0x303033),
             // Quiet controls are flat pills on the field's gray; the
             // selected segment is a card raised off its track.
             quietControl: ThemeColor.fill(0xEAEAEC, 0x222224),
@@ -99,8 +101,10 @@ nonisolated private enum FrostColor {
     static let blue = ThemeColor.fixed(0x2563EB, 0x60A5FA)
     static let cyan = ThemeColor.fixed(0x0E7490, 0x22D3EE)
     static let green = ThemeColor.fixed(0x15803D, 0x4ADE80)
-    static let orange = ThemeColor.fixed(0xC2410C, 0xFB923C)
-    static let pink = ThemeColor.fixed(0xBE185D, 0xF472B6)
+    /// Orange and pink stand apart from the delete red: lighter, and 24
+    /// and 42 degrees of hue from it.
+    static let orange = ThemeColor.fixed(0xDB6A00, 0xFB923C)
+    static let pink = ThemeColor.fixed(0xD02F9B, 0xF472B6)
 
     static let toneColors = ToneColors(pink: pink, violet: violet, orange: orange, green: green, blue: blue, cyan: cyan)
 

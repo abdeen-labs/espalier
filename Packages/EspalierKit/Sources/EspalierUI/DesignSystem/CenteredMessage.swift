@@ -173,7 +173,15 @@ public struct MessageTiles: View {
         self.size = size
     }
 
+    /// The arrangement as the theme draws a message's symbol
+    /// (`ControlsThemeStyle.messageSymbol`): none where it sits on its
+    /// tile alone.
+    private var shown: Arrangement? {
+        Theme.current.style.controls.messageSymbol == .tiles ? arrangement : nil
+    }
+
     public var body: some View {
+        let arrangement = shown
         let shape = RoundedRectangle(cornerRadius: size * Metrics.PlaceTiles.radiusRatio, style: .continuous)
         ZStack {
             // The tiles behind; on a glass card, cut away under the front

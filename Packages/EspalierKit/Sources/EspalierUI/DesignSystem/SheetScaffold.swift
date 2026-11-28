@@ -36,9 +36,9 @@ extension Typography {
     /// A label above a field or a group in a sheet (12, semibold, secondary
     /// text).
     public static var fieldLabel: Font { sans(.callout, weight: .semibold) }
-    /// The welcome flow's and Get Started's headings: display type, 34
-    /// bold.
-    public static var welcomeTitle: Font { display(size: 34) }
+    /// Get Started's heading: display type, 34 bold, or the system's 20
+    /// semibold, as Home's heading is.
+    public static var welcomeTitle: Font { themedTitle(displaySize: 34, system: sans(size: 20, weight: .semibold, relativeTo: .title)) }
 }
 
 /// A sheet's header: the title and the line under it.

@@ -44,9 +44,10 @@ extension EnvironmentValues {
     /// rather than on the `field` fill: on the floating layout's backdrop,
     /// beside quiet capsules.
     @Entry public var searchFieldIsRaised = false
-    /// Whether a capsule search field sits on the sidebar's surface, which
-    /// is as light as the `field` fill: it's drawn as a wash instead.
-    @Entry public var searchFieldIsOnSidebar = false
+    /// Whether a capsule search field sits on the window's chrome (the
+    /// toolbar, the sidebar), beside quiet capsules: where it isn't raised,
+    /// it's drawn on their fill rather than on the `field` fill.
+    @Entry public var searchFieldIsOnChrome = false
 }
 
 /// A capsule search or filter field: a magnifying glass, the field, and a
@@ -67,7 +68,7 @@ public struct CapsuleSearchField: View {
     @State private var focusRequests = 0
     @Environment(\.controlSize) private var controlSize
     @Environment(\.searchFieldIsRaised) private var isRaised
-    @Environment(\.searchFieldIsOnSidebar) private var isOnSidebar
+    @Environment(\.searchFieldIsOnChrome) private var isOnChrome
     @Environment(\.motion) private var motion
 
     /// - Parameters:
@@ -131,8 +132,11 @@ public struct CapsuleSearchField: View {
                 // backdrop.
                 Color.clear
                     .surface(.quiet, elevation: .quiet)
-            } else if isOnSidebar {
-                Capsule(style: .circular).fill(Color(espalier: Palette.hover))
+            } else if isOnChrome {
+                // A flat quiet capsule, as the controls beside it on the
+                // chrome.
+                Color.clear
+                    .quietControlSurface()
             } else {
                 Capsule(style: .circular).fill(.field)
             }

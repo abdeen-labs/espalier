@@ -587,10 +587,12 @@ public struct ComposerView: View {
             if let lastCommit = content.lastCommit {
                 // Grows in after a commit over 0.22 s and leaves over 0.15
                 // s (Changes' column sets the motion). A card, or a row
-                // under a hairline.
+                // under a hairline that runs from edge to edge, as the
+                // rules between the column's other pieces do.
                 VStack(alignment: .leading, spacing: Metrics.insetSmall) {
                     if Self.isSplit {
                         Hairline()
+                            .padding(.horizontal, -Metrics.Composer.horizontalPadding)
                     }
                     LastCommitRow(lastCommit, onUndo: actions.undo)
                 }

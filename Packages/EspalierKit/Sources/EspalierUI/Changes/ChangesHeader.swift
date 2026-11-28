@@ -189,10 +189,23 @@ public struct ChangesHeader: View {
         .accessibilityValue(content.title)
     }
 
-    /// How many go into the commit, in the accent; a neutral pill while
-    /// none do. Its count rolls as checkboxes and files change it (0.2 s).
+    /// How many go into the commit, in the accent, neutral while none do:
+    /// on a pill, or as text, as the theme has it
+    /// (`ChangesThemeStyle.included`). Its count rolls as checkboxes and
+    /// files change it (0.2 s).
     private var includedPill: some View {
-        TintedPill(content.included, color: content.includedCount > 0 ? Palette.accent : Palette.text3)
+        let color = content.includedCount > 0 ? Palette.accent : Palette.text3
+        return Group {
+            switch ChangesThemeStyle.current.included {
+            case .pill:
+                TintedPill(content.included, color: color)
+            case .text:
+                Text(verbatim: content.included)
+                    .font(Typography.secondary.weight(.medium))
+                    .foregroundStyle(Color(nsColor: color))
+                    .lineLimit(1)
+            }
+        }
             .contentTransition(motion.animates ? .numericText() : .identity)
             .motion(Motion.kindChange, value: content.included)
             .accessibilityLabel(content.includedAccessibilityLabel)

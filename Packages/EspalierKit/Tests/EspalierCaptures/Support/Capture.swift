@@ -199,7 +199,7 @@ enum Capture {
             .appending(path: area, directoryHint: .isDirectory)
         let fileName = "\(name)-\(appearance.rawValue).png"
         do {
-            guard let png = image.representation(using: .png, properties: [:]) else {
+            guard let png = onCard(image, appearance: appearance).representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -207,6 +207,33 @@ enum Capture {
         } catch {
             Issue.record("Couldn't write \(area)/\(fileName): \(error)", sourceLocation: sourceLocation)
         }
+    }
+}
+
+extension Capture {
+    /// `image` over what a glass card has under it (Frost's): the card's
+    /// fill on the backdrop, as under Reduce Transparency, since an
+    /// offscreen window can't blur. So a list that leaves its background to
+    /// the card isn't drawn on nothing, and the gap the graph erases around
+    /// a node shows the card. Where the card isn't glass, `image` as it is.
+    fileprivate static func onCard(_ image: NSBitmapImageRep, appearance: CaptureAppearance) -> NSBitmapImageRep {
+        let theme = Theme.current
+        guard theme.cardIsGlass else {
+            return image
+        }
+        let bounds = CGRect(origin: .zero, size: image.size)
+        let result = bitmap(image.size)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: result)
+        appearance.appearance.performAsCurrentDrawingAppearance {
+            theme.backdrop.setFill()
+            bounds.fill()
+            theme.cardFill.setFill()
+            bounds.fill(using: .sourceOver)
+        }
+        image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        return result
     }
 }
 

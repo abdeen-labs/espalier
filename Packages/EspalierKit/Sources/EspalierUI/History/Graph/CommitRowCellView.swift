@@ -218,6 +218,34 @@ enum CommitRowParts {
         label(font: AppKitTypography.secondary, color: Palette.text3, alignment: .right)
     }
 
+    /// The width the time label needs for the widest day of the year
+    /// ("Nov 28", or "28 Nov") in `font`, measured once per font.
+    static func widestDayWidth(_ font: NSFont) -> CGFloat {
+        if let width = widestDayWidths[font] {
+            return width
+        }
+        let label = label(font: font, color: .labelColor, alignment: .right)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .gmt
+        var width: CGFloat = 0
+        for month in 1...12 {
+            // The days with the widest digits.
+            for day in [20, 28] {
+                guard let date = calendar.date(from: DateComponents(year: 2000, month: month, day: day)) else {
+                    continue
+                }
+                for pattern in ["MMM d", "d MMM"] {
+                    label.stringValue = RelativeTime.format(date, pattern: pattern, timeZone: .gmt)
+                    width = max(width, fittingWidth(label))
+                }
+            }
+        }
+        widestDayWidths[font] = width
+        return width
+    }
+
+    private static var widestDayWidths: [NSFont: CGFloat] = [:]
+
     /// The unpushed arrow: an accent arrow after the title.
     static func unpushedArrow() -> NSImageView {
         let view = NSImageView()
@@ -592,7 +620,11 @@ extension Metrics {
 
         /// The author's avatar.
         static var avatarSize: CGFloat { isRoomy ? 22 : 20 }
-        /// The time's column, its text right-aligned ("Nov 21").
-        static var timeWidth: CGFloat { isRoomy ? 52 : 44 }
+        /// The time's column, its text right-aligned ("Nov 21"): at least
+        /// 52 (44 compact), and as wide as the widest day in the time's
+        /// font.
+        static var timeWidth: CGFloat {
+            max(isRoomy ? 52 : 44, CommitRowParts.widestDayWidth(AppKitTypography.secondary))
+        }
     }
 }

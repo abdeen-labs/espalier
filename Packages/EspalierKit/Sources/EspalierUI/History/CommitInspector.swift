@@ -135,8 +135,12 @@ struct CommitInfoView: View {
                 Text(fullDate(content.committedDate))
                     .textSelection(.enabled)
                 if let committer = content.committer {
-                    address(committer.email.isEmpty ? "by \(committer.name)" : "by \(committer.name) <\(committer.email)>")
+                    address("by \(committer.name)")
                         .foregroundStyle(.text2)
+                    if !committer.email.isEmpty {
+                        address(committer.email)
+                            .foregroundStyle(.text2)
+                    }
                 }
             }
             if !content.parents.isEmpty {
@@ -163,7 +167,7 @@ struct CommitInfoView: View {
                 Hairline()
                 row("Co-Authors") {
                     ForEach(content.coAuthors, id: \.self) { coAuthor in
-                        address(coAuthor)
+                        person(coAuthor)
                     }
                 }
             }
@@ -171,7 +175,7 @@ struct CommitInfoView: View {
                 Hairline()
                 row(trailer.token) {
                     if trailer.isAddress {
-                        address(trailer.value)
+                        person(trailer.value)
                     } else {
                         Text(trailer.value)
                             .textSelection(.enabled)
@@ -308,6 +312,26 @@ struct CommitInfoView: View {
             .truncationMode(.middle)
             .textSelection(.enabled)
             .tooltip(text)
+    }
+
+    /// A person in a row's value column, which is too narrow for a name
+    /// and an address on one line: "Name <address>" as the name over the
+    /// address, anything else as it is.
+    @ViewBuilder
+    private func person(_ text: String) -> some View {
+        if let open = text.lastIndex(of: "<"), text.hasSuffix(">"), open > text.startIndex {
+            let name = text[..<open].trimmingCharacters(in: .whitespaces)
+            let email = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
+            if name.isEmpty || email.isEmpty {
+                address(text)
+            } else {
+                address(name)
+                address(email)
+                    .foregroundStyle(.text2)
+            }
+        } else {
+            address(text)
+        }
     }
 
     private func parentLink(_ parent: CommitInfoContent.Parent) -> some View {

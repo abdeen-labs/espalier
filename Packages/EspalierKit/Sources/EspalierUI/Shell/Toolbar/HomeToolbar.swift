@@ -270,7 +270,10 @@ struct JumpFieldView: View {
                 Color.clear
                     .surface(.quiet, elevation: .quiet)
             } else {
-                Capsule(style: .circular).fill(.field)
+                // A flat quiet capsule, as the controls beside it in the
+                // toolbar.
+                Color.clear
+                    .quietControlSurface()
             }
         }
         .overlay(

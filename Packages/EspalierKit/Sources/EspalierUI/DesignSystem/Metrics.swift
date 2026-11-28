@@ -235,8 +235,6 @@ public enum Metrics {
         public static let trailingPadding: CGFloat = 12
         /// The selection's inset from the list's sides.
         public static let selectionInset: CGFloat = 6
-        /// The time's column, its text right-aligned.
-        public static let timeWidth: CGFloat = 44
         /// The short ID's column (7 characters of SF Mono 11).
         public static let shortIDWidth: CGFloat = 58
         /// Below these column widths the graph's short ID, avatar, and time

@@ -1,6 +1,6 @@
 /// Controls shared across the app: checkboxes, radios, tooltips, menus, toasts,
-/// the command palette, and the titles of sheets, alerts, popovers, and
-/// empty states.
+/// the command palette, the titles of sheets, alerts, popovers, and empty
+/// states, and an empty state's symbol.
 nonisolated public struct ControlsThemeStyle: Sendable, Equatable {
     /// How checkboxes and radio marks draw.
     public enum Checkbox: Sendable, Equatable {
@@ -52,12 +52,22 @@ nonisolated public struct ControlsThemeStyle: Sendable, Equatable {
         case compact
     }
 
+    /// The symbol of a place's own state (a missing repository, no
+    /// repository selected, a clone on its way).
+    public enum MessageSymbol: Sendable, Equatable {
+        /// On its tile, two fainter tiles tilted behind it.
+        case tiles
+        /// On its tile alone, upright.
+        case tile
+    }
+
     public var checkbox: Checkbox
     public var tooltip: Tooltip
     public var menu: Menu
     public var toast: Toast
     public var titles: Titles
     public var commandPalette: CommandPalette
+    public var messageSymbol: MessageSymbol
 
     /// Default's.
     public static let `default` = ControlsThemeStyle(
@@ -66,7 +76,8 @@ nonisolated public struct ControlsThemeStyle: Sendable, Equatable {
         menu: .roomy,
         toast: .pillow,
         titles: .display,
-        commandPalette: .roomy
+        commandPalette: .roomy,
+        messageSymbol: .tiles
     )
     /// Frost's.
     public static let frost = ControlsThemeStyle(
@@ -75,6 +86,7 @@ nonisolated public struct ControlsThemeStyle: Sendable, Equatable {
         menu: .compact,
         toast: .capsule,
         titles: .system,
-        commandPalette: .compact
+        commandPalette: .compact,
+        messageSymbol: .tile
     )
 }

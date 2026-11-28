@@ -307,7 +307,7 @@ struct RepositoryKindMark: View {
 /// The changed files count, and the ahead and behind counts, with their
 /// tooltips, in the theme's way (`SidebarThemeStyle.counts`): in pills (the
 /// changed files and the ahead in the accent's tint), or as text (the
-/// changed files on the field fill, the ahead in the accent). A count that
+/// changed files in secondary text, the ahead in the accent). A count that
 /// changes while the list shows rolls to its new value over 0.2 s.
 struct RepositoryStatusIndicators: View {
     let content: RepositoryRowContent
@@ -353,11 +353,8 @@ struct RepositoryStatusIndicators: View {
             CountPill(text, color: Palette.accent)
         case .text:
             Text(verbatim: text)
-                .font(Typography.tinyCount)
+                .font(Typography.count)
                 .foregroundStyle(.text2)
-                .padding(.horizontal, Metrics.grid + 1)
-                .padding(.vertical, 1)
-                .background(Capsule(style: .circular).fill(.field))
         }
     }
 }
