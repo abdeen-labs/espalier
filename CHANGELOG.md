@@ -16,6 +16,22 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.7.6] - 2026-11-28
+
+### Added
+
+- Dismiss work on Home with the × on its card. It leaves Needs You until its files, its branch, or its pull request change, and waits in Quiet, marked Dismissed. Control-click it there and choose Show in Needs You to bring it back.
+
+### Changed
+
+- Work moves from In Progress to Needs You as soon as its changes are committed, when something is left to do, such as commits to push. It no longer waits 10 minutes after the commit.
+- In Frost, the toolbar's search field, Home's jump field, and the sidebar filter match the controls beside them, Cancel stands apart from the other buttons in a dialog, and the orange and pink branch colors no longer look like the red of Delete.
+
+### Fixed
+
+- Espalier could crash at launch when it watched many repositories.
+- In Frost, History's dates were cut short, as "Nov…". They show whole now, and Commit Info shows a name above its address instead of cutting both.
+
 ## [1.7.5] - 2026-11-28
 
 ### Added
@@ -325,7 +341,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.7.5...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...HEAD
+[1.7.6]: https://github.com/abdeen-labs/espalier/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/abdeen-labs/espalier/compare/v1.7.4...v1.7.5
 [1.7.4]: https://github.com/abdeen-labs/espalier/compare/v1.7.3...v1.7.4
 [1.7.3]: https://github.com/abdeen-labs/espalier/compare/v1.7.2...v1.7.3
