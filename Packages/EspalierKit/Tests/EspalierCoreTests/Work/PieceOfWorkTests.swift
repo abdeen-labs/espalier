@@ -176,7 +176,11 @@ struct PieceOfWorkTests {
         NamedCase("changed files, changed 10 minutes ago", (WorktreeCase(status: status(changed: 3), changedAgo: 10 * 60), .needsYou)),
         NamedCase("changed files sitting for days", (WorktreeCase(status: status(changed: 3), changedAgo: 3 * 24 * 60 * 60), .needsYou)),
         NamedCase("changed files, no time known", (WorktreeCase(status: status(changed: 3)), .needsYou)),
-        NamedCase("commits to push, committed a minute ago", (WorktreeCase(status: status(ahead: 2), changedAgo: 60), .inProgress(.changingNow(changedFiles: 0)))),
+        NamedCase("commits to push, committed a minute ago", (WorktreeCase(status: status(ahead: 2), changedAgo: 60), .needsYou)),
+        NamedCase(
+            "commits to push and changed files, changed a minute ago",
+            (WorktreeCase(status: status(changed: 3, ahead: 2), changedAgo: 60), .inProgress(.changingNow(changedFiles: 3)))
+        ),
         NamedCase(
             "nothing to do, its checks running",
             (WorktreeCase(status: status(ahead: 0), pullRequest: .open(openPullRequest(checks: .pending)), changedAgo: 60 * 60), .inProgress(.waitingOnChecks(pullRequest: 7)))

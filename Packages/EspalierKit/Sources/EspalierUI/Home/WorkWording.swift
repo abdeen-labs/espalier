@@ -119,7 +119,7 @@ nonisolated extension WorkPhase.InProgress {
     func detail(_ format: NumberFormat) -> String? {
         switch self {
         case .changingNow(let changedFiles):
-            changedFiles == 0 ? nil : countedNoun(changedFiles, "file", "files", format) + " so far"
+            countedNoun(changedFiles, "file", "files", format) + " so far"
         case .waitingOnChecks(let pullRequest):
             "#\(pullRequest)"
         }

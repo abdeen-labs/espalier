@@ -21,8 +21,8 @@ public enum WorkPhase: Sendable, Equatable {
 
     /// What's happening in a piece of work In Progress.
     public enum InProgress: Sendable, Equatable {
-        /// It changed less than `PieceOfWork.changingNowInterval` ago, with
-        /// this many changed files.
+        /// It has this many changed files, one or more, and changed less
+        /// than `PieceOfWork.changingNowInterval` ago.
         case changingNow(changedFiles: Int)
         /// Its pull request, by number, is open and its checks are running.
         case waitingOnChecks(pullRequest: Int)
@@ -277,11 +277,12 @@ public struct WorkInputs: Sendable {
 ///   is among those the worktree was dismissed with (`WorkInputs.dismissed`).
 /// - **Phase**: for work that isn't dismissed, Needs You when `R` has a
 ///   stopped operation, pull request attention, or a merged branch; else
-///   In Progress (changing now) when `R` isn't empty and it changed less
-///   than `PieceOfWork.changingNowInterval` before `now`; else Needs You
-///   when `R` isn't empty. Else, and for dismissed work, In Progress
-///   (waiting on checks) when its pull request is open with checks
-///   pending; else Quiet.
+///   In Progress (changing now) when `R` isn't empty, it has changed
+///   files, and it changed less than `PieceOfWork.changingNowInterval`
+///   before `now`; else Needs You when `R` isn't empty: work whose
+///   changes are committed needs the user at once. Else, and for dismissed
+///   work, In Progress (waiting on checks) when its pull request is open
+///   with checks pending; else Quiet.
 /// - **Headline**: the first of `R` in `WorkHeadline`'s order.
 /// - **Unseen and latest activity**: as `WorktreeActivity` tells them, among
 ///   the kinds of activity that count.
@@ -405,8 +406,9 @@ private func phase(_ reasons: Set<NeedsYouReason>, facts: WorktreeFacts, lastCha
         return .needsYou
     }
     if !reasons.isEmpty {
-        if PieceOfWork.isChangingNow(lastChanged: lastChanged, at: now) {
-            return .inProgress(.changingNow(changedFiles: facts.indicator?.changedFilesCount ?? 0))
+        if let changedFiles = facts.indicator?.changedFilesCount, changedFiles > 0,
+           PieceOfWork.isChangingNow(lastChanged: lastChanged, at: now) {
+            return .inProgress(.changingNow(changedFiles: changedFiles))
         }
         return .needsYou
     }
