@@ -7,7 +7,6 @@
 import EspalierCoreTestSupport
 import EspalierSupport
 import Foundation
-import Synchronization
 import Testing
 import TestSupport
 
@@ -85,19 +84,6 @@ private let directoryEventCases: [NamedCase<(path: String, flags: FileWatchEvent
         (path: "/repos/application/Volumes/disk", flags: .unmount, expected: ["other"])
     ),
 ]
-
-/// A flag one task sets for another to see.
-private final class StopFlag: Sendable {
-    private let flag = Mutex(false)
-
-    var isSet: Bool {
-        flag.withLock { $0 }
-    }
-
-    func set() {
-        flag.withLock { $0 = true }
-    }
-}
 
 private func write(_ text: String, to path: String) throws {
     try Data(text.utf8).write(to: URL(filePath: path))
@@ -205,44 +191,41 @@ struct SharedFileWatcherTests {
         let directory = try createTempDirectory()
         let subscriber = Subscriber(watcher, [directory])
 
-        // Writes file after file, each once the one before it has arrived:
-        // whenever the watch changes, a change is on its way. One that got
-        // lost would never arrive, and the writing would stop there.
-        let stop = StopFlag()
-        let writing = Task { () throws -> Int in
-            var count = 0
-            while !stop.isSet {
-                let path = POSIXPath.join(directory, "file-\(count).txt")
-                try write("contents\n", to: path)
-                guard await subscriber.collector.firstEvent(for: path) != nil else {
-                    break
-                }
-                count += 1
-            }
-            return count
+        // Writes a file in the directory, so that a change is on its way
+        // while the watch changes.
+        var written = 0
+        func writeFile() throws -> String {
+            let path = POSIXPath.join(directory, "file-\(written).txt")
+            written += 1
+            try write("contents\n", to: path)
+            return path
         }
 
         var kept: [Subscriber] = []
-        let rounds = 8
-        for round in 0..<rounds {
+        for round in 0..<8 {
             // Another directory starts being watched, and is: the watch has
             // changed to take it in.
+            let before = try writeFile()
             let other = try createTempDirectory()
             let coming = Subscriber(watcher, [other])
             let marker = POSIXPath.join(other, "marker.txt")
             try write("marker\n", to: marker)
             #expect(await coming.collector.firstEvent(for: marker) != nil)
+            // The change written before it arrives all the same. One that
+            // got lost would never arrive, and the hang guard would end the
+            // wait.
+            #expect(await subscriber.collector.firstEvent(for: before) != nil)
+
             // Every other one stops being watched: another change.
             if round % 2 == 1 {
+                let before = try writeFile()
                 coming.subscription.cancel()
+                #expect(await subscriber.collector.firstEvent(for: before) != nil)
             } else {
                 kept.append(coming)
             }
         }
 
-        stop.set()
-        // At least one arrived across each change.
-        #expect(try await writing.value >= rounds)
         for other in kept {
             other.subscription.cancel()
         }
