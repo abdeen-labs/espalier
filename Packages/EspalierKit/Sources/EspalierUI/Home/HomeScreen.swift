@@ -62,11 +62,10 @@ struct HomeScreen: View {
             isDefaultBranch: { record, branch in
                 HomeContent.isDefaultBranch(branch, known: app.repository(record.id)?.gitState.branches.defaultBranch?.nameWithoutRemote)
             },
-            branchColor: { record, branch in
-                guard let repository = app.repository(record.id) else {
-                    return Palette.accent
-                }
-                return BranchColors.of(repository).color(of: (name: branch, isRemote: false))
+            // The color the branch's name hashes to: it doesn't wait on the
+            // repository's branches, and a checked-out branch isn't the accent.
+            branchColor: { _, branch in
+                TrackPalette.color(forBranch: branch, isCurrent: false, isDefault: false)
             }
         )
     }

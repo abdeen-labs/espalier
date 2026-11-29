@@ -63,7 +63,7 @@ struct HomeBranchLabel: Equatable {
     /// The branch's name, or the short SHA.
     var text: String
     var isDetached: Bool
-    /// The branch's color (`BranchColors`); neutral for a detached HEAD.
+    /// The color the branch's name hashes to; neutral for a detached HEAD.
     var color: NSColor
 }
 
