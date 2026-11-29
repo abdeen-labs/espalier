@@ -42,11 +42,10 @@ app; `scripts/publish-release.sh` packages and publishes it.
      keep the file's contents in your password manager, and delete the file.
      Without it, no update reaches installed copies again. On another Mac,
      `generate_keys --account espalier -f <file>` imports it.
-3. **wrangler**, Cloudflare's CLI, signed in to the account with the update
-   host's R2 bucket, `releases`: `npx wrangler@4.162.0 login`. The script runs
-   that pinned version with npx, on Node.js, and uploads with
-   `wrangler r2 object put` under the sign-in, so nothing is installed
-   globally and there is no key pair to keep.
+3. **wrangler**, Cloudflare's CLI, from Homebrew (`brew install wrangler`),
+   signed in (`wrangler login`) to the account with the update host's R2
+   bucket, `releases`. The script uploads with `wrangler r2 object put` under
+   that sign-in, so there is no key pair to keep.
 4. **Push access to the tap** over SSH:
    `git@github.com:abdeen-labs/homebrew-tap.git`.
 5. **dmgbuild**, which makes the DMG and lays out its window, in the tools
