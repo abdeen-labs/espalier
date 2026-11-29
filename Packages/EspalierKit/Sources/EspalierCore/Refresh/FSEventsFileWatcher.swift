@@ -9,20 +9,32 @@ private let logger = Log.logger(category: "watcher")
 /// A `FileWatcher` backed by FSEvents.
 ///
 /// Each subscription is one FSEvents stream with file-level events
-/// (`kFSEventStreamCreateFlagFileEvents`), notice of a watched directory
-/// itself moving or disappearing (`kFSEventStreamCreateFlagWatchRoot`), and
-/// events from the moment it starts (`kFSEventStreamEventIdSinceNow`). The
-/// stream delivers on a private serial queue, which yields each batch into
-/// the subscription's `AsyncStream`.
+/// (`kFSEventStreamCreateFlagFileEvents`) from the moment it starts
+/// (`kFSEventStreamEventIdSinceNow`). The stream delivers on a private
+/// serial queue, which yields each batch into the subscription's
+/// `AsyncStream`.
 ///
 /// A watch whose directories change (`watch(latency:handler:)`) is one
 /// stream at a time, replaced when they do (`FSEventsFileWatch`).
+///
+/// A watched directory itself being moved, removed, or created is reported
+/// as `rootChanged` (`WatchedRoots`). A directory above it being moved
+/// isn't reported.
 public final class FSEventsFileWatcher: FileWatcher {
-    public init() {}
+    private let streams: FSEventsStreamSource
+
+    public convenience init() {
+        self.init(streams: .system)
+    }
+
+    /// A watcher whose streams come from `streams`.
+    init(streams: FSEventsStreamSource) {
+        self.streams = streams
+    }
 
     public func subscribe(to paths: [String], latency: Duration) -> FileWatchSubscription {
         let (events, continuation) = AsyncStream.makeStream(of: [FileWatchEvent].self, bufferingPolicy: .unbounded)
-        let stream = FSEventsStream(continuation: continuation)
+        let stream = FSEventsStream(continuation: continuation, streams: streams)
         continuation.onTermination = { _ in stream.stop() }
         stream.start(paths: paths, latency: latency)
         return FileWatchSubscription(events: events, cancel: { stream.stop() })
@@ -33,7 +45,105 @@ public final class FSEventsFileWatcher: FileWatcher {
     }
 
     public func watch(latency: Duration, handler: @escaping @Sendable ([FileWatchEvent]) -> Void) -> any FileWatch {
-        FSEventsFileWatch(latency: latency, handler: handler)
+        FSEventsFileWatch(latency: latency, streams: streams, handler: handler)
+    }
+}
+
+/// Where `FSEventsFileWatcher`'s streams come from: FSEvents (`system`), or
+/// a test's, which records what was asked for and can refuse.
+struct FSEventsStreamSource: Sendable {
+    /// What a stream is asked for.
+    struct Request: Sendable, Equatable {
+        /// The directories to watch.
+        var paths: [String]
+        /// The event ID the stream starts after;
+        /// `kFSEventStreamEventIdSinceNow` for one that starts now.
+        var since: UInt64
+        var latency: Duration
+    }
+
+    /// Creates a stream, not yet started, that calls `callback` with
+    /// `context`. Nil when it can't.
+    var create: @Sendable (
+        _ request: Request,
+        _ callback: FSEventStreamCallback,
+        _ context: UnsafeMutablePointer<FSEventStreamContext>
+    ) -> FSEventStreamRef?
+
+    /// FSEvents' streams, with file-level events.
+    ///
+    /// They don't take `kFSEventStreamCreateFlagWatchRoot`. With it FSEvents
+    /// keeps a descriptor open for each directory and for every directory
+    /// above it (measured: a directory's depth plus three), of the 256 an
+    /// app has. And a stream it can't create because one of those can't be
+    /// opened closes descriptor 0 once for each directory it hadn't come
+    /// to, whoever has it open by then (`_FSEventStreamCreate` and
+    /// `_FSEventStreamDeallocate`, macOS 27.2). Without it a stream opens
+    /// no descriptor (measured).
+    static let system = FSEventsStreamSource { request, callback, context in
+        FSEventStreamCreate(
+            kCFAllocatorDefault,
+            callback,
+            context,
+            request.paths as CFArray,
+            FSEventStreamEventId(request.since),
+            CFTimeInterval(request.latency.timeInterval),
+            FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagUseCFTypes)
+        )
+    }
+
+    /// Those of `paths` FSEvents takes. It creates no stream, whatever else
+    /// the stream is to watch, when one of its paths is longer than 1,023
+    /// bytes (measured).
+    static func watchable(_ paths: [String]) -> [String] {
+        let watchable = paths.filter { path in
+            withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { buffer in
+                CFStringGetFileSystemRepresentation(path as CFString, buffer.baseAddress, buffer.count)
+            }
+        }
+        if watchable.count != paths.count {
+            logger.error("Not watching \(paths.count - watchable.count) directories whose paths FSEvents doesn't take")
+        }
+        return watchable
+    }
+}
+
+/// The directories a stream watches, to report a change of one of them
+/// itself.
+///
+/// A stream reports a watched directory being moved, removed, or created
+/// as an event at the directory's path, like one for any path inside it.
+/// `markingRootChanges(in:)` puts a `rootChanged` event for the directory,
+/// numbered 0, before each: what `kFSEventStreamCreateFlagWatchRoot`
+/// delivers.
+struct WatchedRoots: Sendable {
+    private static let changes: FileWatchEvent.Flags = [.itemRenamed, .itemRemoved, .itemCreated]
+
+    /// Each directory as given, by its normalized path.
+    private let roots: [ExactString: String]
+
+    init(_ paths: some Sequence<String> = []) {
+        var roots: [ExactString: String] = [:]
+        for path in paths {
+            roots[ExactString(WatchEventClassifier.normalized(path))] = path
+        }
+        self.roots = roots
+    }
+
+    func markingRootChanges(in events: [FileWatchEvent]) -> [FileWatchEvent] {
+        guard !roots.isEmpty, events.contains(where: { !$0.flags.isDisjoint(with: Self.changes) }) else {
+            return events
+        }
+        var marked: [FileWatchEvent] = []
+        marked.reserveCapacity(events.count + 1)
+        for event in events {
+            if !event.flags.isDisjoint(with: Self.changes),
+               let root = roots[ExactString(WatchEventClassifier.normalized(event.path))] {
+                marked.append(FileWatchEvent(path: root, flags: .rootChanged, id: 0))
+            }
+            marked.append(event)
+        }
+        return marked
     }
 }
 
@@ -47,20 +157,24 @@ private struct StreamReference: @unchecked Sendable {
 private final class FSEventsStream: Sendable {
     private struct State {
         var stream: StreamReference?
+        var roots = WatchedRoots()
         var isStopped = false
     }
 
     let continuation: AsyncStream<[FileWatchEvent]>.Continuation
+    private let streams: FSEventsStreamSource
     private let queue = DispatchQueue(label: "dev.abdeen.espalier.watcher")
     private let queueKey = DispatchSpecificKey<Void>()
     private let lock = Mutex(State())
 
-    init(continuation: AsyncStream<[FileWatchEvent]>.Continuation) {
+    init(continuation: AsyncStream<[FileWatchEvent]>.Continuation, streams: FSEventsStreamSource) {
         self.continuation = continuation
+        self.streams = streams
         queue.setSpecific(key: queueKey, value: ())
     }
 
     func start(paths: [String], latency: Duration) {
+        let paths = FSEventsStreamSource.watchable(paths)
         guard !paths.isEmpty else {
             continuation.finish()
             return
@@ -80,19 +194,12 @@ private final class FSEventsStream: Sendable {
             },
             copyDescription: nil
         )
-        let flags = FSEventStreamCreateFlags(
-            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes
+        let request = FSEventsStreamSource.Request(
+            paths: paths,
+            since: UInt64(kFSEventStreamEventIdSinceNow),
+            latency: max(latency, .zero)
         )
-        let created = FSEventStreamCreate(
-            kCFAllocatorDefault,
-            fsEventsCallback,
-            &context,
-            paths as CFArray,
-            FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-            CFTimeInterval(max(latency, .zero).timeInterval),
-            flags
-        )
-        guard let created else {
+        guard let created = streams.create(request, fsEventsCallback, &context) else {
             logger.error("Could not create an FSEvents stream for \(paths.count) paths")
             continuation.finish()
             return
@@ -105,6 +212,7 @@ private final class FSEventsStream: Sendable {
                 FSEventStreamRelease(reference.stream)
                 return false
             }
+            state.roots = WatchedRoots(paths)
             FSEventStreamSetDispatchQueue(reference.stream, queue)
             guard FSEventStreamStart(reference.stream) else {
                 FSEventStreamInvalidate(reference.stream)
@@ -149,7 +257,8 @@ private final class FSEventsStream: Sendable {
 
     fileprivate func deliver(_ events: [FileWatchEvent]) {
         guard !events.isEmpty else { return }
-        continuation.yield(events)
+        let roots = lock.withLock { $0.roots }
+        continuation.yield(roots.markingRootChanges(in: events))
     }
 }
 
@@ -237,6 +346,8 @@ private final class FSEventsFileWatch: FileWatch {
         var wanted: Set<String> = []
         /// The running stream's directories.
         var paths: Set<String> = []
+        /// Those of them FSEvents takes: the ones the stream watches.
+        var roots = WatchedRoots()
         /// The ID the running stream started from. Without a stream: the ID
         /// one that couldn't be started was to start from, if any.
         var since: UInt64?
@@ -268,11 +379,13 @@ private final class FSEventsFileWatch: FileWatch {
 
     private let handler: @Sendable ([FileWatchEvent]) -> Void
     private let latency: Duration
+    private let streams: FSEventsStreamSource
     private let queue = DispatchQueue(label: "dev.abdeen.espalier.shared-watcher")
     private let lock = Mutex(State())
 
-    init(latency: Duration, handler: @escaping @Sendable ([FileWatchEvent]) -> Void) {
+    init(latency: Duration, streams: FSEventsStreamSource, handler: @escaping @Sendable ([FileWatchEvent]) -> Void) {
         self.latency = max(latency, .zero)
+        self.streams = streams
         self.handler = handler
     }
 
@@ -391,9 +504,15 @@ private final class FSEventsFileWatch: FileWatch {
             guard !paths.isEmpty else {
                 return
             }
-            guard let stream = start(paths, since: since) else {
-                logger.error("Could not start an FSEvents stream for \(paths.count) paths")
-                // The next change tries again, from the same ID.
+            let watchable = FSEventsStreamSource.watchable(paths)
+            guard !watchable.isEmpty else {
+                return
+            }
+            lock.withLock { $0.roots = WatchedRoots(watchable) }
+            guard let stream = start(watchable, since: since) else {
+                logger.error("Could not start an FSEvents stream for \(watchable.count) paths")
+                // Nothing is watched until the directories next change:
+                // that tries once more, from the same ID.
                 lock.withLock { $0.paths = [] }
                 return
             }
@@ -425,18 +544,8 @@ private final class FSEventsFileWatch: FileWatch {
             },
             copyDescription: nil
         )
-        let flags = FSEventStreamCreateFlags(
-            kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes
-        )
-        guard let created = FSEventStreamCreate(
-            kCFAllocatorDefault,
-            fsEventsWatchCallback,
-            &context,
-            paths as CFArray,
-            FSEventStreamEventId(since),
-            CFTimeInterval(latency.timeInterval),
-            flags
-        ) else {
+        let request = FSEventsStreamSource.Request(paths: paths, since: since, latency: latency)
+        guard let created = streams.create(request, fsEventsWatchCallback, &context) else {
             return nil
         }
         FSEventStreamSetDispatchQueue(created, queue)
@@ -462,9 +571,9 @@ private final class FSEventsFileWatch: FileWatch {
         let endsHistory = delivered.count != events.count
         let newestID = delivered.lazy.map(\.id).max() ?? 0
 
-        let (isCancelled, schedules) = lock.withLock { state -> (Bool, Bool) in
+        let (roots, schedules) = lock.withLock { state -> (WatchedRoots?, Bool) in
             guard !state.isCancelled else {
-                return (true, false)
+                return (nil, false)
             }
             if state.historyEnded != nil {
                 state.newestLiveID = max(state.newestLiveID, newestID)
@@ -473,16 +582,16 @@ private final class FSEventsFileWatch: FileWatch {
                 // A change of directories that waited for the history.
                 if state.isChanged, !state.isScheduled {
                     state.isScheduled = true
-                    return (false, true)
+                    return (state.roots, true)
                 }
             }
-            return (false, false)
+            return (state.roots, false)
         }
         if schedules {
             queue.async { self.apply() }
         }
-        if !isCancelled, !delivered.isEmpty {
-            handler(delivered)
+        if let roots, !delivered.isEmpty {
+            handler(roots.markingRootChanges(in: delivered))
         }
     }
 }

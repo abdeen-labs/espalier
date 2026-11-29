@@ -107,8 +107,7 @@ public struct FileWatchEvent: Sendable, Hashable {
         public static let eventIDsWrapped = Flags(kFSEventStreamEventFlagEventIdsWrapped)
         /// The end of historical events (only for watches started in the past).
         public static let historyDone = Flags(kFSEventStreamEventFlagHistoryDone)
-        /// A watched directory, or one of its parents, was moved, deleted, or
-        /// created.
+        /// A watched directory was moved, deleted, or created.
         public static let rootChanged = Flags(kFSEventStreamEventFlagRootChanged)
         /// A volume was mounted under a watched directory.
         public static let mount = Flags(kFSEventStreamEventFlagMount)
