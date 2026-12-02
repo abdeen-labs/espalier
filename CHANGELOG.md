@@ -16,6 +16,10 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+### Changed
+
+- The Allo typeface in the Default theme is updated to version 1.2.2, with Cyrillic letters, cleaner stroke ends and tighter spacing at text sizes.
+
 ## [1.7.6] - 2026-11-28
 
 ### Added
