@@ -1,6 +1,11 @@
 // Settings ▸ Git: the author, the default branch, hooks, credentials, and
 // the global configuration.
 //
+// The author is git's configured one, or, when commits take their name and
+// email from each repository's account, every account's own
+// (`AccountIdentityRows`): those are Espalier's, saved as they're committed
+// and never written to git's configuration.
+//
 // Each value is written to the global configuration when the user commits
 // it (picks it, presses Return, or leaves the field), through `AppModel`
 // methods. Invalid values are never written: a name made only of characters
@@ -430,37 +435,17 @@ struct GitPaneContent: View {
             }
 
             SettingsSection("Author") {
-                switch settings.loadState {
-                case .loading:
-                    SettingsMessageRow {
-                        DelayedProgressView(.small)
-                            .frame(maxWidth: .infinity)
-                    }
-                case .failed(let message):
-                    SettingsMessageRow {
-                        FieldMessage(message, kind: .error)
-                    } trailing: {
-                        Button("Try Again") {
-                            Task { await settings.load() }
-                        }
-                        .settingsButton()
-                    }
-                case .loaded:
-                    GitAuthorForm(
-                        name: $settings.name,
-                        namePrompt: settings.suggestedName ?? "Your Name",
-                        nameProblem: settings.nameProblem,
-                        emailSelection: emailChoice,
-                        otherEmail: $settings.otherEmail,
-                        emailChoices: settings.emailChoices,
-                        attribution: settings.attribution,
-                        layout: .settings
-                    ) { field in
-                        switch field {
-                        case .name: commit(.name)
-                        case .email: commit(.email)
-                        }
-                    }
+                SettingsRow("Commit as", description: identityModeDescription, labelsControl: true) {
+                    CapsuleSegmentedControl("Commit as", selection: identityMode, segments: [
+                        CapsuleSegment("Git Config", value: CommitIdentityMode.git),
+                        CapsuleSegment("Each Account", value: CommitIdentityMode.accounts),
+                    ])
+                    .fixedSize()
+                }
+                if settings.app.commitIdentities.mode == .accounts {
+                    accountIdentities
+                } else {
+                    gitAuthor
                 }
             }
 
@@ -542,6 +527,82 @@ struct GitPaneContent: View {
         .onDisappear {
             let settings = settings
             Task { await settings.commitAll() }
+        }
+    }
+
+    /// Git's configured author: the global name and email.
+    @ViewBuilder
+    private var gitAuthor: some View {
+        @Bindable var settings = settings
+        switch settings.loadState {
+        case .loading:
+            SettingsMessageRow {
+                DelayedProgressView(.small)
+                    .frame(maxWidth: .infinity)
+            }
+        case .failed(let message):
+            SettingsMessageRow {
+                FieldMessage(message, kind: .error)
+            } trailing: {
+                Button("Try Again") {
+                    Task { await settings.load() }
+                }
+                .settingsButton()
+            }
+        case .loaded:
+            GitAuthorForm(
+                name: $settings.name,
+                namePrompt: settings.suggestedName ?? "Your Name",
+                nameProblem: settings.nameProblem,
+                emailSelection: emailChoice,
+                otherEmail: $settings.otherEmail,
+                emailChoices: settings.emailChoices,
+                attribution: settings.attribution,
+                layout: .settings
+            ) { field in
+                switch field {
+                case .name: commit(.name)
+                case .email: commit(.email)
+                }
+            }
+        }
+    }
+
+    /// The accounts' names and emails, or a note without any account.
+    @ViewBuilder
+    private var accountIdentities: some View {
+        let identities = settings.app.commitIdentities.listedIdentities
+        if identities.isEmpty {
+            SettingsMessageRow {
+                SettingsNote("Sign in to a GitHub account in Settings \u{25B8} Accounts to give it a name and email.")
+            }
+        }
+        let showsHost = Set(identities.map(\.endpoint)).count > 1
+        ForEach(identities) { identity in
+            AccountIdentityRows(
+                identity: identity,
+                account: settings.app.accounts.account(identity.account),
+                showsHost: showsHost
+            ) { name, email in
+                settings.app.commitIdentities.update(identity.account, name: name, email: email)
+            }
+        }
+    }
+
+    private var identityModeDescription: String {
+        switch settings.app.commitIdentities.mode {
+        case .git:
+            "Commits use the name and email in your Git config."
+        case .accounts:
+            "Each repository commits with its account's name and email. Your Git config stays as it is, for other apps and for repositories without an account."
+        }
+    }
+
+    private var identityMode: Binding<CommitIdentityMode> {
+        Binding {
+            settings.app.commitIdentities.mode
+        } set: { mode in
+            settings.app.commitIdentities.setMode(mode)
         }
     }
 

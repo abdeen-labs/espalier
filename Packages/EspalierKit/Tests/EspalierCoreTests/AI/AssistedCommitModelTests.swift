@@ -269,4 +269,49 @@ struct AssistedCommitModelTests {
         fixture.model.commit.dismissAssistedCommitFailure()
         #expect(fixture.model.commit.assisted == .idle)
     }
+
+    @Test("commits with the identity of the repository's account when commits use the accounts'")
+    func accountIdentity() async throws {
+        let account = dotComAccount(login: "first", id: 11, token: "gho_first")
+        let fixture = try await AIFixture.make(configure: { harness in
+            try await harness.store(account)
+            harness.mockUsers([account])
+            harness.gitHub.on("GET", "/repos/octocat/hello", respond: .json(encoding: apiFullRepository()))
+        }) { repository in
+            try await commit(["a.txt": "a\n", "b.txt": "b\n"], "Initial commit", in: repository)
+            try await runGit(["remote", "add", "origin", "https://github.com/octocat/hello.git"], repository)
+        }
+        #expect(fixture.model.record.accountLogin == "first")
+        #expect(fixture.app.commitIdentities.update(account.identity, name: "First Person", email: "first@example.com"))
+        fixture.app.commitIdentities.setMode(.accounts)
+        try fixture.write("a.txt", "a\nmore a\n")
+        try fixture.write("b.txt", "b\nmore b\n")
+        await fixture.refresh()
+        try fixture.addProvider()
+        fixture.server.answer(onePerPath)
+
+        let result = try await fixture.model.commit.commitAssisted()
+        await fixture.settle()
+
+        #expect(result.commits.count == 2)
+        let identity = "First Person <first@example.com>|First Person <first@example.com>"
+        #expect(try await runGit(["log", "-2", "--format=%an <%ae>|%cn <%ce>"], fixture.local) == "\(identity)\n\(identity)\n")
+    }
+
+    @Test("a run refused for want of an identity says so and offers Settings")
+    func identityUnavailable() async throws {
+        let fixture = try await fixture()
+        let refused = AssistedCommitError(
+            .unsafeSelection,
+            "Espalier couldn't read the selected changes.",
+            underlying: CommitIdentityUnavailableError("No identity")
+        )
+
+        let error = await CommitModel.operationError(refused, record: fixture.model.record)
+
+        #expect(error.reason == .precondition("No identity"))
+        #expect(error.recoveries.contains { recovery in
+            if case .openSettings(.git) = recovery { true } else { false }
+        })
+    }
 }

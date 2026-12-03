@@ -204,7 +204,7 @@ struct ChangesComposerCaptures {
         capture(ConsentSheet(content), named: "consent-sheet", area: area)
     }
 
-    @Test("the author's popover with a warning and the account's addresses to use")
+    @Test("the author's popover: a warning with the account's addresses to use, the account's identity, and an account without one")
     func author() {
         let misattributed = AuthorIdentityContent(
             name: "Joe Bloggs",
@@ -214,6 +214,17 @@ struct ChangesComposerCaptures {
             preferredAccountEmail: "joe@example.com"
         )
         capture(AuthorIdentityPopover(misattributed, canOpenRepositorySettings: true), named: "author-misattributed", area: area)
+
+        let account = AccountIdentity(endpoint: getDotComAPIEndpoint(), login: "joe-work")
+        let asAccount = AuthorIdentityContent(name: "Joe Bloggs", email: "joe@work.example.com", account: account)
+        capture(AuthorIdentityPopover(asAccount, canOpenRepositorySettings: true), named: "author-account", area: area)
+        let noIdentity = AuthorIdentityContent(
+            name: nil,
+            email: nil,
+            account: account,
+            accountProblem: "@joe-work on GitHub.com has no commit name and email yet. Sign in to it once, or choose another account for this repository."
+        )
+        capture(AuthorIdentityPopover(noIdentity, canOpenRepositorySettings: true), named: "author-account-problem", area: area)
     }
 
     // MARK: Suggestions

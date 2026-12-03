@@ -235,6 +235,12 @@ enum ErrorClassifier {
         // 15. An upstream remote that already exists is state, not an error
         // (`sync.upstreamRemoteConflict`).
 
+        // 15b. A commit where the repository's account has no commit name
+        // and email to use; Settings ▸ Git is where they're set.
+        if let identityError = error as? CommitIdentityUnavailableError {
+            return make(.precondition(identityError.message), [.openSettings(.git)])
+        }
+
         // 16. The default.
         if let gitError {
             let failure = GitFailure(gitError)

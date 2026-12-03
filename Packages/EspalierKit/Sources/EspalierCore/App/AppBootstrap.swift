@@ -111,7 +111,8 @@ public enum AppBootstrap {
             trampoline: trampoline,
             hooks: hooks,
             resolveProxy: { url in await resolveGitProxy(url) },
-            defaultLocale: defaultTerminalLocale()
+            defaultLocale: defaultTerminalLocale(),
+            commitIdentity: CommitIdentityResolver()
         )
         GitRuntime.configure(git)
 

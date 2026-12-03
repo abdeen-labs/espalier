@@ -10,7 +10,11 @@ import GitKit
 /// The app builds the live one in `AppBootstrap.launch`; tests build theirs
 /// with `AppHarness` (EspalierCoreTestSupport).
 public struct AppEnvironment: Sendable {
+    /// The git runtime; its `commitIdentity` is `commitIdentityResolver`.
     public var git: GitRuntime
+    /// Gives git the accounts' commit identities, once the app model
+    /// attaches itself.
+    public let commitIdentityResolver: CommitIdentityResolver
     public var gitHub: GitHubRuntime
     public var accountsStore: AccountsStore
     public var prompts: PromptCenter
@@ -66,7 +70,13 @@ public struct AppEnvironment: Sendable {
         writesCommitGraphs: Bool = true,
         backgroundServices: BackgroundServices = .all
     ) {
+        // The runtime's own resolver (the app's, which the configured
+        // runtime shares), else a new one.
+        let resolver = (git.commitIdentity as? CommitIdentityResolver) ?? CommitIdentityResolver()
+        var git = git
+        git.commitIdentity = resolver
         self.git = git
+        commitIdentityResolver = resolver
         self.gitHub = gitHub
         self.accountsStore = accountsStore
         self.prompts = prompts

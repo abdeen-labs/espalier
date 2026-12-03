@@ -6,6 +6,9 @@ import Observation
 /// The settings' keys, as stored (two of them really end in `Key`).
 public enum PreferenceKey {
     // Confirmations.
+    /// Where commits' name and email come from, and the accounts'
+    /// identities (`CommitIdentitySettings`, as JSON).
+    public static let commitIdentitySettings = "commit-identity-settings"
     public static let confirmRepoRemoval = "confirmRepoRemoval"
     public static let confirmDiscardChanges = "confirmDiscardChanges"
     public static let confirmDiscardChangesPermanently = "confirmDiscardChangesPermanentlyKey"

@@ -18,6 +18,9 @@ struct RemotePaneAccount {
     let accounts: [Account]
     /// The repository's account, when it isn't signed in.
     let signedOutLogin: String?
+    /// Whether the repository commits with its account's name and email
+    /// (Settings ▸ Git's Each Account).
+    var commitsAsAccount = false
     /// The login chosen (nil: none).
     @Binding var login: String?
 }
@@ -96,7 +99,12 @@ struct RemotePane: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    FieldMessage("The account for GitHub's API and HTTPS Git. Your commits' author doesn't change.", kind: .note)
+                    FieldMessage(
+                        account.commitsAsAccount
+                            ? "The account for GitHub's API and HTTPS Git. Your commits here use its name and email."
+                            : "The account for GitHub's API and HTTPS Git. Your commits' author doesn't change.",
+                        kind: .note
+                    )
                 }
             }
             .formStyle(.columns)

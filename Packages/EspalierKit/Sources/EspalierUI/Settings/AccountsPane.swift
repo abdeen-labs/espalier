@@ -1,7 +1,10 @@
 // Settings ▸ Accounts: GitHub.com's accounts, then GitHub Enterprise's,
 // grouped under one heading per host (alphabetically; the accounts in the
 // order they were signed in to). Each row shows the account's avatar, its
-// name, and @login, with Sign Out. Add GitHub.com Account… and Add GitHub
+// name, and @login, with Repositories… (which of the repositories on its
+// server use it, `AccountRepositoriesSheet`; it also opens when a new account
+// signs in here and the list has repositories on its server) and Sign Out.
+// Add GitHub.com Account… and Add GitHub
 // Enterprise Account… sign in to another account; without one, a call to sign
 // in. Accounts signed out because their tokens stopped working offer Sign In
 // Again (to that account) and Remove (they're kept for signing in again until
@@ -164,6 +167,8 @@ struct AccountsActions {
     /// to one login on it (an account signed out), if any.
     var signIn: (_ endpoint: String?, _ login: String?) -> Void
     var signOut: (AccountIdentity) -> Void
+    /// Chooses the repositories that use the account.
+    var chooseRepositories: (AccountIdentity) -> Void = { _ in }
     /// Reads the tokens the keychain wouldn't give again.
     var tryAgain: () -> Void
     /// Forgets a signed-out account.
@@ -182,8 +187,19 @@ public struct AccountsPane: View {
     }
 
     public var body: some View {
-        if let accounts = model?.accounts {
+        if let model {
+            let accounts = model.accounts
             AccountsForm(content: AccountsContent(accounts: accounts, notes: notes), actions: actions(accounts))
+                // A new account signed in while the pane shows: which of the
+                // repositories on its server use it is the next question.
+                .onChange(of: accounts.accounts.map(\.identity)) { previous, current in
+                    guard let added = current.first(where: { !previous.contains($0) }),
+                          Self.asksForRepositories(of: added, app: model)
+                    else {
+                        return
+                    }
+                    presentRepositories(of: added, includingUnassigned: true, app: model)
+                }
         } else {
             SettingsPanePlaceholder(tab: .accounts)
         }
@@ -213,6 +229,11 @@ public struct AccountsPane: View {
                     }
                 }
             },
+            chooseRepositories: { identity in
+                if let model {
+                    presentRepositories(of: identity, includingUnassigned: false, app: model)
+                }
+            },
             tryAgain: {
                 Task {
                     await accounts.retryUnreadableAccounts()
@@ -225,6 +246,19 @@ public struct AccountsPane: View {
                 model?.integrations.openInBrowser(url)
             }
         )
+    }
+
+    /// Whether signing in to `account` asks which repositories use it: it's
+    /// new (no repository is assigned to it) and the list has repositories
+    /// on its server.
+    static func asksForRepositories(of account: AccountIdentity, app: AppModel) -> Bool {
+        app.accounts.assignedRepositoryCount(account) == 0 && !app.repositoryChoices(for: account).isEmpty
+    }
+
+    private func presentRepositories(of account: AccountIdentity, includingUnassigned: Bool, app: AppModel) {
+        context?.modals.presentSheet(id: AccountRepositoriesSheet.sheetID) {
+            AccountRepositoriesSheet(account: account, includingUnassigned: includingUnassigned, app: app)
+        }
     }
 
     /// Forgets the signed-out account (its token is gone already). The
@@ -341,6 +375,10 @@ private struct HostAccountRows: View {
     var body: some View {
         ForEach(content.accounts) { account in
             AccountRow(account: account) {
+                Button("Repositories…") {
+                    actions.chooseRepositories(account.identity)
+                }
+                .settingsButton()
                 Button("Sign Out") {
                     actions.signOut(account.identity)
                 }

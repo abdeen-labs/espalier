@@ -193,6 +193,7 @@ public final class AccountsModel {
         if unreadable != unreadableAccounts {
             unreadableAccounts = unreadable
         }
+        app?.commitIdentities.accountsDidChange(accounts)
         followStore()
         observeActivation()
     }
@@ -267,6 +268,7 @@ public final class AccountsModel {
 
     private func accountsDidChange(from previous: [Account]) {
         apiRepositories.accountsDidChange(accounts)
+        app?.commitIdentities.accountsDidChange(accounts)
 
         // An account signed in again replaces its signed-out entry.
         invalidatedAccounts.removeAll { invalidated in

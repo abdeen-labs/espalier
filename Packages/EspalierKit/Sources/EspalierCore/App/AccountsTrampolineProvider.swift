@@ -48,20 +48,10 @@ public final class AccountsTrampolineProvider: TrampolineAccountsProvider {
         return account.flatMap { UnreadableTokenError($0).errorDescription }
     }
 
-    /// The repository at `path`, else the one whose main worktree is there
-    /// (git can run in a repository's main worktree while another of its
-    /// worktrees is the one listed).
+    /// The repository git runs in at `path`
+    /// (`AppModel.repositoryRecord(runningGitAt:)`).
     public func repository(atPath path: String) async -> TrampolineRepository? {
-        guard let app else {
-            return nil
-        }
-        if let record = app.matchExistingRepository(path) {
-            return TrampolineRepository(record)
-        }
-        let needle = POSIXPath.normalize(path)
-        return app.repositories
-            .first { $0.mainWorktreePath.map { JSCompat.strictEquals(POSIXPath.normalize($0), needle) } ?? false }
-            .map(TrampolineRepository.init)
+        app?.repositoryRecord(runningGitAt: path).map(TrampolineRepository.init)
     }
 
     public func associate(_ repository: TrampolineRepository, withEndpoint endpoint: String) async -> TrampolineRepository {

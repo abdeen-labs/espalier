@@ -2,10 +2,12 @@
 // local one with its own name and email (`GitAuthorForm`); the global
 // values show, dimmed, while the global config is in use. The email offers
 // the repository's account's addresses and Other, with the attribution
-// check under Other.
+// check under Other. While the repository commits as its account (Settings
+// ▸ Git), a line says the name and email here aren't the ones it uses.
 
 import EspalierCore
 import GitHubKit
+import GitKit
 import SwiftUI
 
 /// The Git Config pane.
@@ -15,6 +17,12 @@ struct GitConfigPane: View {
 
     var body: some View {
         Form {
+            if let login = accountIdentityLogin {
+                FieldMessage(
+                    "This repository commits with @\(login)'s name and email, not the ones here. Change that in Settings \u{25B8} Git.",
+                    kind: .note
+                )
+            }
             LabeledContent("For this repository") {
                 RadioList(
                     "For this repository",
@@ -58,5 +66,14 @@ struct GitConfigPane: View {
         }
         .formStyle(.columns)
         .disabled(!model.isLoaded)
+    }
+
+    /// The login of the account whose name and email the repository commits
+    /// with, when it commits as its account.
+    private var accountIdentityLogin: String? {
+        guard model.app.commitIdentities.source(for: model.repository.record) != .gitConfiguration else {
+            return nil
+        }
+        return model.repository.record.accountLogin
     }
 }

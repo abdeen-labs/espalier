@@ -76,6 +76,9 @@ struct GitAuthorForm: View {
     /// addresses.
     var isAccountAuthor = false
     var layout: Layout = .form
+    /// Whether Settings' email row says what the address is for. Off where
+    /// the rows repeat, once per account.
+    var describesEmail = true
     /// A field was committed: Return was pressed in it, or it lost focus.
     var onCommit: (Field) -> Void = { _ in }
 
@@ -135,7 +138,7 @@ struct GitAuthorForm: View {
     /// Settings' line under the email's title: what the address is for, and
     /// where the pop-up's addresses come from.
     private var emailDescription: String? {
-        guard layout == .settings else {
+        guard layout == .settings, describesEmail else {
             return nil
         }
         return showsPopUp

@@ -440,6 +440,30 @@ struct RepositoryCaptures {
         }
     }
 
+    @Test("Repository Settings: the remote and Git Config while the repository commits as its account")
+    func settingsAccountIdentity() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = try await AccountCaptureFixtures.app(harness, signedIn: [AccountCaptureFixtures.dotCom, AccountCaptureFixtures.secondDotCom])
+            let fixture = try await setupTwoCommitRepo()
+            _ = try await runGit(["remote", "add", "origin", "https://github.com/joe/espalier.git"], fixture)
+            let repository = try await harness.addAndSelect(fixture, to: app)
+            app.updateRecord(repository.id) { record in
+                record.gitHubRepository = ModelFixtures.gitHubRepository(owner: "joe", name: "espalier")
+                record.accountLogin = "joe-work"
+            }
+            app.commitIdentities.setMode(.accounts)
+
+            let model = RepositorySettingsModel(repository: repository, app: app)
+            await model.load()
+            for pane in [RepositorySettingsPane.remote, .gitConfig] {
+                model.pane = pane
+                capture(RepositorySettingsForm(model: model), named: "settings-\(pane.rawValue)-accountIdentity", area: area)
+            }
+            await app.idle()
+        }
+    }
+
     // MARK: Context menu
 
     @Test("a repository row's context menu, and its Account submenu: two accounts on GitHub.com, one assigned")

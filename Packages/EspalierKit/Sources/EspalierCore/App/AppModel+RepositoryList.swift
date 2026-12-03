@@ -571,6 +571,22 @@ extension AppModel {
         return repositories.first { JSCompat.strictEquals(POSIXPath.normalize($0.path), needle) }
     }
 
+    /// The repository git runs in at `path`: the one listed there, else the
+    /// one whose main worktree or another of whose worktrees is there (git
+    /// can run in a repository's other worktrees while one is the one
+    /// listed).
+    func repositoryRecord(runningGitAt path: String) -> RepositoryRecord? {
+        if let record = matchExistingRepository(path) {
+            return record
+        }
+        let needle = POSIXPath.normalize(path)
+        func isNeedle(_ candidate: String) -> Bool {
+            JSCompat.strictEquals(POSIXPath.normalize(candidate), needle)
+        }
+        return repositories.first { $0.mainWorktreePath.map(isNeedle) ?? false }
+            ?? repositories.first { models[$0.id]?.gitState.worktrees.contains { isNeedle($0.path) } ?? false }
+    }
+
     /// The message for paths that aren't Git repositories.
     func invalidRepoPathsMessage(_ invalidPaths: [String]) -> String {
         if invalidPaths.count == 1 {

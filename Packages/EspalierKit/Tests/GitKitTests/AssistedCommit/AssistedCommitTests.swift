@@ -6,6 +6,7 @@ import Darwin
 import EspalierSupport
 import Foundation
 import GitKit
+import Synchronization
 import Testing
 import TestSupport
 
@@ -132,6 +133,26 @@ private func writeAssistedHook(_ repository: Repository, _ name: String, _ scrip
     guard chmod(path, 0o755) == 0 else {
         throw TestSupportError("chmod failed")
     }
+}
+
+/// Answers with the sources given, in order, then keeps giving the last.
+private final class IdentitySequence: GitCommitIdentityProvider {
+    private let sources: Mutex<[CommitIdentitySource]>
+
+    init(_ sources: [CommitIdentitySource]) {
+        self.sources = Mutex(sources)
+    }
+
+    func commitIdentitySource(atPath path: String) async -> CommitIdentitySource {
+        sources.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] }
+    }
+}
+
+/// Runs `operation` with git asking `provider` for the identity to commit with.
+private func withIdentity<T>(_ provider: IdentitySequence, _ operation: () async throws -> T) async throws -> T {
+    var runtime = TestEnvironment.runtime
+    runtime.commitIdentity = provider
+    return try await GitRuntime.withRuntime(runtime, operation: operation)
 }
 
 // MARK: Tests
@@ -912,5 +933,43 @@ struct AssistedCommitTests {
         #expect(try await subjects(linked).first == "Worktree")
         #expect(try await tip(main, "master") == original)
         #expect(try await getStatusOrThrow(linked).workingDirectory.files.isEmpty)
+    }
+
+    @Test("commits with the repository's identity override, as it was at the capture")
+    func identityOverride() async throws {
+        let repository = try await repositoryWithTwoFiles()
+        let mona = CommitIdentityOverride(name: "Mona Lisa", email: "mona@example.com")
+        // The capture gets the override; anything asked after it gets none.
+        let provider = IdentitySequence([.override(mona), .unavailable("No identity")])
+
+        try await withIdentity(provider) {
+            let snapshot = try await capture(repository, try await everything(repository))
+            let transaction = try await snapshot.execute(try await snapshot.validate(twoCommitPlan(snapshot)))
+            try await transaction.accept()
+        }
+
+        let identities = try await run(repository, ["log", "-2", "--format=%an <%ae>|%cn <%ce>"])
+        let monaIdent = "Mona Lisa <mona@example.com>|Mona Lisa <mona@example.com>"
+        #expect(identities == "\(monaIdent)\n\(monaIdent)\n")
+        #expect(try await subjects(repository) == ["Change the end", "Change the start", "Initial"])
+    }
+
+    @Test("refuses the capture when the repository's identity override has none to use")
+    func identityUnavailable() async throws {
+        let repository = try await repositoryWithTwoFiles()
+        let original = try await tip(repository)
+        let index = try indexFile(repository)
+
+        try await withIdentity(IdentitySequence([.unavailable("No identity")])) {
+            let error = await #expect(throws: AssistedCommitError.self) {
+                _ = try await capture(repository, try await everything(repository))
+            }
+            // The cause is kept for the app to show.
+            #expect(error?.underlying as? CommitIdentityUnavailableError == CommitIdentityUnavailableError("No identity"))
+        }
+
+        #expect(try await tip(repository) == original)
+        #expect(try indexFile(repository).bytes == index.bytes)
+        #expect(try read(repository, "a.txt") == text(changedLines))
     }
 }

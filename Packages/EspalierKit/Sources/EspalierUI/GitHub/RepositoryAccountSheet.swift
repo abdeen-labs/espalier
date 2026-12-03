@@ -32,9 +32,13 @@ nonisolated struct RepositoryAccountContent: Sendable, Equatable {
     var step: Step
     /// The accounts to choose among.
     var accounts: [Account]
+    /// Whether the repository then commits with the account's name and
+    /// email (Settings ▸ Git's Each Account).
+    var commitsAsAccount: Bool
 
     /// The content for `request`, with the signed-in `accounts`.
-    init(request: RepositoryAccountRequest, accounts: [Account], choosingAnother: Bool = false) {
+    init(request: RepositoryAccountRequest, accounts: [Account], choosingAnother: Bool = false, commitsAsAccount: Bool = false) {
+        self.commitsAsAccount = commitsAsAccount
         repositoryName = request.repositoryName
         host = request.host
         endpoint = request.endpoint
@@ -60,7 +64,8 @@ nonisolated struct RepositoryAccountContent: Sendable, Equatable {
         case .signInAgain(let login):
             "\(repositoryName) uses @\(login) on \(host), which isn't signed in. Sign in to keep using this account."
         case .choose, .signIn:
-            "Choose the account Espalier uses for \(repositoryName) on \(host): for GitHub's API and for HTTPS Git. Your commits' author doesn't change."
+            "Choose the account Espalier uses for \(repositoryName) on \(host): for GitHub's API and for HTTPS Git. "
+                + (commitsAsAccount ? "Your commits here use its name and email." : "Your commits' author doesn't change.")
         }
     }
 }
@@ -126,7 +131,12 @@ struct RepositoryAccountPrompt: View {
     @State private var signedIn: [Account] = []
 
     var body: some View {
-        let content = RepositoryAccountContent(request: request, accounts: accounts, choosingAnother: choosingAnother)
+        let content = RepositoryAccountContent(
+            request: request,
+            accounts: accounts,
+            choosingAnother: choosingAnother,
+            commitsAsAccount: context.app.commitIdentities.mode == .accounts
+        )
         if case .signIn = content.step {
             // Nothing to choose from: the server's sign-in.
             SignInSheet(request: SignInRequest(endpoint: request.endpoint)) { account in

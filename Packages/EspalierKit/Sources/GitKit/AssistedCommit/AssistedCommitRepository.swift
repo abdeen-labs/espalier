@@ -648,8 +648,19 @@ struct AssistedPrivateRepository: Sendable {
             }
         }
 
+        // The name and email the run commits with, frozen like the
+        // configuration: the repository's override, else what the process
+        // environment holds. Every key is set or removed, so `git()` asks
+        // for no other during the run.
+        var identity: [String: String?] = [:]
+        let processEnvironment = GitRuntime.current.processEnvironment
+        for key in commitIdentityEnvironmentKeys {
+            identity[key] = .some(processEnvironment[key])
+        }
+        identity.merge(try await commitIdentityEnvironment(["commit"], path: root)) { $1 }
+
         let emptyConfig = POSIXPath.join(directory, "empty-config")
-        return [
+        return identity.merging([
             "GIT_DIR": directory,
             "GIT_COMMON_DIR": directory,
             "GIT_WORK_TREE": root,
@@ -665,7 +676,7 @@ struct AssistedPrivateRepository: Sendable {
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_GRAFT_FILE": POSIXPath.join(directory, "info/grafts"),
             "GIT_NAMESPACE": nil,
-        ]
+        ]) { $1 }
     }
 
     /// One `git config --list` entry as configuration file text: its own

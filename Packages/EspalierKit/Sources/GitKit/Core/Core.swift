@@ -294,6 +294,9 @@ public func git(
     }
     let opts = configured
 
+    // The name and email to commit with here, when they aren't git's own.
+    let identityEnv = try await commitIdentityEnvironment(args, path: path, env: opts.env, runtime: runtime)
+
     return try await withHooksEnv(path: path, options: opts, runtime: runtime) { hooksEnv in
         try await withTrampolineEnv(
             path: path,
@@ -312,6 +315,7 @@ public func git(
             // TERM set git won't consider us as a smart terminal.
             // See https://github.com/git/git/blob/a7312d1a2/editor.c#L11-L15
             var env: [String: String?] = ["TERM": "dumb"]
+            env.merge(identityEnv) { $1 }
             env.merge(opts.env ?? [:]) { $1 }
             env.merge(hooksEnv ?? [:]) { $1 }
             env.merge(trampolineEnv) { $1 }

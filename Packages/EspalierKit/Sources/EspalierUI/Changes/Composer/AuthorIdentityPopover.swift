@@ -1,7 +1,8 @@
 // The author's avatar at the end of the commit message card's footer, and
 // its popover: who the commit is by, and a warning when the email won't
 // link the commit to the GitHub account, or when the branch's rules don't
-// allow it.
+// allow it. A repository that commits as its account (Settings ▸ Git) says
+// whose name and email these are; Update Email then changes the account's.
 
 import EspalierCore
 import GitHubKit
@@ -32,6 +33,12 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
     public var accountEmails: [String]
     /// The address the pop-up starts on, one of `accountEmails`.
     public var preferredAccountEmail: String?
+    /// The account whose name and email the repository commits with; nil
+    /// when they're git's.
+    public var account: AccountIdentity?
+    /// Why the repository can't commit as `account`, when it can't: there's
+    /// no name or email then.
+    public var accountProblem: String?
 
     public init(
         name: String?,
@@ -39,7 +46,9 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
         endpoint: String? = nil,
         warning: Warning? = nil,
         accountEmails: [String] = [],
-        preferredAccountEmail: String? = nil
+        preferredAccountEmail: String? = nil,
+        account: AccountIdentity? = nil,
+        accountProblem: String? = nil
     ) {
         self.name = name
         self.email = email
@@ -47,6 +56,19 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
         self.warning = warning
         self.accountEmails = accountEmails
         self.preferredAccountEmail = preferredAccountEmail
+        self.account = account
+        self.accountProblem = accountProblem
+    }
+
+    /// Whose name and email these are, for a repository that commits as its
+    /// account: "From @login on GitHub.com".
+    public var accountLine: String? {
+        account.map { "From @\($0.login) on \(friendlyHost(ofEndpoint: $0.endpoint))" }
+    }
+
+    /// Whether the avatar carries the warning badge.
+    public var needsAttention: Bool {
+        warning != nil || accountProblem != nil
     }
 
     /// The avatar's user, when there's an identity.
@@ -83,7 +105,10 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
 
     /// What VoiceOver says for the avatar button.
     public var accessibilityLabel: String {
-        switch warning {
+        if accountProblem != nil {
+            return "Commit author: the account has no name and email to commit with"
+        }
+        return switch warning {
         case .misattributed?: "Commit author: the commit may not be attributed to you"
         case .disallowedEmail?: "Commit author: the email address isn't allowed"
         case nil: "Commit author"
@@ -92,18 +117,31 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
 }
 
 extension AuthorIdentityContent {
-    /// The author for a repository: git's identity, checked against the
-    /// branch's author email rules first, then against the account the
-    /// repository uses.
+    /// The author for a repository: its account's identity when it commits
+    /// with one, else git's, checked against the branch's author email
+    /// rules first, then against the account the repository uses.
     @MainActor
     public static func make(_ repository: RepositoryModel, app: AppModel) -> AuthorIdentityContent {
-        guard let identity = repository.gitState.commitAuthor else {
-            return AuthorIdentityContent(name: nil, email: nil)
+        let name: String
+        let email: String
+        var accountIdentity: AccountIdentity?
+        switch app.commitIdentities.source(for: repository.record) {
+        case .unavailable(let problem):
+            return AuthorIdentityContent(name: nil, email: nil, account: repository.record.accountIdentity, accountProblem: problem)
+        case .override(let identity):
+            (name, email) = (identity.name, identity.email)
+            accountIdentity = repository.record.accountIdentity
+        case .gitConfiguration:
+            guard let identity = repository.gitState.commitAuthor else {
+                return AuthorIdentityContent(name: nil, email: nil)
+            }
+            (name, email) = (identity.name, identity.email)
         }
         var content = AuthorIdentityContent(
-            name: identity.name,
-            email: identity.email,
-            endpoint: repository.record.gitHubRepository?.endpoint
+            name: name,
+            email: email,
+            endpoint: repository.record.gitHubRepository?.endpoint,
+            account: accountIdentity
         )
         let account = app.accounts.account(for: repository.record)
         // The branch's author email rules.
@@ -113,7 +151,7 @@ extension AuthorIdentityContent {
                 ruleCount: failures.failed.count + failures.bypassed.count,
                 canBypass: failures.status == .bypass
             )
-        } else if let account, !isAttributableEmailFor(account, identity.email) {
+        } else if let account, !isAttributableEmailFor(account, email) {
             content.warning = .misattributed(isEnterprise: isEnterpriseAccount(account))
         }
         if content.warning != nil, let account {
@@ -204,7 +242,7 @@ struct AuthorAvatar: View {
                     .foregroundStyle(.secondary)
                     .frame(width: size, height: size)
             }
-            if content.warning != nil {
+            if content.needsAttention {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
                     .font(Typography.tinyCount)
@@ -218,7 +256,7 @@ struct AuthorAvatar: View {
 
 /// Who the commit is by, any warning, and where to change it: with a
 /// warning, the account's addresses and Update Email, which sets the global
-/// email.
+/// email, or the account's own when the repository commits as its account.
 public struct AuthorIdentityPopover: View {
     private let content: AuthorIdentityContent
     private let canOpenRepositorySettings: Bool
@@ -247,6 +285,8 @@ public struct AuthorIdentityPopover: View {
     static let accountEmailsLabel = "Your Account Emails"
     /// Update Email's tooltip.
     static let updateEmailHelp = "Use this address as the email in your global Git config"
+    /// Update Email's tooltip for a repository that commits as its account.
+    static let updateAccountEmailHelp = "Use this address for every repository that commits as this account"
 
     public var body: some View {
         VStack(alignment: .leading, spacing: Metrics.insetMedium) {
@@ -260,6 +300,16 @@ public struct AuthorIdentityPopover: View {
                             .font(Typography.secondary)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
+                        if let accountLine = content.accountLine {
+                            Text(accountLine)
+                                .font(Typography.secondary)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else if let problem = content.accountProblem {
+                        Text(problem)
+                            .font(Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Text("Set your name and email in Git settings.")
                             .font(Typography.secondary)
@@ -282,8 +332,12 @@ public struct AuthorIdentityPopover: View {
             }
             HStack(spacing: Metrics.insetSmall) {
                 Spacer(minLength: 0)
-                Button("Repository Settings…", action: onOpenRepositorySettings)
-                    .disabled(!canOpenRepositorySettings)
+                // The repository's own Git config isn't used while it
+                // commits as its account.
+                if content.account == nil {
+                    Button("Repository Settings…", action: onOpenRepositorySettings)
+                        .disabled(!canOpenRepositorySettings)
+                }
                 Button("Git Settings…", action: onOpenGitSettings)
             }
             .buttonStyle(.quiet)
@@ -314,7 +368,7 @@ public struct AuthorIdentityPopover: View {
                 .buttonStyle(.prominent)
                 .controlSize(.small)
                 .disabled(accountEmail.isEmpty)
-                .tooltip(Self.updateEmailHelp)
+                .tooltip(content.account == nil ? Self.updateEmailHelp : Self.updateAccountEmailHelp)
             }
         }
     }

@@ -1510,11 +1510,16 @@ struct ComposerController {
 
     // MARK: The author
 
-    /// Sets the global email to one of the account's addresses; the
-    /// selected repository then reloads its author, which clears the
-    /// warning when nothing local overrides the address.
+    /// Sets the email to one of the account's addresses: the account's
+    /// own commit email when the repository commits as its account, else
+    /// the global one. The selected repository then reloads its author,
+    /// which clears the warning when nothing local overrides the address.
     func updateEmail(_ email: String) async {
         let app = context.app
+        if case .override = app.commitIdentities.source(for: repository.record), let account = repository.record.accountIdentity {
+            app.commitIdentities.update(account, email: email)
+            return
+        }
         await context.presenter.perform { _ throws(OperationError) in
             try await app.setGlobalGitAuthor(name: nil, email: email)
         }

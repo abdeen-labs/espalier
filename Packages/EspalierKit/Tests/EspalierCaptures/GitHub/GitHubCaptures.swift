@@ -142,6 +142,51 @@ struct GitHubCaptures {
         )
     }
 
+    @Test("the question about a repository's account while commits use the accounts' names and emails")
+    func repositoryAccountCommits() {
+        let work = AccountCaptureFixtures.secondDotCom
+        let actions = RepositoryAccountActions(cancel: {}, use: { _ in }, signIn: { _ in }, chooseAnother: {})
+        let content = RepositoryAccountContent(
+            request: RepositoryAccountRequest(repositoryName: "espalier", endpoint: getDotComAPIEndpoint()),
+            accounts: [GitHubCaptureFixtures.octocat, work],
+            commitsAsAccount: true
+        )
+        capture(
+            RepositoryAccountForm(content: content, selection: .constant(work.identity), actions: actions),
+            named: "repositoryAccount-commits",
+            area: area
+        )
+    }
+
+    // MARK: An account's repositories
+
+    @Test("an account's repositories: some its own, one another account's, one without an account; and none on its server")
+    func accountRepositories() {
+        let ids = (0..<5).map { _ in RepositoryID() }
+        let content = AccountRepositoriesContent(
+            login: "joe-work",
+            host: "GitHub.com",
+            repositories: [
+                AccountRepositoryChoice(id: ids[0], name: "billing", fullName: "acme/billing", assignedLogin: "joe-work"),
+                AccountRepositoryChoice(id: ids[1], name: "dotfiles", fullName: "joe/dotfiles", assignedLogin: "joe"),
+                AccountRepositoryChoice(id: ids[2], name: "espalier", fullName: "joe/espalier", assignedLogin: nil),
+                AccountRepositoryChoice(id: ids[3], name: "storefront", fullName: "acme/storefront", assignedLogin: "joe-work"),
+                AccountRepositoryChoice(id: ids[4], name: "website", fullName: "acme/website", assignedLogin: nil),
+            ]
+        )
+        capture(
+            AccountRepositoriesForm(content: content, selection: .constant([ids[0], ids[3], ids[4]]), cancel: {}, save: {}),
+            named: "accountRepositories",
+            area: area
+        )
+        let none = AccountRepositoriesContent(login: "jbloggs", host: "ghe.example.com", repositories: [])
+        capture(
+            AccountRepositoriesForm(content: none, selection: .constant([]), hasChanges: false, cancel: {}, save: {}),
+            named: "accountRepositories-none",
+            area: area
+        )
+    }
+
     // MARK: Push protection
 
     @Test("push protection: secrets, one bypassed, one needing approval")

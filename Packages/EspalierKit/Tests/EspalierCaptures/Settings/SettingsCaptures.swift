@@ -177,17 +177,20 @@ struct SettingsCaptures {
     // MARK: Git
 
     /// The Git pane on a global configuration of `config`, signed in to
-    /// `accounts`, loaded, then changed by `edit`.
+    /// `accounts`, on an app changed by `configure`, loaded, then changed by
+    /// `edit`.
     private func git(
         named name: String,
         config: String,
         signedIn accounts: [Account] = [],
-        edit: (GitSettingsModel) -> Void = { _ in }
+        edit: (GitSettingsModel) -> Void = { _ in },
+        configure: (AppModel) -> Void = { _ in }
     ) async throws {
         try await withIsolatedGitConfig { configPath in
             try Data(config.utf8).write(to: URL(filePath: configPath))
             let harness = try AppHarness()
             let app = try await AccountCaptureFixtures.app(harness, signedIn: accounts)
+            configure(app)
             let context = AccountCaptureFixtures.context(app)
             let settings = GitSettingsModel(app: app, presenter: context.presenter)
             await settings.load()
@@ -213,6 +216,29 @@ struct SettingsCaptures {
             settings.branchChoice = .other
             settings.otherBranch = "..lock"
         }
+    }
+
+    @Test("Git: commits as each account, with two accounts on GitHub.com and one on Enterprise, one with an address of its own")
+    func gitEachAccount() async throws {
+        let work = AccountCaptureFixtures.secondDotCom
+        try await git(
+            named: "git-eachAccount",
+            config: "[user]\n\tname = Joe Bloggs\n\temail = joe@example.com\n[init]\n\tdefaultBranch = main\n",
+            signedIn: [AccountCaptureFixtures.dotCom, work, AccountCaptureFixtures.enterprise],
+            configure: { app in
+                app.commitIdentities.setMode(.accounts)
+                app.commitIdentities.update(work.identity, name: "Joe Bloggs (Work)", email: "joe@work.example.com")
+            }
+        )
+    }
+
+    @Test("Git: commits as each account, signed in to none")
+    func gitEachAccountNone() async throws {
+        try await git(
+            named: "git-eachAccount-none",
+            config: "[user]\n\tname = Joe Bloggs\n\temail = joe@example.com\n",
+            configure: { $0.commitIdentities.setMode(.accounts) }
+        )
     }
 
     @Test("Git: a configuration git can't read")

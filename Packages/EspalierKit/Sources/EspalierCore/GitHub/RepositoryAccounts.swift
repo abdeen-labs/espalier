@@ -33,6 +33,11 @@ extension AppModel {
             return
         }
         setGitHubRepository(gitHubRepository, for: id, accountLogin: login)
+        if commitIdentities.mode == .accounts {
+            // The repository commits as its account: the author it shows
+            // is another's now.
+            models[id]?.requestRefresh(.metadata, reason: .user)
+        }
     }
 
     /// Assigns the repository the account `login` on its GitHub
@@ -223,5 +228,83 @@ public func isSameLogin(_ x: String?, _ y: String?) -> Bool {
     case (nil, nil): true
     case (let x?, let y?): JSCompat.caseInsensitiveEquals(x, y)
     default: false
+    }
+}
+
+// MARK: - An account's repositories
+
+/// A repository in the list on an account's server, for choosing which
+/// repositories use the account (ported from desktop #23223,
+/// lib/account-repositories.ts).
+public struct AccountRepositoryChoice: Sendable, Equatable, Identifiable {
+    public let id: RepositoryID
+    /// The name the repository list shows.
+    public let name: String
+    /// Its GitHub repository: `owner/name`.
+    public let fullName: String
+    /// The login of the account it's assigned, nil without one.
+    public let assignedLogin: String?
+
+    public init(id: RepositoryID, name: String, fullName: String, assignedLogin: String?) {
+        self.id = id
+        self.name = name
+        self.fullName = fullName
+        self.assignedLogin = assignedLogin
+    }
+}
+
+extension AppModel {
+    /// The repositories in the list on `account`'s server, by name: the
+    /// ones it can be assigned.
+    public func repositoryChoices(for account: AccountIdentity) -> [AccountRepositoryChoice] {
+        repositories
+            .compactMap { record -> AccountRepositoryChoice? in
+                guard let gitHubRepository = record.gitHubRepository, JSCompat.strictEquals(gitHubRepository.endpoint, account.endpoint) else {
+                    return nil
+                }
+                return AccountRepositoryChoice(
+                    id: record.id,
+                    name: record.displayName,
+                    fullName: gitHubRepository.fullName,
+                    assignedLogin: record.accountLogin
+                )
+            }
+            .sorted { JSCompat.caseInsensitiveCompare($0.name, $1.name) < 0 }
+    }
+
+    /// The choices that start checked for `account`: the repositories
+    /// assigned to it, and, for an account that just signed in
+    /// (`includingUnassigned`), those without an account.
+    public func initialRepositorySelection(
+        _ choices: [AccountRepositoryChoice],
+        for account: AccountIdentity,
+        includingUnassigned: Bool
+    ) -> Set<RepositoryID> {
+        Set(choices.filter { choice in
+            choice.assignedLogin.map { isSameLogin($0, account.login) } ?? includingUnassigned
+        }.map(\.id))
+    }
+
+    /// Makes `selected` the repositories on `account`'s server that use it:
+    /// each one selected is assigned the account, and each one assigned to
+    /// it that isn't selected is left without an account. Every other
+    /// repository keeps its own, and no remote is changed.
+    ///
+    /// - Throws: `.precondition` when the account isn't signed in.
+    public func setRepositories(_ selected: Set<RepositoryID>, for account: AccountIdentity) async throws(OperationError) {
+        guard accounts.account(account) != nil else {
+            throw OperationError(
+                .precondition("@\(account.login) isn't signed in to \(friendlyHost(ofEndpoint: account.endpoint))."),
+                operation: .assignAccount
+            )
+        }
+        for choice in repositoryChoices(for: account) {
+            let isAssigned = choice.assignedLogin.map { isSameLogin($0, account.login) } ?? false
+            if selected.contains(choice.id), !isAssigned {
+                try await updateRepositoryAccount(choice.id, login: account.login)
+            } else if !selected.contains(choice.id), isAssigned {
+                try await updateRepositoryAccount(choice.id, login: nil)
+            }
+        }
     }
 }

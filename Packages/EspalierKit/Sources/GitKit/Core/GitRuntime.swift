@@ -77,6 +77,11 @@ public struct GitRuntime: Sendable {
     /// Only the character set: messages stay in English. `nil` adds none.
     public var defaultLocale: String?
 
+    /// Supplies the name and email to commit with at a path in place of
+    /// git's configured ones (`commitIdentityEnvironment`). `nil` leaves
+    /// every commit to git's own identity.
+    public var commitIdentity: (any GitCommitIdentityProvider)?
+
     public init(
         gitDirectory: URL,
         processEnvironment: [String: String] = ProcessInfo.processInfo.environment,
@@ -84,7 +89,8 @@ public struct GitRuntime: Sendable {
         trampoline: (any GitTrampoline)? = nil,
         hooks: (any GitHooksEnvironment)? = nil,
         resolveProxy: (@Sendable (_ url: String) async throws -> String?)? = nil,
-        defaultLocale: String? = nil
+        defaultLocale: String? = nil,
+        commitIdentity: (any GitCommitIdentityProvider)? = nil
     ) {
         self.gitDirectory = gitDirectory
         self.launchEnvironment = processEnvironment
@@ -93,6 +99,7 @@ public struct GitRuntime: Sendable {
         self.hooks = hooks
         self.resolveProxy = resolveProxy
         self.defaultLocale = defaultLocale
+        self.commitIdentity = commitIdentity
     }
 
     /// The path of the git executable.

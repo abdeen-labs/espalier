@@ -437,6 +437,7 @@ struct RepositorySettingsForm: View {
                         account: model.endpoint == nil ? nil : RemotePaneAccount(
                             accounts: model.accountChoices,
                             signedOutLogin: model.signedOutLogin,
+                            commitsAsAccount: model.app.commitIdentities.mode == .accounts,
                             login: $model.accountLogin
                         ),
                         add: { model.addRemote() },

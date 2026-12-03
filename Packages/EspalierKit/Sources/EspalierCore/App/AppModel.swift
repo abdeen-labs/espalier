@@ -102,6 +102,9 @@ public final class AppModel {
     @ObservationIgnored public let preferences: Preferences
     @ObservationIgnored public let prompts: PromptCenter
     @ObservationIgnored public let accounts: AccountsModel
+    /// The accounts' commit names and emails, and whether repositories use
+    /// them.
+    @ObservationIgnored public let commitIdentities: CommitIdentitiesModel
     @ObservationIgnored public let integrations: IntegrationsModel
     @ObservationIgnored public let clones: CloneCoordinator
     @ObservationIgnored public let ai: AIModel
@@ -156,6 +159,7 @@ public final class AppModel {
         preferences = Preferences(store: PreferenceStore(environment.defaults.defaults), homeDirectory: environment.homeDirectory)
         prompts = environment.prompts
         accounts = AccountsModel(store: environment.accountsStore)
+        commitIdentities = CommitIdentitiesModel(store: preferences.store)
         integrations = IntegrationsModel(environment: environment, preferences: preferences)
         clones = CloneCoordinator()
         ai = AIModel(environment: environment)
@@ -169,6 +173,8 @@ public final class AppModel {
         worktreeActivity.app = self
         workClock.app = self
         accounts.attach(to: self)
+        commitIdentities.app = self
+        environment.commitIdentityResolver.attach(to: self)
         ai.attach(to: self)
     }
 

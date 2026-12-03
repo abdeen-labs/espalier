@@ -497,6 +497,11 @@ extension CommitModel {
             if error.code == .cancelled {
                 return make(.cancelled(.userCancelled))
             }
+            // The repository's account has no name and email to commit
+            // with: the message says which, and Settings fixes it.
+            if let identityError = error.underlying as? CommitIdentityUnavailableError {
+                return make(.precondition(identityError.message), recoveries: [.openSettings(.git)])
+            }
             // Git's own failure (a hook, signing, a filter) says the most.
             if let gitError = error.underlying as? GitError {
                 let classified = await ErrorClassifier.classify(
