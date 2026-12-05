@@ -2,7 +2,10 @@
 // pointer over a block, the selection, the cursor), so each line's Core Text
 // lines are built once per width, color, and token generation, as are line
 // numbers and hunk headers. The cache empties when the document, tokens,
-// font, wrap width, or appearance change.
+// font, wrap width, or appearance change. A run that reads right to left is
+// one line Core Text orders and joins, at its own width in the columns the
+// run takes: centered in them, from their left edge when it ends its visual
+// line, and narrowed to fit when it's wider than they are.
 
 import AppKit
 import GitKit
@@ -19,6 +22,68 @@ final class DiffTextCache {
         let column: Int
         /// Drawn as one line (printable ASCII), or glyph by glyph.
         let isSimple: Bool
+        /// Reads right to left: drawn as one line, in the run's columns.
+        var isRightToLeft = false
+        /// The columns a right-to-left run takes.
+        var columns = 0
+        /// Whether a right-to-left run ends its visual line.
+        var endsLine = false
+        /// A right-to-left run's line's width.
+        var width: CGFloat = 0
+
+        /// Where a right-to-left run's line is drawn: how far from its
+        /// columns' left edge, and how much narrower than it is.
+        func placement(characterWidth: CGFloat) -> (offset: CGFloat, scale: CGFloat) {
+            let space = CGFloat(columns) * characterWidth
+            let scale = width > space && width > 0 ? space / width : 1
+            return (endsLine ? 0 : (space - width * scale) / 2, scale)
+        }
+
+        /// The code unit offset, in the content, at `x` of a right-to-left
+        /// run's line.
+        func offset(atX x: CGFloat) -> Int {
+            let index = CTLineGetStringIndexForPosition(line, CGPoint(x: x, y: 0))
+            return range.lowerBound + min(max(index, 0), range.count)
+        }
+
+        /// Where the code units of `part` (in the content) are drawn in a
+        /// right-to-left run's line: the extents of their glyphs, merged
+        /// where they touch.
+        func extents(of part: Range<Int>) -> [ClosedRange<CGFloat>] {
+            guard let glyphRuns = CTLineGetGlyphRuns(line) as? [CTRun] else {
+                return []
+            }
+            var extents: [ClosedRange<CGFloat>] = []
+            for glyphRun in glyphRuns {
+                let count = CTRunGetGlyphCount(glyphRun)
+                guard count > 0 else {
+                    continue
+                }
+                var indices = [CFIndex](repeating: 0, count: count)
+                var advances = [CGSize](repeating: .zero, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetStringIndices(glyphRun, CFRange(location: 0, length: count), &indices)
+                CTRunGetAdvances(glyphRun, CFRange(location: 0, length: count), &advances)
+                CTRunGetPositions(glyphRun, CFRange(location: 0, length: count), &positions)
+                // A run's positions and advances are in its text matrix's
+                // space: a fallback font drawn larger has its scale there.
+                let scale = CTRunGetTextMatrix(glyphRun).a
+                for glyph in 0..<count where advances[glyph].width > 0 && part.contains(range.lowerBound + indices[glyph]) {
+                    let x = positions[glyph].x * scale
+                    extents.append(x...(x + advances[glyph].width * scale))
+                }
+            }
+            extents.sort { $0.lowerBound < $1.lowerBound }
+            var merged: [ClosedRange<CGFloat>] = []
+            for extent in extents {
+                if let last = merged.last, extent.lowerBound <= last.upperBound + 0.5 {
+                    merged[merged.count - 1] = last.lowerBound...max(last.upperBound, extent.upperBound)
+                } else {
+                    merged.append(extent)
+                }
+            }
+            return merged
+        }
     }
 
     /// A line's text: its visual lines' runs.
@@ -110,7 +175,22 @@ final class DiffTextCache {
         for visualLine in 0..<layout.visualLineCount {
             visualLines.append(layout.runs(ofVisualLine: visualLine, units: units).map { run in
                 let substring = attributed.attributedSubstring(from: NSRange(location: run.range.lowerBound, length: run.range.count))
-                return Run(line: CTLineCreateWithAttributedString(substring), range: run.range, column: run.column, isSimple: run.isSimple)
+                guard run.isRightToLeft else {
+                    return Run(line: CTLineCreateWithAttributedString(substring), range: run.range, column: run.column, isSimple: run.isSimple)
+                }
+                let rightToLeft = NSMutableAttributedString(attributedString: substring)
+                rightToLeft.addAttribute(Self.paragraphStyleKey, value: Self.rightToLeftStyle, range: NSRange(location: 0, length: rightToLeft.length))
+                let line = CTLineCreateWithAttributedString(rightToLeft)
+                return Run(
+                    line: line,
+                    range: run.range,
+                    column: run.column,
+                    isSimple: false,
+                    isRightToLeft: true,
+                    columns: run.columns,
+                    endsLine: run.endsLine,
+                    width: CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+                )
             })
         }
         let prepared = PreparedText(visualLines: visualLines)
@@ -120,6 +200,18 @@ final class DiffTextCache {
         texts[key] = prepared
         return prepared
     }
+
+    private static let paragraphStyleKey = NSAttributedString.Key(kCTParagraphStyleAttributeName as String)
+
+    /// A paragraph that reads right to left, as a right-to-left run does
+    /// whatever it starts with.
+    private static let rightToLeftStyle: CTParagraphStyle = {
+        var direction = CTWritingDirection.rightToLeft
+        return withUnsafePointer(to: &direction) { value in
+            var setting = CTParagraphStyleSetting(spec: .baseWritingDirection, valueSize: MemoryLayout<CTWritingDirection>.size, value: value)
+            return CTParagraphStyleCreate(&setting, 1)
+        }
+    }()
 
     /// The "+" or "−" marker, bold under Increase Contrast.
     func marker(_ marker: String, color: NSColor, bold: Bool, fontSize: CGFloat) -> CTLine {

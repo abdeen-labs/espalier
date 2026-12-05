@@ -7,7 +7,9 @@
 // monos never join characters (`calt` and `liga` off: the diff shows exact
 // characters), and it falls back on the system font's cascade list, so a
 // missing glyph (CJK, emoji, arrows) takes the same font, and line height,
-// as it would in SF. A face that fails to load is the system's font.
+// as it would in SF. Maple Mono's Arabic is the system's rounded Arabic
+// face, which is as soft as it is. A face that fails to load is the system's
+// font.
 
 import AppKit
 import CoreText
@@ -69,6 +71,9 @@ nonisolated struct BundledFace: Sendable, Hashable {
     let regularWeight: Int
     /// Whether it's monospaced: ligatures and contextual alternates off.
     let isMono: Bool
+    /// Whether Arabic, which no bundled face has, is drawn in the system's
+    /// rounded Arabic face in place of its plain one.
+    var roundsArabic = false
 
     static let geist = BundledFace(
         family: "Geist",
@@ -101,7 +106,8 @@ nonisolated struct BundledFace: Sendable, Hashable {
         names: [400: "MapleMonoNL-Regular"],
         isVariable: true,
         regularWeight: 400,
-        isMono: true
+        isMono: true,
+        roundsArabic: true
     )
 
     static let geistMono = BundledFace(
@@ -151,7 +157,8 @@ nonisolated struct BundledFace: Sendable, Hashable {
                 [NSFontDescriptor.FeatureKey.typeIdentifier: kContextualAlternatesType, NSFontDescriptor.FeatureKey.selectorIdentifier: kContextualAlternatesOffSelector],
             ]
         }
-        attributes[.cascadeList] = Self.cascadeList
+        let arabic = roundsArabic ? Self.roundedArabic(weight: drawnWeight(weight)) : nil
+        attributes[.cascadeList] = (arabic.map { [$0] } ?? []) + Self.cascadeList
         let descriptor = NSFontDescriptor(fontAttributes: attributes)
         let font = NSFont(descriptor: descriptor, size: size)
             ?? FontFallback.checked(isMono ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size), size: size, design: isMono ? .mono : .sans)
@@ -170,6 +177,31 @@ nonisolated struct BundledFace: Sendable, Hashable {
         }
         return Font.custom(name(for: weight), size: size, relativeTo: style ?? .body)
     }
+
+    /// The system's rounded Arabic face (SF Arabic Rounded) for a face drawn
+    /// at `weight`: one weight heavier and a tenth larger, where its strokes
+    /// and letters are the size of Maple Mono's. A fallback keeps its
+    /// weight and its matrix, not its size. Nil when the system has no
+    /// rounded face with Arabic.
+    private static func roundedArabic(weight: Int) -> NSFontDescriptor? {
+        let size = NSFont.systemFontSize
+        let system = FontFallback.checked(.systemFont(ofSize: size, weight: NSFont.Weight(axisValue: weight + 100)), size: size, design: .sans)
+        guard let design = system.fontDescriptor.withDesign(.rounded), let rounded = NSFont(descriptor: design, size: size) else {
+            return nil
+        }
+        // The font the rounded system font draws an Arabic letter in.
+        let letter = "\u{0639}" as NSString
+        let arabic = CTFontCreateForString(rounded as CTFont, letter, CFRange(location: 0, length: letter.length))
+        var character = letter.character(at: 0)
+        var glyph = CGGlyph(0)
+        guard CTFontGetGlyphsForCharacters(arabic, &character, &glyph, 1) else {
+            return nil
+        }
+        return (arabic as NSFont).fontDescriptor.withMatrix(AffineTransform(scale: arabicScale))
+    }
+
+    /// How much larger than the face the rounded Arabic face is drawn.
+    private static let arabicScale: CGFloat = 1.1
 
     /// The system font's fallbacks.
     nonisolated(unsafe) private static let cascadeList: [NSFontDescriptor] = {
@@ -232,6 +264,21 @@ extension Font.Weight {
 }
 
 extension NSFont.Weight {
+    /// The weight nearest a value on the 100 to 900 scale of a weight axis.
+    nonisolated init(axisValue: Int) {
+        switch axisValue {
+        case ..<150: self = .ultraLight
+        case ..<250: self = .thin
+        case ..<350: self = .light
+        case ..<450: self = .regular
+        case ..<550: self = .medium
+        case ..<650: self = .semibold
+        case ..<750: self = .bold
+        case ..<850: self = .heavy
+        default: self = .black
+        }
+    }
+
     /// The weight on the 100 to 900 scale of a weight axis.
     nonisolated var axisValue: Int {
         switch self {

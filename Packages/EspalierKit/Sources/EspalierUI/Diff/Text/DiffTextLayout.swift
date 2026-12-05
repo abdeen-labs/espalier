@@ -9,6 +9,10 @@
 // change without measuring any text. Lines with tabs or wide characters
 // that need wrapping are laid out scalar by scalar (a wide character that
 // doesn't fit moves to the next line; a tab stops at the end of a line).
+// Text that reads right to left (Arabic, Hebrew) counts its columns the
+// same way, and is a run of its own on its visual line: the run takes the
+// columns its characters count, and is laid out right to left in them
+// (`BidiLevels`).
 // Offsets are UTF-16 code units, as NSString's are.
 
 import Foundation
@@ -192,6 +196,14 @@ nonisolated struct LineLayout: Sendable {
         /// Whether every scalar of the run is printable ASCII, so it can be
         /// drawn as one line of text (each code unit one column).
         var isSimple: Bool
+        /// Whether the run reads right to left: drawn as one line of text,
+        /// laid out right to left in its columns.
+        var isRightToLeft = false
+        /// The columns a right-to-left run takes.
+        var columns = 0
+        /// Whether only spaces and tabs follow a right-to-left run on its
+        /// visual line.
+        var endsLine = false
     }
 
     let columnsPerLine: Int
@@ -212,6 +224,14 @@ nonisolated struct LineLayout: Sendable {
     private var widthOfUnit: [Int8] = []
     /// The code units that are tabs.
     private var tabUnits: Set<Int> = []
+    /// Each code unit's bidirectional level (`BidiLevels`), a visual line's
+    /// trailing spaces at 0; empty when nothing reads right to left.
+    private var levelOfUnit: [UInt8] = []
+
+    /// Whether any of the line reads right to left.
+    var hasRightToLeft: Bool {
+        !levelOfUnit.isEmpty
+    }
 
     /// The number of visual lines.
     var visualLineCount: Int {
@@ -249,10 +269,14 @@ nonisolated struct LineLayout: Sendable {
         var lineStart = 0
         var offset = 0
         var isFirst = skippingFirstScalar
+        var mayReadRightToLeft = false
         for scalar in text.unicodeScalars {
             if isFirst {
                 isFirst = false
                 continue
+            }
+            if scalar.value >= 0x0590, BidiLevels.isRightToLeftScript(scalar.value) {
+                mayReadRightToLeft = true
             }
             let isTab = scalar == "\t"
             var width = isTab ? tabSize - column % tabSize : DisplayColumns.width(of: scalar)
@@ -287,6 +311,37 @@ nonisolated struct LineLayout: Sendable {
         columnOfUnit = columns
         widthOfUnit = widths
         tabUnits = tabs
+        if mayReadRightToLeft {
+            levelOfUnit = Self.levels(of: text, skippingFirstScalar: skippingFirstScalar, utf16Count: info.utf16Count, lineStarts: starts)
+        }
+    }
+
+    /// Each code unit's bidirectional level, with the spaces that end a
+    /// visual line at 0 (they stay where the line ends); empty when nothing
+    /// reads right to left.
+    private static func levels(of text: String, skippingFirstScalar: Bool, utf16Count: Int, lineStarts: [Int]) -> [UInt8] {
+        let scalars = Array(text.unicodeScalars.dropFirst(skippingFirstScalar ? 1 : 0))
+        guard let scalarLevels = BidiLevels.resolve(scalars) else {
+            return []
+        }
+        var levels = [UInt8](repeating: 0, count: utf16Count)
+        var isSpace = [Bool](repeating: false, count: utf16Count)
+        var offset = 0
+        for (index, scalar) in scalars.enumerated() {
+            for unit in 0..<scalar.utf16.count where offset + unit < utf16Count {
+                levels[offset + unit] = scalarLevels[index]
+                isSpace[offset + unit] = scalar.properties.isWhitespace
+            }
+            offset += scalar.utf16.count
+        }
+        for (line, start) in lineStarts.enumerated() {
+            var end = (line + 1 < lineStarts.count ? lineStarts[line + 1] : utf16Count) - 1
+            while end >= start, isSpace[end] {
+                levels[end] = 0
+                end -= 1
+            }
+        }
+        return levels.contains(where: { $0 > 0 }) ? levels : []
     }
 
     /// The code units of a visual line.
@@ -390,8 +445,9 @@ nonisolated struct LineLayout: Sendable {
         return range.upperBound
     }
 
-    /// The runs of a visual line: split at tabs (drawn as space) and where
-    /// characters stop or start being printable ASCII.
+    /// The runs of a visual line: split at tabs (drawn as space), where
+    /// characters stop or start being printable ASCII, and around text that
+    /// reads right to left.
     func runs(ofVisualLine line: Int, units: [UInt16]) -> [Run] {
         let range = range(ofVisualLine: line)
         guard !range.isEmpty else {
@@ -405,6 +461,23 @@ nonisolated struct LineLayout: Sendable {
         var runIsSimple = true
         var offset = range.lowerBound
         while offset < range.upperBound {
+            if hasRightToLeft, levelOfUnit[offset] > 0 {
+                if runStart < offset {
+                    runs.append(Run(range: runStart..<offset, column: Int(columnOfUnit[runStart]), isSimple: runIsSimple))
+                }
+                var end = offset
+                while end < range.upperBound, levelOfUnit[end] > 0 {
+                    end += 1
+                }
+                let column = Int(columnOfUnit[offset])
+                let columnAfter = end < range.upperBound ? Int(columnOfUnit[end]) : endColumn(ofVisualLine: line)
+                let endsLine = (end..<range.upperBound).allSatisfy { $0 < units.count && (units[$0] == 0x20 || units[$0] == 0x09) }
+                runs.append(Run(range: offset..<end, column: column, isSimple: false, isRightToLeft: true, columns: columnAfter - column, endsLine: endsLine))
+                offset = end
+                runStart = end
+                runIsSimple = true
+                continue
+            }
             if tabUnits.contains(offset) || (offset < units.count && units[offset] < 0x20) {
                 // Tabs and control characters draw as space.
                 if runStart < offset {

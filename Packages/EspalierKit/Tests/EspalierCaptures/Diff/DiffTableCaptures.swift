@@ -1,7 +1,8 @@
 // The diff table: unified and split, included and excluded lines with
 // tinted numbers and the handle, wrapping with a hanging indent, unwrapped
-// lines scrolled sideways, intra-line ranges, hunk headers with their
-// expansion buttons and checkbox, a missing newline, a conflicted file's
+// lines scrolled sideways, text that reads right to left, intra-line
+// ranges, hunk headers with their expansion buttons and checkbox, a
+// missing newline, a conflicted file's
 // conflicts as blocks (one with the common ancestor's lines; two, a button
 // hovered), find's matches, text selection, the line cursor, and hover
 // (syntax color is DiffHighlightCaptures'). Unified, split, staging, find,
@@ -71,6 +72,28 @@ struct DiffTableCaptures {
     @Test("wrapped, with a tab and wide characters")
     func wrapped() async {
         await capture("table-wrapped", size: CGSize(width: 480, height: 220), DiffTableContent(fileID: "a", diff: DiffCaptureFixtures.wrapping))
+    }
+
+    @Test("text that reads right to left, in strings and comments")
+    func rightToLeft() async {
+        await capture(
+            "table-right-to-left",
+            size: CGSize(width: 900, height: 240),
+            appearances: CaptureAppearance.allCases,
+            DiffTableContent(fileID: "a", diff: DiffCaptureFixtures.rightToLeft)
+        )
+    }
+
+    @Test("right-to-left text wrapped, split, with find's matches in it")
+    func rightToLeftFind() async {
+        await capture(
+            "table-right-to-left-find",
+            size: CGSize(width: 900, height: 380),
+            DiffTableContent(fileID: "a", diff: DiffCaptureFixtures.rightToLeft, isSplit: true)
+        ) { scene in
+            scene.controller.find.show(focus: false, from: DiffFindPosition(row: 0, column: .before, offset: 0))
+            scene.controller.find.query = "\u{0627}\u{0644}\u{0630}\u{0643}\u{0627}\u{0621}"
+        }
     }
 
     @Test("unwrapped lines scrolled sideways: the numbers stay")

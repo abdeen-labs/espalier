@@ -16,7 +16,9 @@
 // one).
 // Text is drawn with Core Text at monospace columns: runs of printable
 // ASCII as one line, other characters glyph by glyph at their columns, so
-// wide and fallback glyphs never shift the columns hit-testing assumes.
+// wide and fallback glyphs never shift the columns hit-testing assumes. A
+// run that reads right to left is one line in the columns it takes, and
+// its highlights and selection are where its glyphs are.
 
 import AppKit
 import EspalierCore
@@ -461,6 +463,13 @@ struct DiffRowRenderer {
         }
         let layout = controller.layout(ofLine: line, side: side)
         let scrollX = controller.textScrollX
+        let prepared = controller.textCache.text(
+            line: line,
+            documentLine: documentLine,
+            layout: layout,
+            tokens: controller.shownContent?.tokens.tokens(for: documentLine),
+            font: controller.codeFont
+        )
 
         context.saveGState()
         context.clip(to: textArea)
@@ -469,27 +478,20 @@ struct DiffRowRenderer {
         // (the current one stronger), then the selection, behind the text.
         if !excluded, let change = controller.intraLineChange(ofLine: line), documentLine.conflict == nil {
             (documentLine.type == .add ? DiffColors.addedChange : DiffColors.deletedChange).setFill()
-            fill(range: change.location..<change.max, layout: layout, half: half, side: side, scrollX: scrollX, radius: DiffTableMetrics.intraLineRadius)
+            fill(range: change.location..<change.max, layout: layout, prepared: prepared, side: side, scrollX: scrollX, radius: DiffTableMetrics.intraLineRadius)
         }
         let selectionSide: DiffColumn = document.isSplit ? side : .before
         for highlight in controller.find.highlights(row: row, column: selectionSide) {
             (highlight.isCurrent ? DiffColors.currentFindMatch : DiffColors.findMatch).setFill()
-            fill(range: highlight.range, layout: layout, half: half, side: side, scrollX: scrollX, radius: DiffTableMetrics.intraLineRadius)
+            fill(range: highlight.range, layout: layout, prepared: prepared, side: side, scrollX: scrollX, radius: DiffTableMetrics.intraLineRadius)
         }
         if let selection = controller.textSelection, selection.column == selectionSide,
            let range = selection.range(inRow: row, contentLength: documentLine.info.utf16Count), !range.isEmpty {
             (controller.isFocused ? Palette.textSelection : Palette.textSelectionInactive).setFill()
-            fill(range: range, layout: layout, half: half, side: side, scrollX: scrollX)
+            fill(range: range, layout: layout, prepared: prepared, side: side, scrollX: scrollX)
         }
 
         // The text: faded on a line left out.
-        let prepared = controller.textCache.text(
-            line: line,
-            documentLine: documentLine,
-            layout: layout,
-            tokens: controller.shownContent?.tokens.tokens(for: documentLine),
-            font: controller.codeFont
-        )
         if excluded {
             context.setAlpha(DiffTableMetrics.excludedTextOpacity)
         }
@@ -506,6 +508,9 @@ struct DiffRowRenderer {
                 }
                 if run.isSimple {
                     drawLine(run.line, x: x, baseline: baseline)
+                } else if run.isRightToLeft {
+                    let placement = run.placement(characterWidth: font.characterWidth)
+                    drawLine(run.line, x: x + placement.offset, baseline: baseline, scale: placement.scale)
                 } else {
                     drawGlyphs(of: run.line, runStart: run.range.lowerBound, layout: layout, side: side, scrollX: scrollX, baseline: baseline)
                 }
@@ -516,7 +521,7 @@ struct DiffRowRenderer {
 
     /// Fills the rects a range of code units covers, visual line by visual
     /// line, with rounded corners when `radius` isn't zero.
-    private func fill(range: Range<Int>, layout: LineLayout, half: DiffRowGeometry.Half, side: DiffColumn, scrollX: CGFloat, radius: CGFloat = 0) {
+    private func fill(range: Range<Int>, layout: LineLayout, prepared: DiffTextCache.PreparedText, side: DiffColumn, scrollX: CGFloat, radius: CGFloat = 0) {
         for visualLine in 0..<layout.visualLineCount {
             let lineRange = layout.range(ofVisualLine: visualLine)
             let lower = max(range.lowerBound, lineRange.lowerBound)
@@ -524,27 +529,84 @@ struct DiffRowRenderer {
             guard lower < upper else {
                 continue
             }
-            let startColumn = layout.column(of: lower)
-            let endColumn = upper >= lineRange.upperBound ? layout.endColumn(ofVisualLine: visualLine) : layout.column(of: upper)
-            let x0 = geometry.x(ofColumn: startColumn, side: side, scrollX: scrollX)
-            let x1 = geometry.x(ofColumn: max(endColumn, startColumn), side: side, scrollX: scrollX)
-            let rect = CGRect(x: x0, y: CGFloat(visualLine) * font.lineHeight, width: max(x1 - x0, 1), height: font.lineHeight)
-            if radius > 0 {
-                let corner = min(radius, rect.width / 2)
-                NSBezierPath(roundedRect: rect, xRadius: corner, yRadius: corner).fill()
-            } else {
-                rect.fill(using: .sourceOver)
+            let runs = visualLine < prepared.visualLines.count ? prepared.visualLines[visualLine] : []
+            for extent in extents(of: lower..<upper, visualLine: visualLine, layout: layout, runs: runs, side: side, scrollX: scrollX) {
+                let rect = CGRect(
+                    x: extent.lowerBound,
+                    y: CGFloat(visualLine) * font.lineHeight,
+                    width: max(extent.upperBound - extent.lowerBound, 1),
+                    height: font.lineHeight
+                )
+                if radius > 0 {
+                    let corner = min(radius, rect.width / 2)
+                    NSBezierPath(roundedRect: rect, xRadius: corner, yRadius: corner).fill()
+                } else {
+                    rect.fill(using: .sourceOver)
+                }
             }
         }
     }
 
+    /// Where a range of a visual line's code units is drawn, left to right:
+    /// its columns, and inside a right-to-left run, its glyphs (the run's
+    /// columns when the range covers the whole run).
+    private func extents(
+        of range: Range<Int>,
+        visualLine: Int,
+        layout: LineLayout,
+        runs: [DiffTextCache.Run],
+        side: DiffColumn,
+        scrollX: CGFloat
+    ) -> [ClosedRange<CGFloat>] {
+        let lineRange = layout.range(ofVisualLine: visualLine)
+        var extents: [ClosedRange<CGFloat>] = []
+        func addColumns(_ lower: Int, _ upper: Int) {
+            let startColumn = layout.column(of: lower)
+            let endColumn = upper >= lineRange.upperBound ? layout.endColumn(ofVisualLine: visualLine) : layout.column(of: upper)
+            let x0 = geometry.x(ofColumn: startColumn, side: side, scrollX: scrollX)
+            let x1 = geometry.x(ofColumn: max(endColumn, startColumn), side: side, scrollX: scrollX)
+            extents.append(x0...max(x1, x0))
+        }
+        var start = range.lowerBound
+        for run in runs where run.isRightToLeft && run.range.overlaps(range) {
+            if start < run.range.lowerBound {
+                addColumns(start, run.range.lowerBound)
+            }
+            let origin = geometry.x(ofColumn: run.column, side: side, scrollX: scrollX)
+            let part = range.clamped(to: run.range)
+            if part == run.range {
+                extents.append(origin...(origin + CGFloat(run.columns) * font.characterWidth))
+            } else {
+                let placement = run.placement(characterWidth: font.characterWidth)
+                for extent in run.extents(of: part) {
+                    extents.append((origin + placement.offset + extent.lowerBound * placement.scale)...(origin + placement.offset + extent.upperBound * placement.scale))
+                }
+            }
+            start = run.range.upperBound
+        }
+        if start < range.upperBound {
+            addColumns(start, range.upperBound)
+        }
+        // Parts that meet are one.
+        extents.sort { $0.lowerBound < $1.lowerBound }
+        var merged: [ClosedRange<CGFloat>] = []
+        for extent in extents {
+            if let last = merged.last, extent.lowerBound <= last.upperBound + 0.5 {
+                merged[merged.count - 1] = last.lowerBound...max(last.upperBound, extent.upperBound)
+            } else {
+                merged.append(extent)
+            }
+        }
+        return merged
+    }
+
     /// Draws a line of text with its baseline at `baseline` (the row view
-    /// is flipped; Core Text draws upright).
-    private func drawLine(_ line: CTLine, x: CGFloat, baseline: CGFloat) {
+    /// is flipped; Core Text draws upright), narrowed by `scale`.
+    private func drawLine(_ line: CTLine, x: CGFloat, baseline: CGFloat, scale: CGFloat = 1) {
         context.saveGState()
         context.textMatrix = .identity
         context.translateBy(x: x, y: baseline)
-        context.scaleBy(x: 1, y: -1)
+        context.scaleBy(x: scale, y: -1)
         context.textPosition = .zero
         CTLineDraw(line, context)
         context.restoreGState()

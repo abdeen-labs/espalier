@@ -107,7 +107,8 @@ palette and background. Views use the tokens, which read the current look.
   links, raised pillow controls with bold titles, a thick graph with round
   dots, status colors from an orchard (leaf, tomato,
   honey, grape), and lists that fade out at an edge with more beyond it.
-  Its text is Allo, at its roundest, and its code Maple Mono.
+  Its text is Allo, at its roundest, and its code Maple Mono, with Arabic
+  in SF Arabic Rounded.
 - **Frost** is quiet and precise: a glass window around one inset card,
   its panes clear and divided by hairlines; near-white and near-black
   surfaces; washes for lines, hover, selection, and fields; one neutral

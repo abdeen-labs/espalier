@@ -103,6 +103,28 @@ enum DiffCaptureFixtures {
         textDiff(wrappingPatch)
     }
 
+    /// Arabic, Persian, and Hebrew in code: in strings and comments, a
+    /// changed string, a number after Arabic, and brackets.
+    static let rightToLeftPatch = """
+    diff --git a/AiPill.tsx b/AiPill.tsx
+    index 1111111..2222222 100644
+    --- a/AiPill.tsx
+    +++ b/AiPill.tsx
+    @@ -1,7 +1,7 @@
+     {/* AI-translated Arabic, not reviewed by a native speaker */}
+    -{children ?? (isAr ? '\u{0627}\u{0642}\u{062A}\u{0631}\u{0627}\u{062D} \u{0627}\u{0644}\u{0630}\u{0643}\u{0627}\u{0621} \u{0627}\u{0644}\u{0627}\u{0635}\u{0637}\u{0646}\u{0627}\u{0639}\u{064A} \u{00B7} \u{0644}\u{0644}\u{0645}\u{0631}\u{0627}\u{062C}\u{0639}\u{0629} \u{0623}\u{0648}\u{0644}\u{0627}\u{064B}' : 'AI suggestion \u{00B7} please review')}
+    +{children ?? (isAr ? '\u{0627}\u{0642}\u{062A}\u{0631}\u{0627}\u{062D} \u{0627}\u{0644}\u{0630}\u{0643}\u{0627}\u{0621} \u{0627}\u{0644}\u{0627}\u{0635}\u{0637}\u{0646}\u{0627}\u{0639}\u{064A} \u{00B7} \u{064A}\u{0631}\u{062C}\u{0649} \u{0627}\u{0644}\u{0645}\u{0631}\u{0627}\u{062C}\u{0639}\u{0629}' : 'AI suggestion \u{00B7} please review')}
+     const title = "\u{0625}\u{0639}\u{062F}\u{0627}\u{062F}\u{0627}\u{062A} \u{0627}\u{0644}\u{062D}\u{0633}\u{0627}\u{0628}"; // \u{0627}\u{0644}\u{0639}\u{0646}\u{0648}\u{0627}\u{0646} \u{0627}\u{0644}\u{0631}\u{0626}\u{064A}\u{0633}\u{064A} \u{0644}\u{0644}\u{0635}\u{0641}\u{062D}\u{0629}
+     // \u{0647}\u{0630}\u{0627} \u{062A}\u{0639}\u{0644}\u{064A}\u{0642} \u{0639}\u{0631}\u{0628}\u{064A} \u{0637}\u{0648}\u{064A}\u{0644} \u{064A}\u{0634}\u{0631}\u{062D} \u{0645}\u{0627} \u{062A}\u{0641}\u{0639}\u{0644}\u{0647} \u{0627}\u{0644}\u{062F}\u{0627}\u{0644}\u{0629} \u{0627}\u{0644}\u{062A}\u{0627}\u{0644}\u{064A}\u{0629}
+     const count = { "\u{0639}\u{062F}\u{062F} \u{0627}\u{0644}\u{0645}\u{0644}\u{0641}\u{0627}\u{062A}": 12, label: '\u{0644}\u{0627} \u{0625}\u{0644}\u{0647} \u{0625}\u{0644}\u{0627} \u{0627}\u{0644}\u{0644}\u{0647}' };
+     const persian = '\u{067E}\u{06CC}\u{0627}\u{0645} \u{06A9}\u{0627}\u{0645}\u{06CC}\u{062A} \u{0641}\u{0627}\u{0631}\u{0633}\u{06CC}\u{060C} \u{06AF}\u{0686}\u{067E}\u{0698} \u{06F1}\u{06F2}\u{06F3}';
+     const hebrew = "\u{05E9}\u{05DC}\u{05D5}\u{05DD} \u{05E2}\u{05D5}\u{05DC}\u{05DD} (\u{05D1}\u{05D3}\u{05D9}\u{05E7}\u{05D4})";
+    """
+
+    static var rightToLeft: TextDiff {
+        textDiff(rightToLeftPatch)
+    }
+
     /// A conflicted file's diff against HEAD with the common ancestor's
     /// side (`diff3`): the markers, and ours, base, and theirs between
     /// them.

@@ -1130,8 +1130,34 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let layout = layout(ofLine: line, side: textSide)
         let visualLine = Int(((point.y - rect.minY) / font.lineHeight).rounded(.down))
         let column = geometry.textColumn(atX: x, side: textSide, scrollX: textScrollX)
-        let offset = layout.offset(atVisualLine: visualLine, column: column)
+        let offset = textOffset(ofLine: line, layout: layout, visualLine: visualLine, column: column)
         return .text(row: row, column: textSide, offset: offset)
+    }
+
+    /// The code unit offset nearest a column of a line's visual line: the
+    /// layout's, and inside a run that reads right to left, the one its
+    /// text has there.
+    private func textOffset(ofLine line: Int, layout: LineLayout, visualLine: Int, column: Double) -> Int {
+        guard layout.hasRightToLeft else {
+            return layout.offset(atVisualLine: visualLine, column: column)
+        }
+        let documentLine = document.lines[line]
+        let prepared = textCache.text(
+            line: line,
+            documentLine: documentLine,
+            layout: layout,
+            tokens: shownContent?.tokens.tokens(for: documentLine),
+            font: codeFont
+        )
+        let visualLine = min(max(visualLine, 0), prepared.visualLines.count - 1)
+        guard visualLine >= 0, let run = prepared.visualLines[visualLine].first(where: {
+            $0.isRightToLeft && column >= Double($0.column) && column < Double($0.column + $0.columns)
+        }) else {
+            return layout.offset(atVisualLine: visualLine, column: column)
+        }
+        let placement = run.placement(characterWidth: font.characterWidth)
+        let x = CGFloat(column - Double(run.column)) * font.characterWidth
+        return run.offset(atX: (x - placement.offset) / placement.scale)
     }
 
     /// The text position nearest a point, on a side, for extending a
@@ -1161,7 +1187,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let layout = layout(ofLine: line, side: column)
         let visualLine = Int(((point.y - rect.minY) / font.lineHeight).rounded(.down))
         let textColumn = geometry.textColumn(atX: point.x - textScrollX, side: column, scrollX: textScrollX)
-        return DiffTextPosition(row: row, offset: layout.offset(atVisualLine: visualLine, column: textColumn))
+        return DiffTextPosition(row: row, offset: textOffset(ofLine: line, layout: layout, visualLine: visualLine, column: textColumn))
     }
 
     // MARK: Mouse
