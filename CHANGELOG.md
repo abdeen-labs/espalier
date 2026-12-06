@@ -16,9 +16,25 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8] - 2026-12-06
+
+### Added
+
+- Commit as each account. Settings ▸ Git ▸ Author has Commit as: Git Config, as before, or Each Account. With Each Account, every GitHub account has a name and email of its own, filled in from its profile until you edit them, and a repository commits with its account's. Your Git config stays as it is, for other apps and for repositories without an account.
+- The commit box's author popover names the account a repository commits as, and Update Email there changes that account's address.
+- Repositories… on each account in Settings ▸ Accounts: check the repositories on its server that use it. It opens by itself after you sign in to an account no repository uses yet.
+
 ### Changed
 
+- In Default, Home's In Progress shows each piece of work as a small card, in the same columns as Needs You.
+- Work that's changing now is marked with a pencil on Home and the shelf, in place of the turning arc.
 - The Allo typeface in the Default theme is updated to version 1.2.2, with Cyrillic letters, cleaner stroke ends and tighter spacing at text sizes.
+
+### Fixed
+
+- The diff drew Arabic and Hebrew backward, with Arabic's letters pulled apart. Right-to-left text reads in order now, with its letters joined, and find, the selection, and clicks follow it. In Default, Arabic in code is set in the system's rounded Arabic face, to match Maple Mono.
+- On Home, the checked-out branch's pill changed color a moment after its repository loaded. A branch keeps the color of its name now.
+- Fetching, pulling, or pushing from one of a repository's other worktrees signs in with the repository's account.
 
 ## [1.7.6] - 2026-11-28
 
@@ -345,7 +361,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8...HEAD
+[1.8]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...v1.8
 [1.7.6]: https://github.com/abdeen-labs/espalier/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/abdeen-labs/espalier/compare/v1.7.4...v1.7.5
 [1.7.4]: https://github.com/abdeen-labs/espalier/compare/v1.7.3...v1.7.4
