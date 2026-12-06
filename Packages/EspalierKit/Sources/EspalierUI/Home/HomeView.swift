@@ -607,8 +607,8 @@ extension Metrics {
         public static let dismissSymbolSize: CGFloat = 10
         /// A row of In Progress.
         public static let progressRowHeight: CGFloat = 40
-        /// Inside In Progress's card.
-        public static let progressInset: CGFloat = 6
+        /// Inside a card of In Progress.
+        public static let progressCardPadding = EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)
         /// A row's sides.
         public static let rowPadding: CGFloat = 12
         /// How far a card or row starts from as it arrives.

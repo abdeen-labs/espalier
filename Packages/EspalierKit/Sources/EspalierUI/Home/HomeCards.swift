@@ -474,8 +474,9 @@ struct HomePendingCounts: View {
 
 // MARK: - In Progress
 
-/// In Progress: a row for each piece of work, in one card, or split by
-/// hairlines where the theme draws plainly.
+/// In Progress: a small card for each piece of work, in Needs You's
+/// columns, or a row for each split by hairlines where the theme draws
+/// plainly.
 struct HomeProgressList: View {
     let rows: [HomeProgressRow]
     let actions: HomeViewActions
@@ -484,16 +485,12 @@ struct HomeProgressList: View {
     var body: some View {
         switch HomeThemeStyle.current.inProgress {
         case .card:
-            VStack(spacing: 0) {
+            HomeCardGrid(spacing: Metrics.Home.cardSpacing) {
                 ForEach(rows) { row in
-                    HomeProgressRowView(row: row, actions: actions)
-                        .transition(motion.animates ? .opacity : .identity)
+                    HomeProgressCard(row: row, actions: actions)
+                        .transition(motion.animates ? .opacity.combined(with: .scale(scale: Metrics.Home.arrivalScale)) : .identity)
                 }
             }
-            .padding(Metrics.Home.progressInset)
-            .frame(maxWidth: .infinity)
-            .environment(\.isInPaneCard, true)
-            .homeCardSurface(in: RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous))
         case .hairlines:
             HomeHairlineList(rows) { row in
                 HomeProgressRowView(row: row, actions: actions)
@@ -502,9 +499,70 @@ struct HomeProgressList: View {
     }
 }
 
-/// One piece of work in progress: a pencil for work changing now, or a
-/// clock for work waiting on checks; the repository, the branch, the phase,
-/// and its detail at the trailing edge. A click opens it.
+/// One piece of work in progress, as a small card a column wide: the
+/// repository and the branch; under them the mark (a pencil for work
+/// changing now, a clock for work waiting on checks), the phase, and its
+/// detail. A click opens it.
+struct HomeProgressCard: View {
+    let row: HomeProgressRow
+    let actions: HomeViewActions
+    @State private var isHovered = false
+    @Environment(\.numberFormat) private var numberFormat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous)
+        Button {
+            actions.open(row.id)
+        } label: {
+            VStack(alignment: .leading, spacing: Metrics.Home.cardLineSpacing) {
+                HStack(spacing: Metrics.insetSmall) {
+                    HomeRepositoryTitle(title: row.title, owner: row.owner, font: Typography.row.weight(.bold))
+                    if let branch = row.branch {
+                        HomeBranchView(branch: branch)
+                    }
+                }
+                HStack(alignment: .firstTextBaseline, spacing: Metrics.Home.symbolSpacing) {
+                    Image(systemName: row.phase.mark.systemImage)
+                        .font(.system(size: Metrics.Home.markSize))
+                        .foregroundStyle(Color(espalier: row.phase.mark.color))
+                        .frame(minWidth: Metrics.symbolWidth, alignment: .leading)
+                        .accessibilityHidden(true)
+                    Text(row.phase.title)
+                        .font(Typography.row)
+                        .foregroundStyle(.text)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let detail = row.phase.detail(numberFormat) {
+                        Text(detail)
+                            .font(Typography.row)
+                            .foregroundStyle(.text2)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(Metrics.Home.progressCardPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(
+                shape
+                    .fill(Color(espalier: Palette.hover))
+                    .opacity(isHovered ? 1 : 0)
+                    .hoverMotion(isHovered)
+            )
+            .environment(\.isInPaneCard, true)
+            .homeCardSurface(in: shape)
+            .contentShape(shape)
+        }
+        .buttonStyle(.bare(.rounded(Metrics.Radius.card)))
+        .onHover { isHovered = $0 }
+        .contextMenuCard {
+            actions.menu(row.id)
+        }
+    }
+}
+
+/// One piece of work in progress, as a plain row: a pencil for work
+/// changing now, or a clock for work waiting on checks; the repository, the
+/// branch, the phase, and its detail at the trailing edge. A click opens it.
 struct HomeProgressRowView: View {
     let row: HomeProgressRow
     let actions: HomeViewActions
