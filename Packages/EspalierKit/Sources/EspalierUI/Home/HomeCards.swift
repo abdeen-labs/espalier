@@ -254,13 +254,11 @@ struct HomeHeadlineLine: View {
     var body: some View {
         let mark = card.headline.mark
         HStack(alignment: .firstTextBaseline, spacing: Metrics.Home.symbolSpacing) {
-            if let systemImage = mark.systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: Metrics.Home.markSize, weight: .semibold))
-                    .foregroundStyle(Color(espalier: mark.color))
-                    .frame(width: Metrics.symbolWidth)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: mark.systemImage)
+                .font(.system(size: Metrics.Home.markSize, weight: .semibold))
+                .foregroundStyle(Color(espalier: mark.color))
+                .frame(width: Metrics.symbolWidth)
+                .accessibilityHidden(true)
             Text(card.headline.title(numberFormat))
                 .font(font.weight(.semibold))
                 .foregroundStyle(.text)
@@ -504,9 +502,9 @@ struct HomeProgressList: View {
     }
 }
 
-/// One piece of work in progress: the turning arc, or a clock for work
-/// waiting on checks; the repository, the branch, the phase, and its detail
-/// at the trailing edge. A click opens it.
+/// One piece of work in progress: a pencil for work changing now, or a
+/// clock for work waiting on checks; the repository, the branch, the phase,
+/// and its detail at the trailing edge. A click opens it.
 struct HomeProgressRowView: View {
     let row: HomeProgressRow
     let actions: HomeViewActions
@@ -518,18 +516,11 @@ struct HomeProgressRowView: View {
             actions.open(row.id)
         } label: {
             HStack(spacing: Metrics.Home.symbolSpacing + 3) {
-                ZStack {
-                    switch row.phase {
-                    case .changingNow:
-                        ArcProgress(.small, tint: WorkMark.changingNow.color)
-                    case .waitingOnChecks:
-                        Image(systemName: WorkMark.waitingOnChecks.systemImage ?? "clock")
-                            .font(.system(size: Metrics.Home.markSize))
-                            .foregroundStyle(Color(espalier: WorkMark.waitingOnChecks.color))
-                    }
-                }
-                .frame(width: Metrics.symbolWidth)
-                .accessibilityHidden(true)
+                Image(systemName: row.phase.mark.systemImage)
+                    .font(.system(size: Metrics.Home.markSize))
+                    .foregroundStyle(Color(espalier: row.phase.mark.color))
+                    .frame(width: Metrics.symbolWidth)
+                    .accessibilityHidden(true)
                 HomeRepositoryTitle(title: row.title, owner: row.owner, font: Typography.row.weight(.bold))
                 if let branch = row.branch {
                     HomeBranchView(branch: branch)

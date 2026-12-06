@@ -3,7 +3,7 @@
 // window shows a repository. It reads `AppModel.shelf`.
 //
 // A tab has the repository's title, the headline's mark where the work
-// stopped or its pull request needs the user (or the arc or the clock while
+// stopped or its pull request needs the user (or the pencil or the clock while
 // it's in progress), the pending counts as the repository popover draws
 // them, and a dot while it's unseen; under it, the branch. The open work's
 // tab is raised, as a segmented control's selected segment. Under Needs You,
@@ -32,7 +32,7 @@ nonisolated struct ShelfTabContent: Sendable, Equatable, Identifiable {
     /// Whether `branch` is a SHA.
     var isDetached: Bool
     /// The mark after the title: the headline's where the work stopped,
-    /// its pull request needs the user, or it merged; the arc or the clock
+    /// its pull request needs the user, or it merged; the pencil or the clock
     /// while it's in progress; nil otherwise.
     var mark: WorkMark?
     var changedFiles: Int
@@ -171,7 +171,7 @@ nonisolated extension ShelfTabContent {
         return entry.head.isEmpty ? ("", false) : (JSCompat.prefix(entry.head, 7), true)
     }
 
-    /// The mark: the arc or the clock while it's in progress; the
+    /// The mark: the pencil or the clock while it's in progress; the
     /// headline's when it stopped, its pull request needs the user, or it
     /// merged.
     private static func mark(of piece: PieceOfWork) -> WorkMark? {
@@ -470,22 +470,16 @@ private struct CompactShelfTab: View {
     }
 }
 
-/// The mark: its symbol in its color, or the turning arc.
+/// The mark: its symbol in its color.
 private struct ShelfMark: View {
     let mark: WorkMark
     var isAlone = false
 
     var body: some View {
-        Group {
-            if let systemImage = mark.systemImage {
-                Image(systemName: systemImage)
-                    .font(.system(size: isAlone ? 13 : 11, weight: .semibold))
-                    .foregroundStyle(Color(nsColor: mark.color))
-            } else {
-                ArcProgress(isAlone ? .small : .mini, tint: mark.color)
-            }
-        }
-        .accessibilityHidden(true)
+        Image(systemName: mark.systemImage)
+            .font(.system(size: isAlone ? 13 : 11, weight: .semibold))
+            .foregroundStyle(Color(nsColor: mark.color))
+            .accessibilityHidden(true)
     }
 }
 

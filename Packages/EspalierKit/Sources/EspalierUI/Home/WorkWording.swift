@@ -12,9 +12,8 @@ nonisolated enum WorkMark: Sendable, Hashable {
     case operationStopped, checksFailing, changesRequested, filesChanged, commitsToPush, merged, commitsToPull
     case noPullRequest, changingNow, waitingOnChecks
 
-    /// The mark's symbol; nil for work that's changing now, which draws the
-    /// turning arc in its place.
-    var systemImage: String? {
+    /// The mark's symbol.
+    var systemImage: String {
         switch self {
         case .operationStopped: "exclamationmark.triangle"
         case .checksFailing: "xmark.circle"
@@ -24,7 +23,7 @@ nonisolated enum WorkMark: Sendable, Hashable {
         case .merged: "arrow.triangle.merge"
         case .commitsToPull: "arrow.down"
         case .noPullRequest: PullRequestGlyph.systemImage
-        case .changingNow: nil
+        case .changingNow: "pencil.and.scribble"
         case .waitingOnChecks: "clock"
         }
     }
