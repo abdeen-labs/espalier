@@ -86,20 +86,12 @@ dmg_name="Espalier-$version.dmg"
 dmg="$dist/$dmg_name"
 tag="v$version"
 
-# MARKETING_VERSION of the app target's Release configuration (the one with
-# the release bundle identifier).
-project_version="$(awk '
-  /buildSettings = \{/ { in_block = 1; version = ""; is_app = 0; next }
-  in_block && /MARKETING_VERSION = / {
-    version = $0
-    sub(/.*MARKETING_VERSION = /, "", version); sub(/;.*/, "", version)
-  }
-  in_block && /PRODUCT_BUNDLE_IDENTIFIER = dev\.abdeen\.espalier;/ { is_app = 1 }
-  in_block && /^[[:space:]]*\};/ {
-    if (is_app && version != "") print version
-    in_block = 0
-  }
-' "$root/Espalier.xcodeproj/project.pbxproj" | sort -u)"
+# MARKETING_VERSION of the app target's Release configuration, as Xcode's
+# xcodeproj tool prints it from the project file:
+#     Release: '1.8'
+project_version="$(xcrun xcodeproj setting get MARKETING_VERSION \
+  --project "$root/Espalier.xcodeproj" --target Espalier --config Release 2>/dev/null |
+  sed -n "s/^  Release: '\\(.*\\)'\$/\\1/p" || true)"
 
 [[ "$version" == "$project_version" ]] ||
   fail "the app is ${version:-unversioned}, but the project's Release version is ${project_version:-unreadable}. Export from the committed project."
