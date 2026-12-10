@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>ApplicationDescription</key>
+	<string>Espalier is a Git client for the Mac. It connects to your repositories' Git servers, to GitHub when you sign in, and to an AI provider only if you set one up. It has no telemetry or analytics.</string>
+	<key>Website</key>
+	<string>https://espalier.abdeen.dev</string>
+	<key>Connections</key>
+	<array>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>github.com, api.github.com</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Purpose</key>
+			<string>Clones, fetches, pulls, and pushes repositories hosted on GitHub.com, over HTTPS or SSH, and fetches in the background to keep branch indicators current. If you sign in to GitHub, Espalier also signs in with a one-time device code and loads your repositories, pull requests, and CI checks.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, Espalier can't sync repositories hosted on GitHub.com or show their pull requests and checks. Your local repositories keep working.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>*.githubusercontent.com</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>443</string>
+			<key>Purpose</key>
+			<string>Loads avatars for GitHub accounts and commit authors (GitHub looks an author up by email address), images in pull request descriptions, and Git LFS files stored on GitHub.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, avatars show as initials, images in pull requests don't load, and Git LFS files from GitHub can't download.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>api.openai.com, api.anthropic.com, *.openai.azure.com</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>443</string>
+			<key>Purpose</key>
+			<string>Only if you add an AI provider in Settings: sends what an AI feature needs, such as the changes for a commit message or the conflicting parts of a file, to that provider with your API key. Espalier shows what it will send and asks before the first request.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, AI commit messages and conflict resolution don't work with that provider.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>updates.abdeen.industries</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>443</string>
+			<key>Purpose</key>
+			<string>Checks for a new version of Espalier, when you choose Check for Updates or on a schedule if you turned on automatic checks, and downloads it when you install it.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, Espalier can't check for or download updates. Everything else works as before.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>wpad, wpad.*</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>80</string>
+			<key>Purpose</key>
+			<string>Only if your Mac's network settings turn on automatic proxy discovery: looks up your network's proxy configuration so Git connections go through your proxy.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, Git may not reach servers on a network that requires a proxy.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
+			<string>*</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Purpose</key>
+			<string>Connects to servers you choose: your repositories' remotes, to clone, fetch, pull, and push over HTTPS, SSH, or the Git protocol, including Git LFS files; a GitHub Enterprise server you sign in to; images in pull request descriptions; an OpenAI-compatible or Azure provider you set up; and a proxy configuration file your network settings name. Espalier's bundled Git, Git LFS, and Git Credential Manager make the Git connections, and Espalier fetches in the background to keep branch indicators current.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, Espalier can't clone, fetch, pull, or push with these servers, or reach the others listed. Your local repositories keep working.</string>
+		</dict>
+	</array>
+</dict>
+</plist>
