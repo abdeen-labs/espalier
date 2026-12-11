@@ -139,9 +139,13 @@ final class ScrollEdgeFade: NSObject {
         if layer.mask !== mask {
             layer.mask = mask
         }
-        // The layer's bounds are the clip view's: their origin is the
-        // scroll position.
-        mask.frame = layer.bounds
+        // The mask covers the clip view's bounds, whose origin is the
+        // scroll position. It reads the view's bounds, not the layer's:
+        // AppKit brings the layer's geometry up to date later, so as the
+        // scroll view resizes (a bar under the list grows or shrinks) the
+        // layer still has its old size, and a mask that size would hide
+        // the rows past it.
+        mask.frame = clipView.bounds
         mask.contentsScale = layer.contentsScale
         if shape != self.shape {
             shape.apply(to: mask)
