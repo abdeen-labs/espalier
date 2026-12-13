@@ -836,11 +836,14 @@ public struct ComposerView: View {
 
     /// The card's footer: the AI button (not in Assisted), co-authors, and
     /// the options on the left, as icon buttons; the author on the right.
-    /// The commit button names the branch.
+    /// The first of the buttons is in the card's corner, and its wash
+    /// follows the corner. The commit button names the branch.
     private func footer(showsSparkle: Bool) -> some View {
-        HStack(spacing: 0) {
+        let first = firstFooterButton(showsSparkle: showsSparkle)
+        return HStack(spacing: 0) {
             if showsSparkle {
                 SparkleButton(content.sparkle, action: actions.generate)
+                    .iconButtonCorner(bottomLeading: first == .sparkle ? Metrics.NoteCard.footerCornerRadius : nil)
                     .popoverCard(item: $sparklePopover, title: sparklePopover?.title) { popover in
                         switch popover {
                         case .setup:
@@ -864,6 +867,7 @@ public struct ComposerView: View {
                 }
                 .toggleStyle(.button)
                 .buttonStyle(.icon)
+                .iconButtonCorner(bottomLeading: first == .coAuthors ? Metrics.NoteCard.footerCornerRadius : nil)
                 .disabled(!content.isCoAuthorsToggleEnabled)
                 .tooltip(draft.showCoAuthoredBy ? "Remove Co-Authors" : "Add Co-Authors")
                 .accessibilityLabel("Co-Authors")
@@ -874,6 +878,7 @@ public struct ComposerView: View {
                     onToggleAmend: actions.toggleAmend,
                     onTogglePush: actions.togglePushAfterCommitting
                 ) { options = $0 }
+                    .iconButtonCorner(bottomLeading: first == .options ? Metrics.NoteCard.footerCornerRadius : nil)
             }
             Spacer(minLength: Metrics.insetSmall)
             authorButton
@@ -881,6 +886,24 @@ public struct ComposerView: View {
         .padding(.leading, Metrics.Composer.footerPadding)
         .padding(.trailing, Metrics.Composer.cardPadding)
         .frame(height: Metrics.Composer.footerHeight)
+    }
+
+    /// The footer's buttons before the author.
+    private enum FooterButton {
+        case sparkle, coAuthors, options
+    }
+
+    /// The first button the footer shows, which sits in the card's corner.
+    private func firstFooterButton(showsSparkle: Bool) -> FooterButton? {
+        if showsSparkle, content.sparkle != .hidden {
+            .sparkle
+        } else if content.showsCoAuthorsToggle {
+            .coAuthors
+        } else if content.showsCommitOptions {
+            .options
+        } else {
+            nil
+        }
     }
 
     /// Whether the card's footer would hold the author alone (a merge's
@@ -1023,6 +1046,12 @@ extension Metrics {
 
         /// How far the focused field's wash sits inside the card.
         public static let focusInset: CGFloat = 4
+
+        /// The corner of the footer's first button nearest the card's
+        /// corner: the card's radius, less the room between them.
+        public static var footerCornerRadius: CGFloat {
+            radius - Metrics.Composer.footerPadding
+        }
     }
 }
 

@@ -5,8 +5,8 @@
 // commit, committing, Push After Committing on, a hook running and its output, a warning that stops
 // the commit and one that can be bypassed, the model's failure, co-authors
 // with the author's warning and message rules. Then the sparkle's states,
-// its setup popover, the consent sheet, the author's popover, and the
-// Suggestions shown when there are no changes.
+// its setup popover, the footer's first button pressed, the consent sheet,
+// the author's popover, and the Suggestions shown when there are no changes.
 
 import AIKit
 import AppKit
@@ -188,6 +188,16 @@ struct ChangesComposerCaptures {
         .padding(Metrics.insetSmall)
         capture(row, named: "sparkle-states", area: area)
         capture(AISetupPopover(), named: "ai-setup-popover", area: area)
+    }
+
+    @Test("the footer's buttons pressed: the first one's wash follows the card's corner, the sparkle's or, without one, co-authors'")
+    func footerCorner() {
+        let cases: [(first: String, sparkle: SparkleState)] = [("sparkle", .ready(model: "GPT-5")), ("co-authors", .hidden)]
+        for footer in cases {
+            let content = ComposerContent(author: values.author, sparkle: footer.sparkle, showsCoAuthorsToggle: true, button: values.button(enabled: false))
+            // An open menu draws its button pressed.
+            capture(values.composer(content).environment(\.isMenuOpen, true), named: "composer-footer-pressed-\(footer.first)", area: area)
+        }
     }
 
     @Test("the consent sheet")

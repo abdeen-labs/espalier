@@ -423,7 +423,8 @@ extension Metrics {
 /// A bare symbol button in secondary text with a hover wash: 28 points
 /// square (the toolbar's overflow menu and its other symbol items), or, small,
 /// the symbol at its own size with the wash just around it (hints inside a
-/// field).
+/// field). A 28-point button in the corner of a card takes that corner's
+/// radius from `iconButtonCorner(bottomLeading:)`.
 public struct IconButtonStyle: PrimitiveButtonStyle {
     /// An icon button's size.
     public enum Size: Sendable {
@@ -469,12 +470,28 @@ private struct IconButtonBody<Label: View>: View {
     /// Whether the button has keyboard focus.
     @Environment(\.isFocused) private var isFocused
     @Environment(\.isMenuOpen) private var isMenuOpen
+    @Environment(\.iconButtonBottomLeadingRadius) private var bottomLeadingRadius
     @State private var isHovered = false
 
     var body: some View {
+        let radius = size == .regular ? Metrics.IconButton.radius : Metrics.Radius.small
+        if size == .regular, let bottomLeadingRadius, bottomLeadingRadius > radius {
+            drawn(in: UnevenRoundedRectangle(
+                topLeadingRadius: radius,
+                bottomLeadingRadius: bottomLeadingRadius,
+                bottomTrailingRadius: radius,
+                topTrailingRadius: radius,
+                style: .continuous
+            ))
+        } else {
+            drawn(in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+    }
+
+    /// The button, its wash and its focus ring in `shape`.
+    private func drawn(in shape: some InsettableShape) -> some View {
         let isPressed = self.isPressed || isMenuOpen
-        let shape = RoundedRectangle(cornerRadius: size == .regular ? 7 : Metrics.Radius.small, style: .continuous)
-        sized(label.labelStyle(.iconOnly))
+        return sized(label.labelStyle(.iconOnly))
             .foregroundStyle(.text2)
             .background(
                 shape
@@ -506,9 +523,27 @@ private struct IconButtonBody<Label: View>: View {
 extension Metrics {
     /// Icon buttons.
     public enum IconButton {
+        /// The corners of a 28-point icon button's hover wash.
+        public static let radius: CGFloat = 7
         /// A small icon button's hover wash reaches this far past its
         /// symbol.
         public static let smallWashInset: CGFloat = 2
+    }
+}
+
+extension EnvironmentValues {
+    /// The bottom leading corner of a 28-point icon button's hover wash,
+    /// where it's rounder than the other three.
+    @Entry var iconButtonBottomLeadingRadius: CGFloat?
+}
+
+extension View {
+    /// Rounds the bottom leading corner of the 28-point icon buttons in the
+    /// view to `radius` where that's rounder than their other corners: a
+    /// button in the corner of a card, whose wash follows the card's corner.
+    /// Nil leaves the corner as the others are.
+    public func iconButtonCorner(bottomLeading radius: CGFloat?) -> some View {
+        environment(\.iconButtonBottomLeadingRadius, radius)
     }
 }
 
