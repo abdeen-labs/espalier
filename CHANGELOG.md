@@ -16,6 +16,18 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8.1] - 2026-12-13
+
+### Added
+
+- Little Snitch shows what each of Espalier's connections is for, and what stops working if you deny it.
+
+### Fixed
+
+- Clicking into the commit summary moved its text: down a little in Default, and left a little when the summary was wider than the box. It stays where it is now.
+- In Default, the highlight on the first button under the commit message ran past the commit box's rounded corner. It follows the corner now.
+- In Default, the rows at the bottom of a list could go missing for a moment as a bar under the list grew or shrank.
+
 ## [1.8] - 2026-12-06
 
 ### Added
@@ -361,7 +373,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...HEAD
+[1.8.1]: https://github.com/abdeen-labs/espalier/compare/v1.8...v1.8.1
 [1.8]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...v1.8
 [1.7.6]: https://github.com/abdeen-labs/espalier/compare/v1.7.5...v1.7.6
 [1.7.5]: https://github.com/abdeen-labs/espalier/compare/v1.7.4...v1.7.5
