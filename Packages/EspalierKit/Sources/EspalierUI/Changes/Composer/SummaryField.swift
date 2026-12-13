@@ -259,7 +259,8 @@ extension SummaryNSTextField: LookChangeObserving {
 }
 
 /// The summary's cell: its own field editor, set up for a commit message
-/// each time editing starts.
+/// each time editing starts, and the text where the field editor shows it,
+/// so the summary doesn't move as it takes focus.
 final class SummaryTextFieldCell: NSTextFieldCell {
     /// Whether the field editor checks spelling while typing.
     var isSpellCheckingEnabled = true
@@ -269,9 +270,48 @@ final class SummaryTextFieldCell: NSTextFieldCell {
         editor.ownerCell = self
         return editor
     }()
+    /// Whether the cell is drawing its text.
+    private var isDrawingInterior = false
 
     override func fieldEditor(for controlView: NSView) -> NSTextView? {
         editor
+    }
+
+    /// Single-line mode, except while the cell draws its text. The field
+    /// editor reads it while editing, turning typed and pasted line breaks
+    /// into spaces. AppKit's single-line drawing sets some fonts (the bold
+    /// title sans of the note card's summary) about 2 points higher than
+    /// the field editor lays out the same text; drawn as one line without
+    /// the mode, the text is where the field editor puts it.
+    override var usesSingleLineMode: Bool {
+        get { isDrawingInterior ? false : super.usesSingleLineMode }
+        set { super.usesSingleLineMode = newValue }
+    }
+
+    override func drawInterior(withFrame cellFrame: NSRect, in controlView: NSView) {
+        isDrawingInterior = true
+        defer { isDrawingInterior = false }
+        super.drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
+    /// Keyboard focus (Tab, the composer focusing the summary): the text
+    /// starts where the field draws it.
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
+        super.select(withFrame: rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        (textObj as? SummaryFieldEditor)?.showStartWhereFieldDrawsIt()
+    }
+
+    /// A click: the text starts where the field draws it before the click
+    /// places the insertion point, whether the field editor gets the click
+    /// during editing's start or after it.
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
+        let editor = textObj as? SummaryFieldEditor
+        editor?.showsStartOnNextMouseDown = true
+        super.edit(withFrame: rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        if editor?.showsStartOnNextMouseDown == true {
+            editor?.showsStartOnNextMouseDown = false
+            editor?.showStartWhereFieldDrawsIt()
+        }
     }
 
     override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
@@ -300,6 +340,33 @@ final class SummaryFieldEditor: EspalierFieldEditor {
     weak var ownerCell: SummaryTextFieldCell?
     /// Whether a completion is being inserted (not typed).
     private(set) var isInsertingCompletion = false
+    /// Whether editing started with a click this editor hasn't had yet.
+    var showsStartOnNextMouseDown = false
+
+    /// Scrolls the text's start to where the field draws it. AppKit puts
+    /// the field editor in a clip view outset from the field, its content
+    /// insets covering the outset, and starts editing with the clip view at
+    /// zero: a summary wider than the field starts under the inset, a few
+    /// points left of where the field drew it. (A shorter one is held at
+    /// the inset already; a scrolled one is left alone.)
+    func showStartWhereFieldDrawsIt() {
+        guard let clip = superview as? NSClipView else {
+            return
+        }
+        let start = -clip.contentInsets.left
+        let origin = clip.bounds.origin
+        if origin.x > start, origin.x <= 0 {
+            clip.scroll(to: NSPoint(x: start, y: origin.y))
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if showsStartOnNextMouseDown {
+            showsStartOnNextMouseDown = false
+            showStartWhereFieldDrawsIt()
+        }
+        super.mouseDown(with: event)
+    }
 
     /// The `@` or `#` word at the cursor, else the word the system picks.
     override var rangeForUserCompletion: NSRange {

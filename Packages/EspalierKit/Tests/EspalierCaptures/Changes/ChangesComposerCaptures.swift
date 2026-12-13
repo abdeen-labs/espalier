@@ -60,8 +60,11 @@ struct ChangesComposerCaptures {
             ("summary", { $0.captureDescendants(SummaryNSTextField.self).first }),
             ("description", { $0.captureDescendants(ComposerTextView.self).first }),
         ]
+        // Typed text, a summary wider than its field, so the field with
+        // focus shows its text where the field without it does.
+        let draft = CommitDraft(summary: "Add authorized points and wellbeing to reports", description: "Check for a missing repository first.")
         for field in fields {
-            capture(values.composer(base), named: "composer-\(field.name)-focused", area: area) { host in
+            capture(values.composer(base, draft: draft), named: "composer-\(field.name)-focused", area: area) { host in
                 if let view = field.find(host) {
                     host.window?.makeFirstResponder(view)
                 } else {
