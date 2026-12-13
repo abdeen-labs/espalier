@@ -42,9 +42,9 @@ app; `scripts/publish-release.sh` packages and publishes it.
      keep the file's contents in your password manager, and delete the file.
      Without it, no update reaches installed copies again. On another Mac,
      `generate_keys --account espalier -f <file>` imports it.
-3. **wrangler**, Cloudflare's CLI, from Homebrew (`brew install wrangler`),
-   signed in (`wrangler login`) to the account with the update host's R2
-   bucket, `releases`. The script uploads with `wrangler r2 object put` under
+3. **cf**, Cloudflare's CLI, from Homebrew (`brew install cloudflare-cli`),
+   signed in (`cf auth login`) to the account with the update host's R2
+   bucket, `releases`. The script uploads with `cf r2 objects put` under
    that sign-in, so there is no key pair to keep.
 4. **Push access to the tap** over SSH:
    `git@github.com:abdeen-labs/homebrew-tap.git`.
