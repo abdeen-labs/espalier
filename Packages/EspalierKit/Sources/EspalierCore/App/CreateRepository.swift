@@ -5,6 +5,7 @@
 
 import EspalierSupport
 import Foundation
+import GitHubKit
 import GitKit
 import os
 
@@ -190,6 +191,9 @@ public struct CreateRepositoryRequest: Sendable, Equatable {
     public var gitIgnore: String?
     /// The license's name (`RepositoryTemplates.licenses`), or nil for none.
     public var license: String?
+    /// The signed-in account to assign the repository, on any server, or
+    /// nil for none.
+    public var account: AccountIdentity?
     /// Whether `basePath` becomes the folder the next clone or create starts
     /// in. Not when the sheet was opened for a folder (Add's "create a
     /// repository here instead"): that would be the repository's own parent.
@@ -202,6 +206,7 @@ public struct CreateRepositoryRequest: Sendable, Equatable {
         createsReadme: Bool = false,
         gitIgnore: String? = nil,
         license: String? = nil,
+        account: AccountIdentity? = nil,
         remembersBasePath: Bool = true
     ) {
         self.name = name
@@ -210,6 +215,7 @@ public struct CreateRepositoryRequest: Sendable, Equatable {
         self.createsReadme = createsReadme
         self.gitIgnore = gitIgnore
         self.license = license
+        self.account = account
         self.remembersBasePath = remembersBasePath
     }
 
@@ -621,7 +627,11 @@ extension AppModel {
     ///
     /// 1. makes the folder (and those above it), and runs `git init` there
     ///    with the default branch for new repositories;
-    /// 2. adds the repository to the list (`addRepositories`);
+    /// 2. adds the repository to the list (`addRepositories`), and assigns
+    ///    it the account chosen (`updateRepositoryAccount`), so the files
+    ///    and the commit below have its commit identity when repositories
+    ///    commit as their accounts. When that fails, it's reported and the
+    ///    repository has no account;
     /// 3. writes the README, the .gitignore template, the description
     ///    (`.git/description`), and the license (with the repository's
     ///    author), each replacing the folder's own; a step that fails is
@@ -635,7 +645,8 @@ extension AppModel {
     /// Steps 3 and 4 run as an operation in the repository's local lane;
     /// it returns after the refresh.
     ///
-    /// - Returns: The repository, and the steps of 3 and 4 that failed.
+    /// - Returns: The repository, and the steps of 2 (the account), 3, and 4
+    ///   that failed.
     /// - Throws: `.precondition` without a name or base path, and for a
     ///   folder that is a repository already (checked again here; the sheet
     ///   offers to add it); `.fileSystem` with
@@ -684,9 +695,19 @@ extension AppModel {
             throw createFailure(.precondition("\(fullPath) isn't a Git repository."))
         }
 
+        var failures: [OperationError] = []
+        if let account = request.account {
+            do throws(OperationError) {
+                try await updateRepositoryAccount(id, login: account.login, endpoint: account.endpoint)
+            } catch {
+                logger.error("createRepository: unable to assign the account: \(error.message, privacy: .private)")
+                failures.append(error)
+            }
+        }
+
         let year = String(Calendar(identifier: .gregorian).component(.year, from: environment.scheduler.now))
         let descriptor = OperationDescriptor(kind: .createRepository, gitContext: .createRepository, refreshAfter: .full)
-        let failures = try await repository.perform(descriptor) { ctx -> [OperationError] in
+        failures += try await repository.perform(descriptor) { ctx -> [OperationError] in
             try await self.populateNewRepository(ctx, request: request, year: year)
         }
         await repository.awaitOperationRefresh(covering: .full)

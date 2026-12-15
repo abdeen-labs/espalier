@@ -50,8 +50,12 @@ public struct TrampolineRepository: Sendable, Equatable {
         self.accountLogin = accountLogin
     }
 
+    /// The record's GitHub repository and account. A repository without a
+    /// GitHub repository has no account here, whatever it was assigned:
+    /// that account lends no credentials.
     public init(_ record: RepositoryRecord) {
-        self.init(id: record.id, endpoint: record.gitHubRepository?.endpoint, accountLogin: record.accountLogin)
+        let endpoint = record.gitHubRepository?.endpoint
+        self.init(id: record.id, endpoint: endpoint, accountLogin: endpoint == nil ? nil : record.accountLogin)
     }
 }
 

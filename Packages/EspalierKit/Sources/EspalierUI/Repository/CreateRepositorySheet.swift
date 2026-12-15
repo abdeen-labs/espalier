@@ -1,6 +1,8 @@
 // Create a New Repository (⌘N): Name, Description, Local Path, the README
 // checkbox, Git Ignore and License (featured licenses first, then a
-// divider), "The repository will be created at <path>.", and its warnings:
+// divider), Account while one is signed in (None, then every signed-in
+// account by host; None to start), "The repository will be created at
+// <path>.", and its warnings:
 // the folder is a repository already (with Add This Repository Instead),
 // it's inside one, or a README, .gitignore, or LICENSE would be
 // overwritten. A folder with files says how many will wait in Changes, as
@@ -11,6 +13,7 @@
 import AppKit
 import EspalierCore
 import EspalierSupport
+import GitHubKit
 import GitKit
 import SwiftUI
 
@@ -24,6 +27,8 @@ final class CreateRepositorySheetModel {
     var createsReadme = false
     var gitIgnore: String?
     var license: String?
+    /// The account chosen for the repository, nil for none.
+    var chosenAccount: AccountIdentity?
     /// Whether the base path is remembered for next time: not when the sheet
     /// was opened for a folder.
     let remembersBasePath: Bool
@@ -62,8 +67,21 @@ final class CreateRepositorySheetModel {
             createsReadme: createsReadme,
             gitIgnore: gitIgnore,
             license: license,
+            account: account?.identity,
             remembersBasePath: remembersBasePath
         )
+    }
+
+    /// The signed-in accounts, as the pop-up lists them: none, and there's
+    /// no pop-up.
+    var accounts: [Account] {
+        groupAccountsForPicker(app.accounts.accounts).flatMap(\.accounts)
+    }
+
+    /// The account to assign the repository: the one chosen, while it's
+    /// signed in; else none.
+    var account: Account? {
+        chosenAccount.flatMap { chosen in accounts.first { $0.identity == chosen } }
     }
 
     var fullPath: String? {
@@ -336,6 +354,15 @@ struct CreateRepositoryForm: View {
                         kind: .warning
                     )
                     .transition(motion.animates ? .opacity : .identity)
+                }
+                if !model.accounts.isEmpty {
+                    LabeledContent("Account") {
+                        AccountPicker(accounts: model.accounts, selection: Binding(
+                            get: { model.account?.identity },
+                            set: { model.chosenAccount = $0 }
+                        ), allowsNone: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             }
             .formStyle(.columns)

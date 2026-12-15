@@ -98,6 +98,9 @@ public struct StoredRepository: Codable, Sendable, Hashable {
     /// The login of the account assigned to the repository
     /// (`RepositoryRecord.accountLogin`), or nil for none.
     public var accountLogin: String?
+    /// The endpoint of the account assigned to a repository without a
+    /// GitHub repository (`RepositoryRecord.accountEndpoint`).
+    public var accountEndpoint: String?
     public var workflowPreferences: WorkflowPreferences
     public var isTutorialRepository: Bool
     public var tagsToPush: [String]
@@ -121,6 +124,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         missing: Bool = false,
         gitHubRepositoryID: Int? = nil,
         accountLogin: String? = nil,
+        accountEndpoint: String? = nil,
         workflowPreferences: WorkflowPreferences = WorkflowPreferences(),
         isTutorialRepository: Bool = false,
         tagsToPush: [String] = [],
@@ -137,6 +141,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         self.missing = missing
         self.gitHubRepositoryID = gitHubRepositoryID
         self.accountLogin = accountLogin
+        self.accountEndpoint = accountEndpoint
         self.workflowPreferences = workflowPreferences
         self.isTutorialRepository = isTutorialRepository
         self.tagsToPush = tagsToPush
@@ -157,6 +162,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
             missing: record.isMissing,
             gitHubRepositoryID: record.gitHubRepository?.dbID,
             accountLogin: record.accountLogin,
+            accountEndpoint: record.accountEndpoint,
             workflowPreferences: record.workflowPreferences,
             isTutorialRepository: record.isTutorialRepository,
             tagsToPush: record.tagsToPush,
@@ -168,7 +174,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, path, gitDir, mainWorktreePath, alias, missing, gitHubRepositoryID, accountLogin, workflowPreferences
+        case id, path, gitDir, mainWorktreePath, alias, missing, gitHubRepositoryID, accountLogin, accountEndpoint, workflowPreferences
         case isTutorialRepository, tagsToPush, ignoreExistingUpstreamRemote, rewrittenBranches, addedAt, historyScope
     }
 
@@ -184,6 +190,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         missing = try container.decodeIfPresent(Bool.self, forKey: .missing) ?? false
         gitHubRepositoryID = try container.decodeIfPresent(Int.self, forKey: .gitHubRepositoryID)
         accountLogin = try container.decodeIfPresent(String.self, forKey: .accountLogin)
+        accountEndpoint = try container.decodeIfPresent(String.self, forKey: .accountEndpoint)
         workflowPreferences = try container.decodeIfPresent(WorkflowPreferences.self, forKey: .workflowPreferences)
             ?? WorkflowPreferences()
         isTutorialRepository = try container.decodeIfPresent(Bool.self, forKey: .isTutorialRepository) ?? false
@@ -207,6 +214,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         try container.encode(missing, forKey: .missing)
         try container.encode(gitHubRepositoryID, forKey: .gitHubRepositoryID)
         try container.encode(accountLogin, forKey: .accountLogin)
+        try container.encode(accountEndpoint, forKey: .accountEndpoint)
         try container.encode(workflowPreferences, forKey: .workflowPreferences)
         try container.encode(isTutorialRepository, forKey: .isTutorialRepository)
         try container.encode(tagsToPush, forKey: .tagsToPush)
@@ -602,6 +610,7 @@ extension RepositoryListDocument {
                 isMissing: stored.missing,
                 gitHubRepository: stored.gitHubRepositoryID.flatMap(table.gitHubRepository(withID:)),
                 accountLogin: stored.accountLogin,
+                accountEndpoint: stored.accountEndpoint,
                 workflowPreferences: stored.workflowPreferences,
                 isTutorialRepository: stored.isTutorialRepository,
                 tagsToPush: stored.tagsToPush,

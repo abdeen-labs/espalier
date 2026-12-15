@@ -16,9 +16,10 @@ extension AppModel {
     /// than the association's clears it, with the account assignment (a
     /// repository's account belongs to its endpoint). A repository without
     /// an association whose remote is on GitHub.com, a ghe.com host, or a
-    /// server an account is signed in to is associated with it without an
-    /// account. Without a default remote, or with one that isn't a
-    /// GitHub-style URL, the association stays as it is.
+    /// server an account is signed in to is associated with it, keeping the
+    /// account it was assigned when that account is on the same endpoint
+    /// and without one otherwise. Without a default remote, or with one
+    /// that isn't a GitHub-style URL, the association stays as it is.
     ///
     /// Then the repository's assigned account, if it's signed in, asks the
     /// API about it; no other account is used. Without one, an association
@@ -165,9 +166,10 @@ extension AppModel {
 
     /// Keeps the association on the default remote's endpoint: clears it
     /// (with the account) when the remote is on another endpoint, and
-    /// associates a repository without one, without an account, when its
-    /// remote is on a GitHub host Espalier knows. A remote that isn't a
-    /// GitHub-style URL (a path, say) changes nothing.
+    /// associates a repository without one when its remote is on a GitHub
+    /// host Espalier knows, keeping its account only when that's on the
+    /// remote's endpoint (`setGitHubRepository(_:for:)`). A remote that
+    /// isn't a GitHub-style URL (a path, say) changes nothing.
     private func associateWithEndpoint(of remote: Remote, _ id: RepositoryID) {
         guard let record = record(id), let parsed = parseRemote(remote.url) else {
             return
@@ -186,7 +188,7 @@ extension AppModel {
             return
         }
         let match = toAnonymousMatch(endpoint: endpoint, owner: parsed.owner, name: parsed.name)
-        setGitHubRepository(upsertGitHubRepositoryFromMatch(match), for: id, accountLogin: nil)
+        setGitHubRepository(upsertGitHubRepositoryFromMatch(match), for: id)
     }
 
     /// Points the association at the repository the remote names, as a
@@ -206,8 +208,9 @@ extension AppModel {
     /// Associates a repository without a GitHub repository with `endpoint`,
     /// Git asking credentials for it, when its default remote is on it: the
     /// first time a GitHub Enterprise Server without a signed-in account, or
-    /// a remote added outside Espalier, is noticed. Returns the record as
-    /// it is then.
+    /// a remote added outside Espalier, is noticed. The account it was
+    /// assigned stays when it's on `endpoint`, and goes otherwise. Returns
+    /// the record as it is then.
     @discardableResult
     func associateRepository(_ id: RepositoryID, withEndpoint endpoint: String) async -> RepositoryRecord? {
         guard let record = record(id), record.gitHubRepository == nil, !record.isMissing,
@@ -219,19 +222,21 @@ extension AppModel {
             return self.record(id)
         }
         let match = toAnonymousMatch(endpoint: endpoint, owner: parsed.owner, name: parsed.name)
-        setGitHubRepository(upsertGitHubRepositoryFromMatch(match), for: id, accountLogin: nil)
+        setGitHubRepository(upsertGitHubRepositoryFromMatch(match), for: id)
         return self.record(id)
     }
 
     /// Associates the repository with `gitHubRepository`, keeping its
-    /// account unless the endpoint changes (then it has none), on that
-    /// account's row of it (nothing is written when it's unchanged).
+    /// account when that's on the GitHub repository's endpoint and
+    /// assigning none otherwise (the endpoint changed, or a repository
+    /// without a GitHub repository has an account on another server), on
+    /// that account's row of it (nothing is written when it's unchanged).
     func setGitHubRepository(_ gitHubRepository: GitHubRepository, for id: RepositoryID) {
         guard let record = record(id) else {
             return
         }
-        let keepsEndpoint = record.gitHubRepository.map { JSCompat.caseInsensitiveEquals($0.endpoint, gitHubRepository.endpoint) } ?? true
-        setGitHubRepository(gitHubRepository, for: id, accountLogin: keepsEndpoint ? record.accountLogin : nil)
+        let keepsAccount = record.accountIdentity.map { JSCompat.caseInsensitiveEquals($0.endpoint, gitHubRepository.endpoint) } ?? false
+        setGitHubRepository(gitHubRepository, for: id, accountLogin: keepsAccount ? record.accountLogin : nil)
     }
 
     /// Associates the repository with `gitHubRepository` and assigns it
@@ -249,6 +254,8 @@ extension AppModel {
         updateRecord(id) { record in
             record.gitHubRepository = scoped
             record.accountLogin = accountLogin
+            // The GitHub repository's endpoint is the account's now.
+            record.accountEndpoint = nil
         }
     }
 
@@ -257,6 +264,7 @@ extension AppModel {
         updateRecord(id) { record in
             record.gitHubRepository = nil
             record.accountLogin = nil
+            record.accountEndpoint = nil
         }
     }
 

@@ -2,10 +2,12 @@
 // and by account; Get Started's actions, and signed in with the clone list;
 // the clone list by owner, and none; Clone with a URL whose folder has files,
 // GitHub.com's list with two Enterprise accounts signed in too, and with
-// one account; Create empty, filled over a folder with a README, and
-// failed; Publish with organizations, with accounts on two servers and
-// none chosen yet, and with one chosen and an error; Repository Settings'
-// panes, and the remote's account; a row's context menu and its Account
+// one account; Create empty, filled over a folder with a README, failed,
+// and with accounts on two servers, none and one chosen; Publish with
+// organizations, with accounts on two servers and none chosen yet, and with
+// one chosen and an error; Repository Settings' panes, the remote's
+// account, and the account of a repository without a GitHub repository,
+// with no remote and with one elsewhere; a row's context menu and its Account
 // submenu; Alias; Open With; and the missing, unsafe, and cloning states.
 // Leaf views take fixed values; the sheets' forms run on a hermetic app,
 // with real repositories and folders where they read one.
@@ -335,6 +337,23 @@ struct RepositoryCaptures {
         }
     }
 
+    @Test("Create with accounts on two servers: none chosen, then one")
+    func createAccount() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = try await AccountCaptureFixtures.app(harness, signedIn: [AccountCaptureFixtures.dotCom, AccountCaptureFixtures.enterprise])
+            let model = CreateRepositorySheetModel(app: app)
+            model.name = "notes"
+            model.basePath = "/Users/joe/Developer"
+            capture(CreateRepositoryForm(model: model), named: "create-account-none", area: area)
+
+            model.chosenAccount = AccountCaptureFixtures.enterprise.identity
+            capture(CreateRepositoryForm(model: model), named: "create-account", area: area)
+            await app.idle()
+            await app.accounts.idle()
+        }
+    }
+
     // MARK: Publish
 
     @Test("Publish: the fields with a sanitized name and organizations; both servers, no account chosen; one chosen, with an error")
@@ -461,6 +480,32 @@ struct RepositoryCaptures {
                 capture(RepositorySettingsForm(model: model), named: "settings-\(pane.rawValue)-accountIdentity", area: area)
             }
             await app.idle()
+        }
+    }
+
+    @Test("Repository Settings: the account of a repository without a GitHub repository, with no remote, and with one that isn't GitHub's")
+    func settingsLocalAccount() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = try await AccountCaptureFixtures.app(harness, signedIn: [AccountCaptureFixtures.dotCom, AccountCaptureFixtures.enterprise])
+            let fixture = try await setupTwoCommitRepo()
+            let repository = try await harness.addAndSelect(fixture, to: app)
+            let enterprise = AccountCaptureFixtures.enterprise
+            try await app.updateRepositoryAccount(repository.id, login: enterprise.login, endpoint: enterprise.endpoint)
+
+            let model = RepositorySettingsModel(repository: repository, app: app)
+            await model.load()
+            model.pane = .remote
+            capture(RepositorySettingsForm(model: model), named: "settings-remote-localAccount", area: area)
+
+            _ = try await runGit(["remote", "add", "origin", "https://gitlab.com/joe/notes.git"], fixture)
+            await repository.refresh(.remotes, reason: .user)
+            let withRemote = RepositorySettingsModel(repository: repository, app: app)
+            await withRemote.load()
+            withRemote.pane = .remote
+            capture(RepositorySettingsForm(model: withRemote), named: "settings-remote-localAccount-otherRemote", area: area)
+            await app.idle()
+            await app.accounts.idle()
         }
     }
 

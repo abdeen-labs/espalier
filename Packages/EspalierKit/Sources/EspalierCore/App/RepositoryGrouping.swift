@@ -229,15 +229,15 @@ private func groupForRepository(_ repository: RepositoryListEntry, _ multiAccoun
 }
 
 /// The endpoints, lowercased, with more than one account: the accounts
-/// signed in, and those repositories are assigned to, by login ignoring
-/// case.
+/// signed in, and those GitHub repositories are assigned to, by login
+/// ignoring case.
 private func multiAccountEndpoints(_ repositories: [RepositoryListEntry], _ accounts: [AccountIdentity]) -> Set<String> {
     var loginsByEndpoint: [String: Set<String>] = [:]
     func retain(_ identity: AccountIdentity) {
         loginsByEndpoint[JSCompat.toLowerCase(identity.endpoint), default: []].insert(JSCompat.toLowerCase(identity.login))
     }
     accounts.forEach(retain)
-    for case .repository(let record) in repositories {
+    for case .repository(let record) in repositories where record.gitHubRepository != nil {
         if let identity = record.accountIdentity {
             retain(identity)
         }

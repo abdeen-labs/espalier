@@ -1,5 +1,7 @@
-// Repository Settings (⌥⌘,): Remotes (with the account of a GitHub
-// repository), Ignored Files, Git Config, and Fork Behavior for forks; one
+// Repository Settings (⌥⌘,): Remotes (with the repository's account: a
+// GitHub repository's, of its server's accounts, or one without a GitHub
+// repository, of every server's), Ignored Files, Git Config, and Fork
+// Behavior for forks; one
 // Save that applies what changed in order (the account, the remotes
 // removed, the remotes' URLs, the remotes added, the .gitignore, the fork's
 // target, the author) and lists what failed, staying open then. Each write
@@ -73,9 +75,11 @@ final class RepositorySettingsModel {
     /// The names of the remotes removed in the sheet, in order.
     private(set) var removedRemoteNames: [String] = []
 
-    /// The login of the account chosen for the repository (nil: none), as
-    /// it was when the sheet opened until another is chosen.
-    var accountLogin: String?
+    /// The account chosen for the repository (nil: none), as it was when
+    /// the sheet opened until another is chosen.
+    var chosenAccount: AccountIdentity?
+    /// The repository's account when the sheet opened.
+    private let openingAccount: AccountIdentity?
 
     // MARK: Ignored files
 
@@ -124,7 +128,8 @@ final class RepositorySettingsModel {
         self.repository = repository
         self.app = app
         remotes = Self.drafts(for: repository.gitState.remotes)
-        accountLogin = repository.record.accountLogin
+        openingAccount = repository.record.accountIdentity
+        chosenAccount = openingAccount
         forkTarget = getForkContributionTarget(repository.record)
     }
 
@@ -172,30 +177,41 @@ final class RepositorySettingsModel {
     }
 
     /// The API endpoint of the repository's GitHub repository, if it has
-    /// one: then it has an account to choose.
+    /// one: its account is on that server.
     var endpoint: String? {
         repository.record.gitHubRepository?.endpoint
     }
 
-    /// The accounts signed in to the repository's server.
+    /// The accounts the repository can be assigned: those signed in to its
+    /// GitHub repository's server, or without one, every signed-in account,
+    /// by host.
     var accountChoices: [Account] {
-        endpoint.map { app.accounts.accounts(onEndpoint: $0) } ?? []
+        if let endpoint {
+            return app.accounts.accounts(onEndpoint: endpoint)
+        }
+        return groupAccountsForPicker(app.accounts.accounts).flatMap(\.accounts)
     }
 
     /// The account the repository has, when it isn't signed in: it's
     /// listed, and can't be chosen again.
-    var signedOutLogin: String? {
-        guard let login = repository.record.accountLogin, let endpoint,
-              app.accounts.account(AccountIdentity(endpoint: endpoint, login: login)) == nil
-        else {
+    var signedOutAccount: AccountIdentity? {
+        guard let identity = repository.record.accountIdentity, app.accounts.account(identity) == nil else {
             return nil
         }
-        return login
+        return identity
     }
 
-    /// Whether another account than the repository's was chosen.
+    /// Whether the repository's account shows: a GitHub repository's
+    /// always; without one, while an account is signed in or it has one.
+    var showsAccount: Bool {
+        endpoint != nil || repository.record.accountIdentity != nil || !app.accounts.accounts.isEmpty
+    }
+
+    /// Whether another account than the repository's was chosen. One
+    /// assigned elsewhere while the sheet is open stays unless the user
+    /// chooses another.
     var accountHasChanged: Bool {
-        endpoint != nil && !isSameLogin(accountLogin, repository.record.accountLogin)
+        chosenAccount != openingAccount
     }
 
     /// The panes: Fork Behavior only for forks.
@@ -206,10 +222,7 @@ final class RepositorySettingsModel {
     /// The account chosen for the repository, whose addresses the author
     /// form offers.
     var account: Account? {
-        guard let endpoint, let accountLogin else {
-            return nil
-        }
-        return app.accounts.account(AccountIdentity(endpoint: endpoint, login: accountLogin))
+        chosenAccount.flatMap { app.accounts.account($0) }
     }
 
     /// Whether the author's name stops Save.
@@ -289,7 +302,9 @@ final class RepositorySettingsModel {
 
         if accountHasChanged {
             do throws(OperationError) {
-                try await app.updateRepositoryAccount(repository.id, login: accountLogin)
+                // The account's server too: the repository may have moved
+                // to another since it was chosen.
+                try await app.updateRepositoryAccount(repository.id, login: chosenAccount?.login, endpoint: chosenAccount?.endpoint)
             } catch {
                 errors.append("Couldn't change the account: \(error.message)")
             }
@@ -434,11 +449,12 @@ struct RepositorySettingsForm: View {
                         remotes: $model.remotes,
                         hasRemovedRemotes: !model.removedRemoteNames.isEmpty,
                         problem: model.remotesProblem,
-                        account: model.endpoint == nil ? nil : RemotePaneAccount(
+                        account: !model.showsAccount ? nil : RemotePaneAccount(
                             accounts: model.accountChoices,
-                            signedOutLogin: model.signedOutLogin,
+                            signedOut: model.signedOutAccount,
+                            isOnGitHub: model.endpoint != nil,
                             commitsAsAccount: model.app.commitIdentities.mode == .accounts,
-                            login: $model.accountLogin
+                            selection: $model.chosenAccount
                         ),
                         add: { model.addRemote() },
                         remove: { model.removeRemote($0) },

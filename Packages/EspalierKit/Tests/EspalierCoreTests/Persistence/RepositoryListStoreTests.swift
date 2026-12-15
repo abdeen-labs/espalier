@@ -50,7 +50,8 @@ private func row(_ name: String, owner: String = "octocat", endpoint: String = d
 
 /// A fork of desktop/desktop, both on GitHub.com, and three repositories:
 /// the fork (with every field set), a missing repository whose path is in
-/// decomposed form, and a linked worktree.
+/// decomposed form, and a linked worktree without a GitHub repository,
+/// assigned an account on an Enterprise server.
 private struct SampleList {
     let parent = GitHubRepository(
         name: "desktop",
@@ -103,6 +104,8 @@ private struct SampleList {
                 path: "/Users/me/src/app-feature",
                 gitDir: "/Users/me/src/app/.git/worktrees/app-feature",
                 mainWorktreePath: "/Users/me/src/app",
+                accountLogin: "octocat",
+                accountEndpoint: "https://ghe.example.com/api/v3",
                 addedAt: start.addingTimeInterval(120)
             ),
         ]
@@ -182,10 +185,11 @@ struct RepositoryListStoreTests {
         let repository = try #require((json["repositories"] as? [[String: Any]])?.first)
         #expect(Set(repository.keys) == [
             "id", "path", "gitDir", "mainWorktreePath", "alias", "missing", "gitHubRepositoryID", "accountLogin",
-            "workflowPreferences", "isTutorialRepository", "tagsToPush", "ignoreExistingUpstreamRemote", "rewrittenBranches",
+            "accountEndpoint", "workflowPreferences", "isTutorialRepository", "tagsToPush", "ignoreExistingUpstreamRemote", "rewrittenBranches",
             "addedAt", "historyScope",
         ])
         #expect(repository["accountLogin"] is NSNull)
+        #expect(repository["accountEndpoint"] is NSNull)
         #expect(repository["mainWorktreePath"] is NSNull)
         #expect(repository["historyScope"] is NSNull)
         #expect(repository["addedAt"] as? String == "2023-11-14T22:13:20Z")

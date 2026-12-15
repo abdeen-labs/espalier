@@ -1,9 +1,9 @@
 // Ported from desktop/app/test/unit/ui/multi-account-pickers-test.tsx
 //
 // The Publish sheet's account: it starts on the repository's assigned
-// account, and choosing another account forgets the organization chosen for
-// the one before (desktop kept it, and published into it with the new
-// account).
+// account, one without a GitHub repository's too (desktop #23255), and
+// choosing another account forgets the organization chosen for the one
+// before (desktop kept it, and published into it with the new account).
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
@@ -58,6 +58,27 @@ struct PublishRepositorySheetTests {
             record.accountLogin = login
         }
         #expect(PublishRepositorySheetModel(repository: model, app: app).account?.identity == hubot.identity)
+        await app.idle()
+    }
+
+    @Test("starts on the account a repository without a GitHub repository was assigned, on any server")
+    func startsOnTheLocalAccount() async throws {
+        let (harness, app, model) = try await makeApp()
+        let enterprise = Account(
+            login: "mona",
+            endpoint: "https://ghe.example.com/api/v3",
+            token: "ghe-token",
+            emails: [],
+            avatarURL: "",
+            id: 3,
+            name: "mona"
+        )
+        try await harness.signIn([enterprise], to: app)
+
+        try await app.updateRepositoryAccount(model.id, login: enterprise.login, endpoint: enterprise.endpoint)
+
+        #expect(model.record.gitHubRepository == nil)
+        #expect(PublishRepositorySheetModel(repository: model, app: app).account?.identity == enterprise.identity)
         await app.idle()
     }
 

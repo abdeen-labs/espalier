@@ -37,7 +37,9 @@ final class PublishRepositorySheetModel {
         self.app = app
         name = repository.record.name
         let accounts = app.accounts.accounts
-        if let assigned = app.accounts.account(for: repository.record) {
+        // The account assigned, whether the repository's remote was removed
+        // or it never had one (an account chosen as it was created).
+        if let assigned = repository.record.accountIdentity.flatMap({ app.accounts.account($0) }) {
             chosenAccount = assigned.identity
         } else if accounts.count == 1 {
             chosenAccount = accounts[0].identity

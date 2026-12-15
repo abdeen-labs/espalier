@@ -1,10 +1,11 @@
 // Repository Settings' Remotes pane: the user's remotes, the current one
 // first, each with its URL to edit and a button that takes it off the list;
-// Add Remote, which adds a row with a name and a URL to fill in; and for a
-// GitHub repository, its account: the accounts signed in to its server,
-// None, and the one it has when that isn't signed in (listed, not to choose
-// again). Without a remote, Publish and Add Remote. Nothing changes in the
-// repository until Save.
+// Add Remote, which adds a row with a name and a URL to fill in; and the
+// repository's account: None, the one it has when that isn't signed in
+// (listed, not to choose again), and for a GitHub repository the accounts
+// signed in to its server, or without one every signed-in account under its
+// host, each named with its host. Without a remote, Publish and Add Remote,
+// then the account. Nothing changes in the repository until Save.
 
 import EspalierCore
 import EspalierSupport
@@ -12,17 +13,22 @@ import GitHubKit
 import GitKit
 import SwiftUI
 
-/// The account the Remotes pane shows, for a GitHub repository.
+/// The repository's account, as the Remotes pane shows it.
 struct RemotePaneAccount {
-    /// The accounts signed in to the repository's server.
+    /// The accounts to choose from: those signed in to a GitHub
+    /// repository's server, or every signed-in account, by host, for a
+    /// repository without one.
     let accounts: [Account]
     /// The repository's account, when it isn't signed in.
-    let signedOutLogin: String?
+    let signedOut: AccountIdentity?
+    /// Whether the repository has a GitHub repository, whose server the
+    /// accounts are on. Without one, each account is named with its host.
+    var isOnGitHub = true
     /// Whether the repository commits with its account's name and email
     /// (Settings ▸ Git's Each Account).
     var commitsAsAccount = false
-    /// The login chosen (nil: none).
-    @Binding var login: String?
+    /// The account chosen (nil: none).
+    @Binding var selection: AccountIdentity?
 }
 
 /// The Remotes pane.
@@ -40,12 +46,20 @@ struct RemotePane: View {
 
     var body: some View {
         if remotes.isEmpty, !hasRemovedRemotes {
-            SheetCallToAction(systemImage: "icloud.and.arrow.up", message: "Publish your repository to GitHub, or add a remote it already has elsewhere.") {
-                HStack(spacing: Metrics.insetSmall) {
-                    Button("Publish", action: publish)
-                        .buttonStyle(.quiet)
-                    Button("Add Remote", action: add)
-                        .buttonStyle(.quiet)
+            VStack(spacing: 0) {
+                SheetCallToAction(systemImage: "icloud.and.arrow.up", message: "Publish your repository to GitHub, or add a remote it already has elsewhere.") {
+                    HStack(spacing: Metrics.insetSmall) {
+                        Button("Publish", action: publish)
+                            .buttonStyle(.quiet)
+                        Button("Add Remote", action: add)
+                            .buttonStyle(.quiet)
+                    }
+                }
+                if let account {
+                    Form {
+                        accountRows(account)
+                    }
+                    .formStyle(.columns)
                 }
             }
         } else {
@@ -86,25 +100,7 @@ struct RemotePane: View {
                     FieldMessage("Removing a remote also removes its remote branches from this repository. Your local branches and commits stay.", kind: .note)
                 }
                 if let account {
-                    LabeledContent("Account") {
-                        CapsulePopUp("Account", selection: account.$login, title: accountTitle(account)) {
-                            MenuChoice("None", value: String?.none)
-                            if let signedOut = account.signedOutLogin {
-                                MenuChoice("@\(signedOut) (Signed Out)", value: Optional(signedOut))
-                                    .disabled(true)
-                            }
-                            for choice in account.accounts {
-                                MenuChoice("@\(choice.login)", value: Optional(choice.login), subtitle: AccountPicker.subtitle(choice))
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    FieldMessage(
-                        account.commitsAsAccount
-                            ? "The account for GitHub's API and HTTPS Git. Your commits here use its name and email."
-                            : "The account for GitHub's API and HTTPS Git. Your commits' author doesn't change.",
-                        kind: .note
-                    )
+                    accountRows(account)
                 }
             }
             .formStyle(.columns)
@@ -112,14 +108,59 @@ struct RemotePane: View {
         }
     }
 
+    /// The account's pop-up, and what the account is for.
+    @ViewBuilder
+    private func accountRows(_ account: RemotePaneAccount) -> some View {
+        LabeledContent("Account") {
+            CapsulePopUp("Account", selection: account.$selection, title: accountTitle(account)) {
+                MenuChoice("None", value: AccountIdentity?.none)
+                if let signedOut = account.signedOut {
+                    MenuChoice("\(name(signedOut, in: account)) (Signed Out)", value: Optional(signedOut))
+                        .disabled(true)
+                }
+                if account.isOnGitHub {
+                    for choice in account.accounts {
+                        accountChoice(choice)
+                    }
+                } else {
+                    for group in groupAccountsForPicker(account.accounts) {
+                        MenuSection(group.title) {
+                            for choice in group.accounts {
+                                accountChoice(choice)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        FieldMessage(
+            "\(account.isOnGitHub ? "The account for GitHub's API and HTTPS Git." : "The account to publish with.") "
+                + (account.commitsAsAccount ? "Your commits here use its name and email." : "Your commits' author doesn't change."),
+            kind: .note
+        )
+    }
+
+    private func accountChoice(_ account: Account) -> MenuChoice {
+        MenuChoice("@\(account.login)", value: Optional(account.identity), subtitle: AccountPicker.subtitle(account))
+    }
+
+    /// An account as the pop-up's title names it: @login, with its host
+    /// for a repository without a GitHub repository.
+    private func name(_ identity: AccountIdentity, in account: RemotePaneAccount) -> String {
+        account.isOnGitHub ? "@\(identity.login)" : "@\(identity.login) \u{2013} \(friendlyHost(ofEndpoint: identity.endpoint))"
+    }
+
     /// The pop-up's title: the account chosen, "(Signed Out)" when it isn't
     /// signed in, or None.
     private func accountTitle(_ account: RemotePaneAccount) -> String {
-        guard let login = account.login else {
+        guard let selection = account.selection else {
             return "None"
         }
-        let signedIn = account.accounts.contains { JSCompat.caseInsensitiveEquals($0.login, login) }
-        return signedIn ? "@\(login)" : "@\(login) (Signed Out)"
+        guard let chosen = account.accounts.first(where: { $0.identity == selection }) else {
+            return "\(name(selection, in: account)) (Signed Out)"
+        }
+        return AccountPicker.title(groupsByHost: !account.isOnGitHub)(chosen)
     }
 }
 

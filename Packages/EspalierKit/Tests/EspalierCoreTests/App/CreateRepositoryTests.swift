@@ -1,12 +1,15 @@
 // Creating writes a repository, so it's checked end to end against real
 // folders: the files and the initial commit, which leaves the folder's own
 // files alone, the folder checks (with or without a trailing slash), the
-// failures that stop and the ones that don't, and the license's tokens.
+// failures that stop and the ones that don't, the license's tokens, and the
+// account chosen: the initial commit's identity, and creating without one
+// when it can't be assigned.
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
 import EspalierSupport
 import Foundation
+import GitHubKit
 import GitKit
 import Testing
 import TestSupport
@@ -351,6 +354,68 @@ struct CreateRepositoryTests {
             _ = try await app.createRepository(CreateRepositoryRequest(name: "prefilled", basePath: base, remembersBasePath: false))
             #expect(app.preferences.lastCloneLocation == before)
             await app.idle()
+        }
+    }
+
+    // MARK: The account
+
+    nonisolated static let accountChoices: [NamedCase<Bool>] = [
+        NamedCase("an account: its identity", true),
+        NamedCase("none: git's identity", false),
+    ]
+
+    @Test("while repositories commit as their accounts, the initial commit and the license have the chosen account's identity", arguments: accountChoices)
+    func createsWithAccount(_ testCase: NamedCase<Bool>) async throws {
+        try await withIsolatedGitConfig { _ in
+            let mona = dotComAccount(login: "mona", id: 7, token: "gho_mona")
+            let harness = try AppHarness()
+            try await harness.store(mona)
+            harness.mockUsers([mona])
+            let app = await harness.loadedAppWithAccounts()
+            app.commitIdentities.setMode(.accounts)
+            #expect(app.commitIdentities.update(mona.identity, name: "Mona Lisa", email: "mona@example.com"))
+            let base = try createTempDirectory()
+            let account = testCase.value ? mona.identity : nil
+
+            let result = try await app.createRepository(CreateRepositoryRequest(
+                name: "art", basePath: base, createsReadme: true, license: "MIT License", account: account
+            ))
+
+            #expect(result.failures.isEmpty)
+            let record = try #require(app.record(result.repositoryID))
+            #expect(record.accountIdentity == account)
+            #expect(record.gitHubRepository == nil)
+            let path = POSIXPath.join(base, "art")
+            let identity = testCase.value ? "Mona Lisa <mona@example.com>" : "\(TestEnvironment.authorName) <\(TestEnvironment.authorEmail)>"
+            #expect(try await runGit(["log", "--format=%an <%ae>|%cn <%ce>"], Repository(path: path)) == "\(identity)|\(identity)\n")
+            #expect(try read(path, "LICENSE").contains(testCase.value ? "Mona Lisa" : TestEnvironment.authorName))
+            await settle(app, harness)
+        }
+    }
+
+    @Test("an account that can't be assigned is reported, and the repository is created and committed without one")
+    func accountNotAssigned() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = await harness.loadedAppWithAccounts()
+            app.commitIdentities.setMode(.accounts)
+            let base = try createTempDirectory()
+
+            let result = try await app.createRepository(CreateRepositoryRequest(
+                name: "orphan", basePath: base, createsReadme: true, account: dotComAccount(login: "gone").identity
+            ))
+
+            let failure = try #require(result.failures.first)
+            #expect(result.failures.count == 1)
+            guard case .precondition = failure.reason else {
+                Issue.record("Expected a precondition, got \(failure)")
+                return
+            }
+            #expect(app.record(result.repositoryID)?.accountIdentity == nil)
+            let joe = "\(TestEnvironment.authorName) <\(TestEnvironment.authorEmail)>"
+            let repository = Repository(path: POSIXPath.join(base, "orphan"))
+            #expect(try await runGit(["log", "--format=%s|%an <%ae>"], repository) == "Initial commit|\(joe)\n")
+            await settle(app, harness)
         }
     }
 

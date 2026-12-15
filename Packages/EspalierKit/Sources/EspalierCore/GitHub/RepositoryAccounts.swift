@@ -7,6 +7,12 @@
 // published, and when the user picks one: in Repository Settings, the
 // repository list's Account menu, or when asked. Signing in never assigns
 // one; signing out clears assignments only when the user says to.
+//
+// A repository without a GitHub repository can have an account on any
+// server, which it records (`accountEndpoint`): chosen when it's created or
+// in Repository Settings. It picks the commit identity and the account
+// Publish starts on, and lends no credentials; a GitHub repository on its
+// server keeps it, and one on another server clears it.
 
 import EspalierSupport
 import Foundation
@@ -19,20 +25,23 @@ private let logger = Log.logger(category: "repository-accounts")
 extension AppModel {
     // MARK: Assigning
 
-    /// Assigns `login` (nil: none) to a repository, moving it to that
-    /// account's row of its GitHub repository. A repository without a GitHub
-    /// repository has no account.
-    func assignAccount(_ login: String?, to id: RepositoryID) {
+    /// Assigns `login` (nil: none) to a repository. A GitHub repository's
+    /// account is on its endpoint, and the repository moves to that
+    /// account's row of it. A repository without one takes the account on
+    /// `endpoint`; a login without an endpoint assigns none.
+    func assignAccount(_ login: String?, endpoint: String? = nil, to id: RepositoryID) {
         guard let record = record(id) else {
             return
         }
-        guard let gitHubRepository = record.gitHubRepository else {
-            if record.accountLogin != nil {
-                updateRecord(id) { $0.accountLogin = nil }
+        if let gitHubRepository = record.gitHubRepository {
+            setGitHubRepository(gitHubRepository, for: id, accountLogin: login)
+        } else {
+            let endpoint = login == nil ? nil : endpoint
+            updateRecord(id) { record in
+                record.accountLogin = endpoint == nil ? nil : login
+                record.accountEndpoint = endpoint
             }
-            return
         }
-        setGitHubRepository(gitHubRepository, for: id, accountLogin: login)
         if commitIdentities.mode == .accounts {
             // The repository commits as its account: the author it shows
             // is another's now.
@@ -40,32 +49,52 @@ extension AppModel {
         }
     }
 
-    /// Assigns the repository the account `login` on its GitHub
-    /// repository's endpoint (nil: none), the user's choice, and loads its
-    /// GitHub data with it: what was loaded with the account it had goes.
+    /// Assigns the repository the account `login` (nil: none), the user's
+    /// choice, and loads its GitHub data with it: what was loaded with the
+    /// account it had goes.
     ///
-    /// - Throws: `.precondition` when the repository isn't in the list or on
-    ///   GitHub, or the account isn't signed in.
-    public func updateRepositoryAccount(_ id: RepositoryID, login: String?) async throws(OperationError) {
+    /// A GitHub repository's account is on its GitHub repository's
+    /// endpoint; an `endpoint` given with it must be that one, as the
+    /// repository may have moved to another server since the user chose. A
+    /// repository without a GitHub repository takes an account on any
+    /// server, `endpoint`.
+    ///
+    /// - Throws: `.precondition` when the repository isn't in the list, the
+    ///   account's server isn't the GitHub repository's, a repository
+    ///   without one is given no `endpoint`, or the account isn't signed in.
+    public func updateRepositoryAccount(_ id: RepositoryID, login: String?, endpoint: String? = nil) async throws(OperationError) {
         guard let record = record(id) else {
             throw OperationError(.precondition("The repository is no longer in the list."), operation: .assignAccount, repositoryID: id)
         }
-        guard let gitHubRepository = record.gitHubRepository else {
-            throw OperationError(.precondition("\(record.displayName) isn't a GitHub repository."), operation: .assignAccount, repositoryID: id)
-        }
-        var assigned: String?
+        var assigned: AccountIdentity?
         if let login {
-            guard let account = accounts.account(AccountIdentity(endpoint: gitHubRepository.endpoint, login: login)) else {
-                let host = RepositoryAccountRequest(repositoryName: record.displayName, endpoint: gitHubRepository.endpoint).host
-                throw OperationError(.precondition("@\(login) isn't signed in to \(host)."), operation: .assignAccount, repositoryID: id)
+            let gitHubEndpoint = record.gitHubRepository?.endpoint
+            if let gitHubEndpoint, let endpoint, !JSCompat.caseInsensitiveEquals(gitHubEndpoint, endpoint) {
+                throw OperationError(
+                    .precondition("\(record.displayName) is on \(friendlyHost(ofEndpoint: gitHubEndpoint)) now. Choose its account again."),
+                    operation: .assignAccount,
+                    repositoryID: id
+                )
             }
-            assigned = account.login
+            guard let accountEndpoint = gitHubEndpoint ?? endpoint else {
+                throw OperationError(.precondition("\(record.displayName) isn't a GitHub repository."), operation: .assignAccount, repositoryID: id)
+            }
+            guard let account = accounts.account(AccountIdentity(endpoint: accountEndpoint, login: login)) else {
+                throw OperationError(
+                    .precondition("@\(login) isn't signed in to \(friendlyHost(ofEndpoint: accountEndpoint))."),
+                    operation: .assignAccount,
+                    repositoryID: id
+                )
+            }
+            assigned = account.identity
         }
-        guard !isSameLogin(record.accountLogin, assigned) else {
+        let isUnchanged = assigned.map { $0 == record.accountIdentity } ?? (record.accountLogin == nil && record.accountEndpoint == nil)
+        guard !isUnchanged else {
             return
         }
-        logger.info("Assigning \(assigned ?? "no account", privacy: .public) to a repository on \(gitHubRepository.endpoint, privacy: .public)")
-        assignAccount(assigned, to: id)
+        let server = record.gitHubRepository.map { "a repository on \($0.endpoint)" } ?? "a repository without a GitHub repository"
+        logger.info("Assigning \(assigned?.login ?? "no account", privacy: .public) to \(server, privacy: .public)")
+        assignAccount(assigned?.login, endpoint: assigned?.endpoint, to: id)
         await repositoryAccountDidChange(id)
     }
 

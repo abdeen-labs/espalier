@@ -52,6 +52,14 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
     /// the commit author.
     public var accountLogin: String?
 
+    /// The API endpoint of the assigned account while the repository has no
+    /// GitHub repository (created with an account, or given one in
+    /// Repository Settings); nil otherwise, as a GitHub repository's
+    /// account is on its endpoint. Its account lends no credentials: it
+    /// picks the commit identity, the account Publish starts on, and
+    /// carries over to a GitHub repository on its endpoint.
+    public var accountEndpoint: String?
+
     public var workflowPreferences: WorkflowPreferences
 
     /// True if the repository is a tutorial repository. Espalier has no
@@ -87,6 +95,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         isMissing: Bool = false,
         gitHubRepository: GitHubRepository? = nil,
         accountLogin: String? = nil,
+        accountEndpoint: String? = nil,
         workflowPreferences: WorkflowPreferences = WorkflowPreferences(),
         isTutorialRepository: Bool = false,
         tagsToPush: [String] = [],
@@ -103,6 +112,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         self.isMissing = isMissing
         self.gitHubRepository = gitHubRepository
         self.accountLogin = accountLogin
+        self.accountEndpoint = accountEndpoint
         self.workflowPreferences = workflowPreferences
         self.isTutorialRepository = isTutorialRepository
         self.tagsToPush = tagsToPush
@@ -126,10 +136,17 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         alias ?? name
     }
 
-    /// The identity of the assigned account: the GitHub repository's
-    /// endpoint and `accountLogin`. Nil without either.
+    /// The identity of the assigned account: `accountLogin` on the GitHub
+    /// repository's endpoint, or on `accountEndpoint` without one. Nil
+    /// without a login or an endpoint.
+    ///
+    /// Credentials and API calls take the account only with a GitHub
+    /// repository (`AccountsModel.account(for:)`).
     public var accountIdentity: AccountIdentity? {
-        getRepositoryAccountIdentity(gitHubRepository, login: accountLogin)
+        guard let accountLogin, let endpoint = gitHubRepository?.endpoint ?? accountEndpoint else {
+            return nil
+        }
+        return AccountIdentity(endpoint: endpoint, login: accountLogin)
     }
 
     /// The resolved path to the .git directory for this repository.
