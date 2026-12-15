@@ -129,10 +129,11 @@ enum RepositoryActions {
             guard case .openWithDefaultProgram(let path) = action, let context else {
                 return
             }
-            // Says when nothing could open the file.
+            // Reveals a file that opening would run, and says when nothing
+            // could open the file.
             let integrations = context.app.integrations
             await context.presenter.perform { _ throws(OperationError) in
-                try integrations.openWithDefaultApplication(path)
+                try await integrations.openWithDefaultApplication(path)
             }
         }
     }

@@ -1,10 +1,12 @@
 // Which links the workspace opens. A link from a server or a repository
 // opens only as a web page or an email address; the workspace itself opens
 // files, web pages, email addresses, and System Settings panes, and no
-// other scheme.
+// other scheme. It reads the document types an app declares from the app's
+// Info.plist.
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
+import EspalierSupport
 import Foundation
 import Testing
 import TestSupport
@@ -47,5 +49,30 @@ struct WorkspaceServiceTests {
     func opens(_ testCase: NamedCase<(url: String, opens: Bool)>) throws {
         let url = try #require(URL(string: testCase.value.url))
         #expect(NSWorkspaceService.opens(url) == testCase.value.opens)
+    }
+
+    @Test("reads the document types an app declares from its Info.plist, and none from an app without one")
+    func documentTypes() throws {
+        let directory = try createTempDirectory()
+        let runner = try makeFakeApplication(
+            in: directory,
+            named: "Runner.app",
+            bundleIdentifier: "com.example.runner",
+            documentTypes: [
+                ["CFBundleTypeRole": "Shell", "LSItemContentTypes": ["public.unix-executable"]],
+                ["CFBundleTypeRole": "Editor", "CFBundleTypeExtensions": ["command", "sh"]],
+                ["CFBundleTypeName": "Folder", "LSItemContentTypes": ["public.folder"]],
+            ]
+        )
+        let workspace = NSWorkspaceService()
+        #expect(workspace.documentTypes(ofApplicationAt: URL(exactFilePath: runner, isDirectory: true)) == [
+            ApplicationDocumentType(role: "Shell", contentTypes: ["public.unix-executable"]),
+            ApplicationDocumentType(role: "Editor", filenameExtensions: ["command", "sh"]),
+            ApplicationDocumentType(role: nil, contentTypes: ["public.folder"]),
+        ])
+
+        let bare = try makeFakeApplication(in: directory, named: "Bare.app")
+        #expect(workspace.documentTypes(ofApplicationAt: URL(exactFilePath: bare, isDirectory: true)).isEmpty)
+        #expect(workspace.documentTypes(ofApplicationAt: URL(exactFilePath: POSIXPath.join(directory, "Gone.app"), isDirectory: true)).isEmpty)
     }
 }

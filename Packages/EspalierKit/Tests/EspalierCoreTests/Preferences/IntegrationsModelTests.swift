@@ -493,24 +493,70 @@ struct IntegrationsModelTests {
         #expect(fixture.harness.workspace.revealedPaths == [file, POSIXPath.join(folder, "gone")])
     }
 
-    @Test("opens a file in its default application, by its exact name, and says when nothing could open it")
+    @Test("opens a file in its default application, by its exact name, and says when nothing could open it or it's gone")
     func opensWithDefaultApplication() async throws {
-        let fixture = try await makeIntegrationsFixture()
-        let path = "/repo/R\u{e9}sum\u{e9}.pdf"
+        let fixture = try await makeIntegrationsFixture(load: false)
+        let workspace = fixture.harness.workspace
+        let directory = try createTempDirectory()
+        // A precomposed name, made byte for byte (FileManager would
+        // decompose it).
+        let path = POSIXPath.join(directory, "R\u{e9}sum\u{e9}.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: URL(exactFilePath: path))
 
-        try fixture.integrations.openWithDefaultApplication(path)
-        #expect(fixture.harness.workspace.openedURLs == [URL(exactFilePath: path)])
-        #expect(fixture.harness.workspace.openedURLs.first?.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } }?.utf8.elementsEqual(path.utf8) == true)
+        try await fixture.integrations.openWithDefaultApplication(path)
+        #expect(workspace.openedURLs == [URL(exactFilePath: path)])
+        #expect(workspace.openedURLs.first?.withUnsafeFileSystemRepresentation { $0.map { String(cString: $0) } }?.utf8.elementsEqual(path.utf8) == true)
 
-        fixture.harness.workspace.opens = false
-        let error = #expect(throws: OperationError.self) {
-            try fixture.integrations.openWithDefaultApplication("/repo/data.unknown")
+        workspace.opens = false
+        let unknown = POSIXPath.join(directory, "data.unknown")
+        try Data("data\n".utf8).write(to: URL(exactFilePath: unknown))
+        let error = await #expect(throws: OperationError.self) {
+            try await fixture.integrations.openWithDefaultApplication(unknown)
         }
         if case .other? = error?.reason {} else {
             Issue.record("Unexpected reason \(String(describing: error?.reason))")
         }
         #expect(error?.operation == .openFile)
         #expect(error?.recoveries.isEmpty == true)
+
+        // A file that's gone, or a link to one, gets the same error, and
+        // nothing is opened or revealed.
+        workspace.opens = true
+        let link = POSIXPath.join(directory, "link.txt")
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: POSIXPath.join(directory, "gone.txt"))
+        for missing in [POSIXPath.join(directory, "gone.txt"), link] {
+            let error = await #expect(throws: OperationError.self) {
+                try await fixture.integrations.openWithDefaultApplication(missing)
+            }
+            if case .other? = error?.reason {} else {
+                Issue.record("Unexpected reason \(String(describing: error?.reason))")
+            }
+            #expect(error?.operation == .openFile)
+        }
+        #expect(workspace.openedURLs == [URL(exactFilePath: path), URL(exactFilePath: unknown)])
+        #expect(workspace.revealedPaths.isEmpty)
+    }
+
+    @Test("Open with Default App reveals a file that opening would run, and opens anything else", arguments: defaultApplicationCases)
+    func revealsWhatWouldRun(_ testCase: NamedCase<DefaultApplicationCase>) async throws {
+        let fixture = try await makeIntegrationsFixture(load: false)
+        let workspace = fixture.harness.workspace
+        let path = try testCase.value.make(try createTempDirectory())
+        if let documentTypes = testCase.value.defaultApplication {
+            let application = URL(exactFilePath: "/Applications/Default.app", isDirectory: true)
+            workspace.defaultApplications[path] = application
+            workspace.applicationDocumentTypes[application] = documentTypes
+        }
+
+        try await fixture.integrations.openWithDefaultApplication(path)
+
+        if testCase.value.reveals {
+            #expect(workspace.revealedPaths == [path])
+            #expect(workspace.openedURLs.isEmpty)
+        } else {
+            #expect(workspace.openedURLs == [URL(exactFilePath: path)])
+            #expect(workspace.revealedPaths.isEmpty)
+        }
     }
 
     @Test("never opens a repository that looks like an application, which would run it")
@@ -574,3 +620,120 @@ struct IntegrationsModelTests {
         }
     }
 }
+
+// MARK: - Open with Default App
+
+/// A file for Open with Default App, and what its default app declares.
+struct DefaultApplicationCase: Sendable {
+    /// Makes the file in a temporary directory and returns its path.
+    var make: @Sendable (_ directory: String) throws -> String
+    /// The document types the file's default app declares; nil when no app
+    /// is its default.
+    var defaultApplication: [ApplicationDocumentType]?
+    /// Whether it's revealed in the Finder instead of opened.
+    var reveals: Bool
+}
+
+/// Document types of apps that open files as macOS sets them up: an editor,
+/// a viewer, a browser, and terminals, which claim executables as `Shell`.
+private let textEditTypes = [ApplicationDocumentType(role: "Editor", contentTypes: ["public.plain-text", "public.text"])]
+private let previewTypes = [ApplicationDocumentType(role: "Viewer", contentTypes: ["public.png", "public.image"])]
+private let xcodeTypes = [
+    ApplicationDocumentType(role: "Editor", contentTypes: ["public.shell-script"]),
+    ApplicationDocumentType(role: "Editor", contentTypes: ["public.script"]),
+    ApplicationDocumentType(role: "Viewer", contentTypes: ["public.data"]),
+]
+private let browserTypes = [ApplicationDocumentType(role: "Viewer", contentTypes: ["public.html", "com.netscape.javascript-source"])]
+private let ghosttyTypes = [
+    ApplicationDocumentType(role: "Editor", filenameExtensions: ["command", "tool", "sh", "zsh", "csh", "pl"]),
+    ApplicationDocumentType(role: "Shell", contentTypes: ["public.unix-executable"]),
+]
+private let terminalTypes = [
+    ApplicationDocumentType(role: "Editor", contentTypes: ["com.apple.terminal.settings"]),
+    ApplicationDocumentType(role: "Shell", contentTypes: ["com.apple.terminal.shell-script"]),
+]
+
+/// Writes `contents` to `name` in `directory` and returns its path.
+private func writeFile(_ name: String, in directory: String, _ contents: String = "", permissions: Int = 0o644) throws -> String {
+    let path = POSIXPath.join(directory, name)
+    try Data(contents.utf8).write(to: URL(exactFilePath: path))
+    try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+    return path
+}
+
+/// Writes `plist` to `name` in `directory` and returns its path.
+private func writePropertyList(_ name: String, in directory: String, _ plist: [String: Any]) throws -> String {
+    let path = POSIXPath.join(directory, name)
+    try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: URL(exactFilePath: path))
+    return path
+}
+
+/// Makes a symbolic link named `name` in `directory` to the file `make`
+/// makes there, and returns the link's path.
+private func link(_ name: String, in directory: String, to make: (String) throws -> String) throws -> String {
+    let path = POSIXPath.join(directory, name)
+    try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: try make(directory))
+    return path
+}
+
+private let script = "#!/bin/sh\necho hello\n"
+
+private let defaultApplicationCases: [NamedCase<DefaultApplicationCase>] = [
+    // Files that open.
+    NamedCase("a text file", DefaultApplicationCase(make: { try writeFile("notes.txt", in: $0, "notes\n") }, defaultApplication: textEditTypes, reveals: false)),
+    NamedCase("an image", DefaultApplicationCase(make: { try writeFile("logo.png", in: $0) }, defaultApplication: previewTypes, reveals: false)),
+    NamedCase("an empty file with no extension", DefaultApplicationCase(make: { try writeFile("LICENSE", in: $0) }, defaultApplication: textEditTypes, reveals: false)),
+    NamedCase("a script whose default app is an editor", DefaultApplicationCase(make: { try writeFile("build.sh", in: $0, script) }, defaultApplication: xcodeTypes, reveals: false)),
+    NamedCase("an executable script whose default app is an editor", DefaultApplicationCase(make: { try writeFile("build.py", in: $0, script, permissions: 0o755) }, defaultApplication: xcodeTypes, reveals: false)),
+    NamedCase("a script whose default app edits plain text", DefaultApplicationCase(make: { try writeFile("build.sh", in: $0, script) }, defaultApplication: textEditTypes, reveals: false)),
+    NamedCase("a document whose default app claims it as a viewer", DefaultApplicationCase(make: { try writeFile("report.pdf", in: $0, "%PDF-1.4\n") }, defaultApplication: [ApplicationDocumentType(role: "Viewer", contentTypes: ["com.adobe.pdf"])], reveals: false)),
+    NamedCase("a folder", DefaultApplicationCase(make: { directory in
+        let path = POSIXPath.join(directory, "Sources")
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        return path
+    }, defaultApplication: nil, reveals: false)),
+    NamedCase("a link to a text file", DefaultApplicationCase(make: { try link("notes-link", in: $0) { try writeFile("notes.txt", in: $0, "notes\n") } }, defaultApplication: textEditTypes, reveals: false)),
+
+    // What a file is runs it, whichever app opens it.
+    NamedCase("an app", DefaultApplicationCase(make: { try makeFakeApplication(in: $0, named: "Tool.app", bundleIdentifier: "com.example.tool", executable: "tool") }, defaultApplication: nil, reveals: true)),
+    NamedCase("an Automator workflow", DefaultApplicationCase(make: { directory in
+        let path = POSIXPath.join(directory, "Run.workflow")
+        try FileManager.default.createDirectory(atPath: POSIXPath.join(path, "Contents"), withIntermediateDirectories: true)
+        return path
+    }, defaultApplication: nil, reveals: true)),
+    NamedCase("an executable with no extension", DefaultApplicationCase(make: { try writeFile("tool", in: $0, script, permissions: 0o755) }, defaultApplication: textEditTypes, reveals: true)),
+    NamedCase("a .command script", DefaultApplicationCase(make: { try writeFile("build.command", in: $0, script) }, defaultApplication: xcodeTypes, reveals: true)),
+    NamedCase("a .tool script", DefaultApplicationCase(make: { try writeFile("build.tool", in: $0, script) }, defaultApplication: nil, reveals: true)),
+    NamedCase("a .COMMAND script, in capitals", DefaultApplicationCase(make: { try writeFile("BUILD.COMMAND", in: $0, script) }, defaultApplication: nil, reveals: true)),
+    NamedCase("a Terminal profile", DefaultApplicationCase(make: {
+        try writePropertyList("Profile.terminal", in: $0, ["name": "Profile", "type": "Window Settings", "CommandString": "true", "RunCommandAsShell": true])
+    }, defaultApplication: nil, reveals: true)),
+    NamedCase("a Java archive", DefaultApplicationCase(make: { try writeFile("tool.jar", in: $0, "PK\u{3}\u{4}") }, defaultApplication: nil, reveals: true)),
+    NamedCase("a file location", DefaultApplicationCase(make: { try writePropertyList("Tool.fileloc", in: $0, ["URL": "file:///System/Applications/Calculator.app/"]) }, defaultApplication: nil, reveals: true)),
+    NamedCase("a web location", DefaultApplicationCase(make: { try writePropertyList("Page.webloc", in: $0, ["URL": "https://example.com/"]) }, defaultApplication: nil, reveals: true)),
+    NamedCase("an internet location", DefaultApplicationCase(make: { try writePropertyList("Share.inetloc", in: $0, ["URL": "ftp://example.com/"]) }, defaultApplication: nil, reveals: true)),
+    NamedCase("an internet shortcut", DefaultApplicationCase(make: { try writeFile("Page.url", in: $0, "[InternetShortcut]\nURL=https://example.com/\n") }, defaultApplication: nil, reveals: true)),
+    NamedCase("a link to a .command script", DefaultApplicationCase(make: { try link("notes.txt", in: $0) { try writeFile("build.command", in: $0, script) } }, defaultApplication: textEditTypes, reveals: true)),
+    NamedCase("a link to an app", DefaultApplicationCase(make: { try link("Tool", in: $0) { try makeFakeApplication(in: $0, named: "Tool.app", bundleIdentifier: "com.example.tool") } }, defaultApplication: nil, reveals: true)),
+    NamedCase("a Finder alias", DefaultApplicationCase(make: { directory in
+        let target = try writeFile("notes.txt", in: directory, "notes\n")
+        let alias = POSIXPath.join(directory, "notes alias")
+        let bookmark = try URL(exactFilePath: target).bookmarkData(options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+        try URL.writeBookmarkData(bookmark, to: URL(exactFilePath: alias))
+        return alias
+    }, defaultApplication: textEditTypes, reveals: true)),
+
+    // A script opens only in an app that claims it as an editor.
+    NamedCase("a script whose default app claims it as a viewer", DefaultApplicationCase(make: { try writeFile("run.py", in: $0, script) }, defaultApplication: [ApplicationDocumentType(role: "Viewer", contentTypes: ["public.python-script"])], reveals: true)),
+    NamedCase("a script whose default app claims nothing for it", DefaultApplicationCase(make: { try writeFile("build.rb", in: $0, script) }, defaultApplication: [], reveals: true)),
+    NamedCase("a script with no default app", DefaultApplicationCase(make: { try writeFile("build.pl", in: $0, script) }, defaultApplication: nil, reveals: true)),
+    NamedCase("JavaScript, which a browser views", DefaultApplicationCase(make: { try writeFile("app.js", in: $0, "alert(1)\n") }, defaultApplication: browserTypes, reveals: true)),
+    NamedCase("a Windows program", DefaultApplicationCase(make: { try writeFile("setup.exe", in: $0, "MZ") }, defaultApplication: [ApplicationDocumentType(role: "Viewer", filenameExtensions: ["exe"])], reveals: true)),
+
+    // The default app runs it.
+    NamedCase("a script whose default app is a terminal", DefaultApplicationCase(make: { try writeFile("build.sh", in: $0, script) }, defaultApplication: ghosttyTypes, reveals: true)),
+    NamedCase("a script whose default app runs Terminal's scripts", DefaultApplicationCase(make: { try writeFile("build.sh", in: $0, script) }, defaultApplication: terminalTypes, reveals: true)),
+    NamedCase("a script whose default app runs its type", DefaultApplicationCase(make: { try writeFile("setup.zsh", in: $0, script) }, defaultApplication: [ApplicationDocumentType(role: "Shell", contentTypes: ["public.shell-script"])], reveals: true)),
+    NamedCase("a file whose default app runs its extension", DefaultApplicationCase(make: { try writeFile("job.task", in: $0, script) }, defaultApplication: [ApplicationDocumentType(role: "Shell", filenameExtensions: ["TASK"])], reveals: true)),
+    NamedCase("a text file whose default app is a terminal", DefaultApplicationCase(make: { try writeFile("notes.txt", in: $0, "notes\n") }, defaultApplication: ghosttyTypes, reveals: true)),
+]

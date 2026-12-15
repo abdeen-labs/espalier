@@ -436,18 +436,36 @@ public final class IntegrationsModel {
     }
 
     /// Opens a file in the application macOS associates with it ("Open with
-    /// Default App" on a changed, conflicted, or committed file). The URL
-    /// keeps the path's exact bytes (`URL(exactFilePath:)`).
+    /// Default App" on a changed, conflicted, or committed file, and a
+    /// binary diff's button). The URL keeps the path's exact bytes
+    /// (`URL(exactFilePath:)`).
+    ///
+    /// A file that opening would run is shown in the Finder, selected,
+    /// instead (`defaultFileAction(for:workspace:)`): a package such as an
+    /// app, an executable, a Terminal script or profile, a Java archive, a
+    /// location file or an alias; a file whose default app runs it, as a
+    /// terminal does; or a script whose default app doesn't claim it as an
+    /// editor.
     ///
     /// - Throws: `.other` when nothing opened it, as when no application
-    ///   handles the file's kind.
-    public func openWithDefaultApplication(_ path: String) throws(OperationError) {
-        guard environment.workspace.open(URL(exactFilePath: path)) else {
-            logger.error("Unable to open \(path, privacy: .private) in its default application")
-            throw OperationError(
-                .other("Couldn't open \(path). Check that an app is set to open this kind of file."),
-                operation: .openFile
-            )
+    ///   handles the file's kind or the file no longer exists.
+    public func openWithDefaultApplication(_ path: String) async throws(OperationError) {
+        let error = OperationError(
+            .other("Couldn't open \(path). Check that an app is set to open this kind of file."),
+            operation: .openFile
+        )
+        switch await defaultFileAction(for: path, workspace: environment.workspace) {
+        case nil:
+            logger.error("Unable to read the kind of \(path, privacy: .private) to open it")
+            throw error
+        case .reveal:
+            logger.info("Revealing a file that opening would run, instead of opening it")
+            environment.workspace.revealInFinder(path)
+        case .open:
+            guard environment.workspace.open(URL(exactFilePath: path)) else {
+                logger.error("Unable to open \(path, privacy: .private) in its default application")
+                throw error
+            }
         }
     }
 

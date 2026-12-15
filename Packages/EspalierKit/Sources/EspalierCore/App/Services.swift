@@ -41,6 +41,53 @@ public protocol WorkspaceService: Sendable {
 
     /// Shows the file or directory at `path` in the Finder, selected.
     func revealInFinder(_ path: String)
+
+    /// The app macOS opens the file at `url` with, as Launch Services
+    /// chooses it (the user's choice for the file's kind, then the apps
+    /// that claim it); nil when no app would.
+    func defaultApplication(toOpen url: URL) -> URL?
+
+    /// The kinds of document the app at `url` declares it opens: its
+    /// Info.plist's `CFBundleDocumentTypes`. Empty when it declares none
+    /// or can't be read.
+    func documentTypes(ofApplicationAt url: URL) -> [ApplicationDocumentType]
+}
+
+/// A kind of document an app declares it opens: one entry of its
+/// Info.plist's `CFBundleDocumentTypes`.
+public struct ApplicationDocumentType: Sendable, Equatable {
+    /// `CFBundleTypeRole`: `Editor`, `Viewer`, `Shell`, or `None`. An app
+    /// that runs what it opens, as a terminal runs an executable, claims it
+    /// as `Shell`.
+    public var role: String?
+    /// `LSItemContentTypes`: the content types' identifiers.
+    public var contentTypes: [String]
+    /// `CFBundleTypeExtensions`: filename extensions, `*` for any.
+    public var filenameExtensions: [String]
+
+    public init(role: String?, contentTypes: [String] = [], filenameExtensions: [String] = []) {
+        self.role = role
+        self.contentTypes = contentTypes
+        self.filenameExtensions = filenameExtensions
+    }
+
+    /// The document types an Info.plist declares (`CFBundleDocumentTypes`),
+    /// skipping entries that aren't dictionaries.
+    static func declared(in infoDictionary: [String: Any]) -> [ApplicationDocumentType] {
+        guard let entries = infoDictionary["CFBundleDocumentTypes"] as? [Any] else {
+            return []
+        }
+        return entries.compactMap { entry in
+            guard let entry = entry as? [String: Any] else {
+                return nil
+            }
+            return ApplicationDocumentType(
+                role: entry["CFBundleTypeRole"] as? String,
+                contentTypes: (entry["LSItemContentTypes"] as? [Any])?.compactMap { $0 as? String } ?? [],
+                filenameExtensions: (entry["CFBundleTypeExtensions"] as? [Any])?.compactMap { $0 as? String } ?? []
+            )
+        }
+    }
 }
 
 extension WorkspaceService {
@@ -98,6 +145,19 @@ public struct NSWorkspaceService: WorkspaceService {
 
     public func revealInFinder(_ path: String) {
         NSWorkspace.shared.activateFileViewerSelecting([URL(exactFilePath: path)])
+    }
+
+    public func defaultApplication(toOpen url: URL) -> URL? {
+        NSWorkspace.shared.urlForApplication(toOpen: url)
+    }
+
+    public func documentTypes(ofApplicationAt url: URL) -> [ApplicationDocumentType] {
+        // Read from disk each time: a `Bundle` keeps the Info.plist it read
+        // first, from before an update to the app.
+        guard let infoDictionary = CFBundleCopyInfoDictionaryInDirectory(url as CFURL) as? [String: Any] else {
+            return []
+        }
+        return ApplicationDocumentType.declared(in: infoDictionary)
     }
 }
 

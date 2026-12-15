@@ -76,24 +76,26 @@ final class ErrorCollector: Sendable {
 }
 
 /// Creates a stand-in for an application bundle: a directory named `name`
-/// in `directory`, with an Info.plist when `bundleIdentifier` is given and an
-/// empty file at `Contents/MacOS/<executable>` when `executable` is. Nothing
-/// in it can run.
+/// in `directory`, with an Info.plist when `bundleIdentifier` is given
+/// (declaring `documentTypes` as its `CFBundleDocumentTypes`) and an empty
+/// file at `Contents/MacOS/<executable>` when `executable` is. Nothing in it
+/// can run.
 @discardableResult
 func makeFakeApplication(
     in directory: String,
     named name: String,
     bundleIdentifier: String? = nil,
-    executable: String? = nil
+    executable: String? = nil,
+    documentTypes: [[String: Any]] = []
 ) throws -> String {
     let path = "\(directory)/\(name)"
     try FileManager.default.createDirectory(atPath: "\(path)/Contents/MacOS", withIntermediateDirectories: true)
     if let bundleIdentifier {
-        let plist = try PropertyListSerialization.data(
-            fromPropertyList: ["CFBundleIdentifier": bundleIdentifier, "CFBundlePackageType": "APPL"],
-            format: .xml,
-            options: 0
-        )
+        var info: [String: Any] = ["CFBundleIdentifier": bundleIdentifier, "CFBundlePackageType": "APPL"]
+        if !documentTypes.isEmpty {
+            info["CFBundleDocumentTypes"] = documentTypes
+        }
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
         try plist.write(to: URL(filePath: "\(path)/Contents/Info.plist"))
     }
     if let executable {
