@@ -4,9 +4,10 @@
 // (the run's look chosen, and themes of its own), Advanced (and with Show Logs in
 // Finder off after a click), Notifications with the
 // permission denied, Integrations with editors found and none, Git (an
-// account's address, nothing configured with invalid input, and a
-// configuration git can't read), and AI with no providers and with
-// providers; and their sheets: a custom shell that isn't there, adding a
+// account's address, nothing configured with invalid input, each
+// account's identity, in other Git apps too and with the global
+// configuration locked, and a configuration git can't read), and AI with
+// no providers and with providers; and their sheets: a custom shell that isn't there, adding a
 // provider, a provider's problem, and editing a model. Panes run on a
 // hermetic app, Git on an isolated global configuration it reads before
 // it's drawn; the Integrations pane takes fixed values.
@@ -176,21 +177,26 @@ struct SettingsCaptures {
 
     // MARK: Git
 
-    /// The Git pane on a global configuration of `config`, signed in to
-    /// `accounts`, on an app changed by `configure`, loaded, then changed by
-    /// `edit`.
+    /// The Git pane on a global configuration of `config` (locked by
+    /// another process when `locked`), signed in to `accounts`, on an app
+    /// changed by `configure` and settled, loaded, then changed by `edit`.
     private func git(
         named name: String,
         config: String,
+        locked: Bool = false,
         signedIn accounts: [Account] = [],
         edit: (GitSettingsModel) -> Void = { _ in },
         configure: (AppModel) -> Void = { _ in }
     ) async throws {
         try await withIsolatedGitConfig { configPath in
             try Data(config.utf8).write(to: URL(filePath: configPath))
+            if locked {
+                try Data().write(to: URL(filePath: configPath + ".lock"))
+            }
             let harness = try AppHarness()
             let app = try await AccountCaptureFixtures.app(harness, signedIn: accounts)
             configure(app)
+            await app.idle()
             let context = AccountCaptureFixtures.context(app)
             let settings = GitSettingsModel(app: app, presenter: context.presenter)
             await settings.load()
@@ -228,6 +234,33 @@ struct SettingsCaptures {
             configure: { app in
                 app.commitIdentities.setMode(.accounts)
                 app.commitIdentities.update(work.identity, name: "Joe Bloggs (Work)", email: "joe@work.example.com")
+            }
+        )
+    }
+
+    @Test("Git: commits as each account, in other Git apps too")
+    func gitEachAccountOtherApps() async throws {
+        try await git(
+            named: "git-eachAccount-otherApps",
+            config: "[user]\n\tname = Joe Bloggs\n\temail = joe@example.com\n",
+            signedIn: [AccountCaptureFixtures.dotCom, AccountCaptureFixtures.secondDotCom],
+            configure: { app in
+                app.commitIdentities.setMode(.accounts)
+                app.externalCommitIdentities.setOn(true)
+            }
+        )
+    }
+
+    @Test("Git: commits as each account, in other Git apps too, with the global config locked")
+    func gitEachAccountOtherAppsProblem() async throws {
+        try await git(
+            named: "git-eachAccount-otherApps-problem",
+            config: "[user]\n\tname = Joe Bloggs\n\temail = joe@example.com\n",
+            locked: true,
+            signedIn: [AccountCaptureFixtures.dotCom],
+            configure: { app in
+                app.commitIdentities.setMode(.accounts)
+                app.externalCommitIdentities.setOn(true)
             }
         )
     }

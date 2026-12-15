@@ -9,6 +9,12 @@ public enum PreferenceKey {
     /// Where commits' name and email come from, and the accounts'
     /// identities (`CommitIdentitySettings`, as JSON).
     public static let commitIdentitySettings = "commit-identity-settings"
+    /// Whether other git apps get the accounts' identities
+    /// (`ExternalCommitIdentities.isOn`).
+    public static let commitIdentitiesInOtherApps = "commit-identities-in-other-apps"
+    /// What Espalier installed for other git apps
+    /// (`ExternalIdentityInstallation`, as JSON).
+    public static let externalCommitIdentities = "external-commit-identities"
     public static let confirmRepoRemoval = "confirmRepoRemoval"
     public static let confirmDiscardChanges = "confirmDiscardChanges"
     public static let confirmDiscardChangesPermanently = "confirmDiscardChangesPermanentlyKey"

@@ -443,9 +443,25 @@ struct GitPaneContent: View {
                     .fixedSize()
                 }
                 if settings.app.commitIdentities.mode == .accounts {
+                    SettingsToggleRow(
+                        "Use in other Git apps",
+                        description: "Terminal, editors, and other apps commit with each repository's account too, through an include Espalier adds to your global Git config.",
+                        isOn: inOtherApps
+                    )
                     accountIdentities
                 } else {
                     gitAuthor
+                }
+                if let problem = settings.app.externalCommitIdentities.problem {
+                    SettingsMessageRow {
+                        FieldMessage(problem, kind: .error)
+                    } trailing: {
+                        Button("Try Again") {
+                            settings.app.externalCommitIdentities.retry()
+                        }
+                        .settingsButton()
+                    }
+                    .barTransition()
                 }
             }
 
@@ -515,6 +531,7 @@ struct GitPaneContent: View {
         // with the choices that show them (`choose`), so loading the
         // configuration shows them at once.
         .barMotion(settings.lockFile != nil)
+        .barMotion(settings.app.externalCommitIdentities.problem != nil)
         .barMotion(preferences.hooksEnvEnabled)
         .task {
             await settings.load()
@@ -594,7 +611,15 @@ struct GitPaneContent: View {
         case .git:
             "Commits use the name and email in your Git config."
         case .accounts:
-            "Each repository commits with its account's name and email. Your Git config stays as it is, for other apps and for repositories without an account."
+            "Each repository commits with its account's name and email. Repositories without an account use your Git config."
+        }
+    }
+
+    private var inOtherApps: Binding<Bool> {
+        Binding {
+            settings.app.externalCommitIdentities.isOn
+        } set: { isOn in
+            settings.app.externalCommitIdentities.setOn(isOn)
         }
     }
 

@@ -49,6 +49,7 @@ extension AppModel {
             select(.repository(first.id))
         }
 
+        externalCommitIdentities.start()
         self.accounts.applicationDidLaunch()
         integrations.applicationDidLaunch()
         ai.applicationDidLaunch()
@@ -167,10 +168,11 @@ extension AppModel {
             }
             await background.indicatorWatcher.idle()
             await background.branchPullRequests.idle()
+            await externalCommitIdentities.idle()
             await flushPersistence()
             if accounts.isIdle, clones.isIdle, folderScan == nil, models.values.allSatisfy(\.isIdle),
-               background.indicatorWatcher.isIdle, background.branchPullRequests.isIdle, saveTasks.isEmpty,
-               worktreeActivity.isFlushed {
+               background.indicatorWatcher.isIdle, background.branchPullRequests.isIdle,
+               externalCommitIdentities.isIdle, saveTasks.isEmpty, worktreeActivity.isFlushed {
                 return
             }
         }

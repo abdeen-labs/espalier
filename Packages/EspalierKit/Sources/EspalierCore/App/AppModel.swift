@@ -105,6 +105,9 @@ public final class AppModel {
     /// The accounts' commit names and emails, and whether repositories use
     /// them.
     @ObservationIgnored public let commitIdentities: CommitIdentitiesModel
+    /// Whether other git apps get the accounts' identities, and the files
+    /// that give them.
+    @ObservationIgnored public let externalCommitIdentities: ExternalCommitIdentities
     @ObservationIgnored public let integrations: IntegrationsModel
     @ObservationIgnored public let clones: CloneCoordinator
     @ObservationIgnored public let ai: AIModel
@@ -160,6 +163,10 @@ public final class AppModel {
         prompts = environment.prompts
         accounts = AccountsModel(store: environment.accountsStore)
         commitIdentities = CommitIdentitiesModel(store: preferences.store)
+        externalCommitIdentities = ExternalCommitIdentities(
+            store: preferences.store,
+            directory: environment.directories.externalCommitIdentities.path(percentEncoded: false)
+        )
         integrations = IntegrationsModel(environment: environment, preferences: preferences)
         clones = CloneCoordinator()
         ai = AIModel(environment: environment)
@@ -174,6 +181,7 @@ public final class AppModel {
         workClock.app = self
         accounts.attach(to: self)
         commitIdentities.app = self
+        externalCommitIdentities.app = self
         environment.commitIdentityResolver.attach(to: self)
         ai.attach(to: self)
     }

@@ -73,6 +73,9 @@ extension AppModel {
     /// turn. The store skips saves older than the last one written.
     func persist() {
         documentRevision &+= 1
+        // A repository added, removed, moved, or assigned another account
+        // changes what other git apps commit as.
+        externalCommitIdentities.setNeedsSync()
         guard !isSaveScheduled else {
             return
         }

@@ -6,8 +6,9 @@
 // user chooses, from the account each repository is assigned: every account
 // has a name and email of its own, filled from its profile until the user
 // edits them and kept after it signs out. They reach git as environment
-// variables (`CommitIdentityOverride`), so git's configuration is never
-// written and other git tools aren't affected. A repository without an
+// variables (`CommitIdentityOverride`), so Espalier's commits never need
+// git's configuration written. Other git apps get them only when the user
+// turns that on (ExternalCommitIdentities.swift). A repository without an
 // account keeps git's configuration.
 
 import EspalierSupport
@@ -256,6 +257,7 @@ public final class CommitIdentitiesModel {
 
     private func didChange() {
         store.setObject(PreferenceKey.commitIdentitySettings, settings)
+        app?.externalCommitIdentities.setNeedsSync()
         // The author the selected repository shows is git's answer.
         app?.selectedRepository?.requestRefresh(.metadata, reason: .user)
     }

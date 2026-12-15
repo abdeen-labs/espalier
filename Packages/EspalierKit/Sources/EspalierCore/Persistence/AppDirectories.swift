@@ -57,6 +57,12 @@ public struct AppDirectories: Sendable, Hashable {
         applicationSupport.appending(path: "viewed-marks.json", directoryHint: .notDirectory)
     }
 
+    /// The files that give other git apps the accounts' commit identities
+    /// (`ExternalCommitIdentities`).
+    public var externalCommitIdentities: URL {
+        applicationSupport.appending(path: "Commit Identities", directoryHint: .isDirectory)
+    }
+
     /// The directory for one kind of cache, such as `pull-requests`.
     public func cacheDirectory(_ kind: String) -> URL {
         caches.appending(path: kind, directoryHint: .isDirectory)
