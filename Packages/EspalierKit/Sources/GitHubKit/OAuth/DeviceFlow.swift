@@ -114,6 +114,9 @@ public enum DeviceFlowError: Error, LocalizedError, CustomStringConvertible, Sen
     case incorrectDeviceCode
     /// The OAuth app doesn't have device flow enabled.
     case deviceFlowDisabled
+    /// The account has no verified primary email address, which the
+    /// server requires before it issues a token.
+    case unverifiedUserEmail
     /// No client ID was given for an enterprise server.
     case missingClientID
     /// The device authorization response can't be used.
@@ -128,6 +131,7 @@ public enum DeviceFlowError: Error, LocalizedError, CustomStringConvertible, Sen
         case "incorrect_client_credentials": self = .incorrectClientCredentials
         case "incorrect_device_code": self = .incorrectDeviceCode
         case "device_flow_disabled": self = .deviceFlowDisabled
+        case "unverified_user_email": self = .unverifiedUserEmail
         default: return nil
         }
     }
@@ -146,6 +150,8 @@ public enum DeviceFlowError: Error, LocalizedError, CustomStringConvertible, Sen
             "The sign-in code isn't valid. Try signing in again."
         case .deviceFlowDisabled:
             "Device flow isn't enabled for this OAuth app. Enable it in the app's settings on the server and try again."
+        case .unverifiedUserEmail:
+            "Your account needs a verified primary email address. Verify it in your email settings on GitHub, then try signing in again."
         case .missingClientID:
             "Enter the client ID of an OAuth app registered on this server."
         case .invalidResponse:

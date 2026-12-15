@@ -290,6 +290,7 @@ struct DeviceFlowTests {
     @Test("fails clearly on device flow errors", arguments: [
         NamedCase("fails when the user denies access", (code: "access_denied", expected: DeviceFlowError.accessDenied)),
         NamedCase("incorrect_device_code", (code: "incorrect_device_code", expected: DeviceFlowError.incorrectDeviceCode)),
+        NamedCase("fails when the account's email isn't verified", (code: "unverified_user_email", expected: DeviceFlowError.unverifiedUserEmail)),
     ])
     func failsOnDeviceFlowErrors(_ testCase: NamedCase<(code: String, expected: DeviceFlowError)>) async {
         let (code, expected) = testCase.value
