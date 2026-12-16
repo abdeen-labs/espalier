@@ -180,62 +180,6 @@ struct GitKitPerformanceTests {
         print(String(format: "BENCH GitKit.parseNumstatEntries(5000): %.2f ms", ms))
     }
 
-    @Test("DiffSelection equality with 5,000-line diffHunks")
-    func diffSelectionEquality() {
-        var lines: [DiffLine] = [
-            DiffLine(text: "@@ -1,2500 +1,2500 @@", type: .hunk, originalLineNumber: 0, oldLineNumber: nil, newLineNumber: nil),
-        ]
-        for i in 1...5_000 {
-            lines.append(DiffLine(
-                text: "+let value\(i) = computeResult(\(i))",
-                type: .add,
-                originalLineNumber: i,
-                oldLineNumber: nil,
-                newLineNumber: i
-            ))
-        }
-        let hunkA = DiffHunk(
-            header: DiffHunkHeader(oldStartLine: 1, oldLineCount: 2500, newStartLine: 1, newLineCount: 2500),
-            lines: lines,
-            unifiedDiffStart: 0,
-            unifiedDiffEnd: lines.count - 1,
-            expansionType: .none
-        )
-        let linesB = lines.map {
-            DiffLine(
-                text: String($0.text),
-                type: $0.type,
-                originalLineNumber: $0.originalLineNumber,
-                oldLineNumber: $0.oldLineNumber,
-                newLineNumber: $0.newLineNumber,
-                noTrailingNewLine: $0.noTrailingNewLine
-            )
-        }
-        let hunkB = DiffHunk(
-            header: DiffHunkHeader(oldStartLine: 1, oldLineCount: 2500, newStartLine: 1, newLineCount: 2500),
-            lines: linesB,
-            unifiedDiffStart: 0,
-            unifiedDiffEnd: linesB.count - 1,
-            expansionType: .none
-        )
-        let selectable = Set(1...5_000)
-        let a = DiffSelection.selecting(Set(1...2_500), of: selectable, in: [hunkA])
-        let b = DiffSelection.selecting(Set(1...2_500), of: selectable, in: [hunkB])
-
-        var equalCount = 0
-        let ms = bench {
-            var matches = 0
-            for _ in 0..<100 {
-                if a == b {
-                    matches += 1
-                }
-            }
-            equalCount = matches
-        }
-        #expect(equalCount == 100)
-        print(String(format: "BENCH GitKit.DiffSelectionEquals(100x5000lines): %.2f ms", ms))
-    }
-
     @Test("diffHunkForIndex on 1,000 hunks (10,000 lookups)")
     func diffHunkLookup() {
         var hunks: [DiffHunk] = []

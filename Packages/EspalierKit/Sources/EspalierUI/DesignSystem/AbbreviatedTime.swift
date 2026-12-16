@@ -28,8 +28,7 @@ extension RelativeTime {
             }
         }
         let isRecent = elapsed < 183 * 86_400
-        let isThisYear = isRecent ? true : isSameYear(date, as: now, timeZone: timeZone)
-        guard isThisYear || isRecent else {
+        guard isRecent || isSameYear(date, as: now, timeZone: timeZone) else {
             return format(date, pattern: "yyyy", timeZone: timeZone)
         }
         let dayFirst = formatting.dateFormat.rawValue.hasPrefix("dd")

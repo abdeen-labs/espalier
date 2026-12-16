@@ -24,8 +24,8 @@ nonisolated struct CommitHeaderContent: Sendable, Equatable {
     /// email).
     var avatarEndpoint: String?
     var date: Date
-    /// The tags on the commit. Its branches aren't repeated here: its row
-    /// shows them.
+    /// The tags on the commit, after "HEAD" when HEAD is detached at it.
+    /// Its branches aren't repeated here: its row shows them.
     var tags: [RefCapsuleContent]
     /// The GitHub repository issue references and mentions link to; nil
     /// links only URLs.
@@ -58,9 +58,15 @@ extension CommitHeaderContent {
     init(_ commit: Commit, repository: RepositoryModel, underlinesLinks: Bool) {
         let history = repository.history
         let track = history.row(of: commit.sha).map { history.graph[$0].track } ?? 0
-        let tags = history.refs(at: commit.sha).compactMap { ref -> RefCapsuleContent? in
-            guard ref.kind == .tag else { return nil }
-            return RefCapsuleContent(name: ref.name, kind: .tag, track: track)
+        // A detached HEAD's capsule first, as on the commit's row
+        // (`GraphPresentation.refCapsules`).
+        var tags: [RefCapsuleContent] = []
+        let tip = repository.gitState.tip
+        if case .detached = tip, tip.sha == commit.sha {
+            tags.append(RefCapsuleContent(name: "HEAD", kind: .detachedHead, track: track))
+        }
+        for ref in history.refs(at: commit.sha) where ref.kind == .tag {
+            tags.append(RefCapsuleContent(name: ref.name, kind: .tag, track: track))
         }
         self.init(
             sha: commit.sha,

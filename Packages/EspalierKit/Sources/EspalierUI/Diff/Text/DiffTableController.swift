@@ -678,7 +678,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         layoutWidth = width
         if columnsChanged || force {
             lineLayouts.removeAll()
-        previousLineLayouts.removeAll()
+            previousLineLayouts.removeAll()
             textCache.reset()
         }
         let wraps = content?.wrapsLines ?? true

@@ -55,6 +55,8 @@ nonisolated final class DiffFindText: @unchecked Sendable {
 
     let text: NSString
     let segments: [Segment]
+    /// Whether the text is all ASCII.
+    private let isASCII: Bool
 
     init(_ document: DiffDocument) {
         var totalUTF16 = 0
@@ -69,19 +71,26 @@ nonisolated final class DiffFindText: @unchecked Sendable {
         let text = NSMutableString(capacity: totalUTF16)
         var segments: [Segment] = []
         segments.reserveCapacity(document.rows.count * columns.count)
+        var isASCII = true
         for row in document.rows.indices {
             for column in columns {
                 guard let line = document.textLine(ofRow: row, column: column) else {
                     continue
                 }
                 let start = text.length
-                text.append(document.lines[line].content)
+                let content = document.lines[line].content
+                text.append(content)
                 segments.append(Segment(row: row, column: column, start: start, length: text.length - start))
+                // Only ASCII is as many bytes as UTF-16 code units.
+                if isASCII, content.utf8.count != text.length - start {
+                    isASCII = false
+                }
                 text.append("\n")
             }
         }
         self.text = text.copy() as! NSString
         self.segments = segments
+        self.isASCII = isASCII
     }
 
     /// The matches of `query`, in order, up to `limit`; `isCapped` when
@@ -92,10 +101,18 @@ nonisolated final class DiffFindText: @unchecked Sendable {
         guard !query.isEmpty else {
             return (matches, false)
         }
+        // A character written another way (a letter and its accent as one
+        // code point or two) matches itself, which a literal search skips.
+        // ASCII has no such characters, so there the faster literal search
+        // finds the same matches.
+        var options: NSString.CompareOptions = [.caseInsensitive]
+        if isASCII, query.utf8.allSatisfy({ $0 < 0x80 }) {
+            options.insert(.literal)
+        }
         var location = 0
         var segment = 0
         while location < length {
-            let found = text.range(of: query, options: [.caseInsensitive, .literal], range: NSRange(location: location, length: length - location))
+            let found = text.range(of: query, options: options, range: NSRange(location: location, length: length - location))
             guard found.location != NSNotFound, found.length > 0 else {
                 break
             }

@@ -166,17 +166,22 @@ struct HistoryViewCaptures {
         )
     }
 
-    @Test("a commit's header, and one with an empty message")
+    @Test("a commit's header, one with an empty message, and the commit a detached HEAD is at")
     func commitHeaders() {
         var empty = commitHeader
         empty.summary = ""
         empty.description = ""
         empty.tags = []
+        var detached = commitHeader
+        detached.tags.insert(RefCapsuleContent(name: "HEAD", kind: .detachedHead, track: 0), at: 0)
         let views = VStack(spacing: 0) {
             CommitHeader(content: commitHeader, palette: TrackPalette.Resolved(currentTrack: 0))
                 .padding(Metrics.insetLarge)
             Hairline()
             CommitHeader(content: empty)
+                .padding(Metrics.insetLarge)
+            Hairline()
+            CommitHeader(content: detached)
                 .padding(Metrics.insetLarge)
         }
         capture(views.frame(width: 640), named: "commitHeader", area: area)

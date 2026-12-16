@@ -65,13 +65,9 @@ public func getRemotes(_ repository: Repository) async throws -> [Remote] {
     }
     for entry in entries {
         if entry.starts(with: urlPrefix) {
-            if let separator = entry.firstIndex(of: 0x0A) {
-                if entry.index(after: separator) < entry.endIndex {
-                    hasInsteadOf = true
-                }
-            } else {
-                hasInsteadOf = true
-            }
+            // Any rule can rewrite a URL: one with an empty value rewrites
+            // every URL no longer rule matches.
+            hasInsteadOf = true
             continue
         }
 

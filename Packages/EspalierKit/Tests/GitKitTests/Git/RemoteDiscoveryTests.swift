@@ -101,6 +101,22 @@ struct RemoteDiscoveryTests {
         }
     }
 
+    @Test("resolves a rewrite whose insteadOf is empty, which matches every URL")
+    func emptyInsteadOf() async throws {
+        try await withIsolatedGitConfig { _ in
+            let repository = try setupEmptyRepository()
+            try await setConfigValue(repository, "url./prefix/.insteadOf", "")
+            try await setConfigValue(repository, "url./resolved/.insteadOf", "desktop-remote-test:")
+            try await setConfigValue(repository, "remote.plain.url", "relative/repository")
+            try await setConfigValue(repository, "remote.matched.url", "desktop-remote-test:repository")
+
+            #expect(try await getRemotes(repository) == [
+                Remote(name: "matched", url: "/resolved/repository"),
+                Remote(name: "plain", url: "/prefix/relative/repository"),
+            ])
+        }
+    }
+
     @Test("reads remotes and URL rewrites from included configuration")
     func includedConfiguration() async throws {
         try await withIsolatedGitConfig { _ in

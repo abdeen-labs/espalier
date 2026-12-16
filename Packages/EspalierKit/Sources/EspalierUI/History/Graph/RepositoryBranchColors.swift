@@ -12,7 +12,8 @@ extension BranchColors {
     @MainActor private static var cache: (key: Key, colors: BranchColors)?
 
     private struct Key: Equatable {
-        var repository: ObjectIdentifier
+        /// The repository's `branchesRevision`, which no other repository
+        /// has.
         var revision: UInt64
         var accent: NSColor
         /// The theme, whose tones the colors are.
@@ -23,14 +24,12 @@ extension BranchColors {
     @MainActor
     static func of(_ repository: RepositoryModel) -> BranchColors {
         let state = repository.gitState
-        // Touch the observed snapshots so SwiftUI's Observation tracking still
-        // invalidates views when branches, tip, or remotes change, while
-        // validating the cache in O(1) via `branchesRevision`.
+        // Read, so a view that shows the colors updates when the branches,
+        // the tip, or the remotes change; `branchesRevision` isn't observed.
         _ = state.branches.all.count
         _ = state.remotes.all.count
         let current = state.tip.branch?.name
         let key = Key(
-            repository: ObjectIdentifier(repository),
             revision: state.branchesRevision,
             // Resolved, so a change of the accent color is a change.
             accent: Palette.accent.resolved(in: .light),

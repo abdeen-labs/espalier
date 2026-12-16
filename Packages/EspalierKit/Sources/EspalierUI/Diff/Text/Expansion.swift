@@ -189,8 +189,8 @@ nonisolated func expandWholeTextDiff(_ diff: TextDiff, _ newContentLines: [Strin
         oldCount += added
         newCount += added
 
-        // If the expansion stopped short of `nextHunk` (e.g. `newContentLines`
-        // ended early), fall back to the exact step-by-step behavior.
+        // The file's lines end before `nextHunk` starts: the diff isn't of
+        // this file, and there's no whole diff to make.
         if gapTo != nextHunk.header.newStartLine {
             return nil
         }
@@ -199,23 +199,28 @@ nonisolated func expandWholeTextDiff(_ diff: TextDiff, _ newContentLines: [Strin
         newCount += nextHunk.header.newLineCount
     }
 
-    // 3. If there is a bottom dummy hunk, expand down through the rest of the file.
+    // 3. If there is a bottom dummy hunk, expand down through the rest of
+    // the file. One pass reaches its end, except from a hunk that starts at
+    // line 0 with no new lines (lines deleted at the top, in a diff without
+    // context), where a pass stops a line short and another finishes.
     if lastIsDummy {
-        let gapFrom = newStart + newCount
-        let sliceStart = max(gapFrom - 1, 0)
-        let sliceEnd = min(gapFrom + newContentLines.count - 1, newContentLines.count)
-        let added = sliceEnd - sliceStart
-        guard added > 0 else {
-            return nil
-        }
-        appendContextLines(
-            sliceStart: sliceStart,
-            sliceEnd: sliceEnd,
-            startOldLine: oldStart + oldCount,
-            startNewLine: gapFrom
-        )
-        oldCount += added
-        newCount += added
+        repeat {
+            let gapFrom = newStart + newCount
+            let sliceStart = max(gapFrom - 1, 0)
+            let sliceEnd = min(gapFrom + newContentLines.count - 1, newContentLines.count)
+            let added = sliceEnd - sliceStart
+            guard added > 0 else {
+                return nil
+            }
+            appendContextLines(
+                sliceStart: sliceStart,
+                sliceEnd: sliceEnd,
+                startOldLine: oldStart + oldCount,
+                startNewLine: gapFrom
+            )
+            oldCount += added
+            newCount += added
+        } while newStart + newCount - 1 < newContentLines.count
     }
 
     let finalHeader = DiffHunkHeader(

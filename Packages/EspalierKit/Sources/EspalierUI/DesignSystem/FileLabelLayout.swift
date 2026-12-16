@@ -78,20 +78,22 @@ nonisolated enum FileLabelWidths {
         var font: ObjectIdentifier
     }
 
+    /// Each width with its font, which stays alive so that no other font
+    /// takes its identifier.
     @MainActor
-    private static var floorWidthCache: [FloorKey: CGFloat] = [:]
+    private static var floorWidthCache: [FloorKey: (width: CGFloat, font: NSFont)] = [:]
 
     @MainActor
     private static func truncatedFloorWidth(first: Character, last: Character, font: NSFont) -> CGFloat {
         let key = FloorKey(first: first, last: last, font: ObjectIdentifier(font))
         if let cached = floorWidthCache[key] {
-            return cached
+            return cached.width
         }
         let measured = width(of: "\(first)\u{2026}\(last)", font: font)
         if floorWidthCache.count >= 512 {
             floorWidthCache.removeAll(keepingCapacity: true)
         }
-        floorWidthCache[key] = measured
+        floorWidthCache[key] = (measured, font)
         return measured
     }
 

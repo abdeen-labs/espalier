@@ -1127,25 +1127,27 @@ private func ensureRelativePath(_ path: String) -> String {
     POSIXPath.isAbsolute(path) ? ":(top,literal)\(path)" : literalPathspec(path)
 }
 
-/// Caches whether a repository's effective Git configuration has no
-/// `diff.*.textconv` (and no `include`/`includeIf` directives), keyed by the
-/// repository path, config-related environment variables, and `stat`
-/// fingerprints of the local and global config files.
+/// Remembers, per repository, whether its configuration has no
+/// `diff.*.textconv`, so `isTextConverted` can answer without running git.
+/// An answer holds while every configuration file git read for it is
+/// unchanged: the system, global, local, and worktree files, and each file
+/// they include.
 private enum TextConvConfigCache {
-    struct FileStamp: Hashable, Sendable {
+    /// A file as `stat` shows it: a write changes it.
+    struct FileStamp: Equatable, Sendable {
         var exists: Bool
-        var device: dev_t
-        var inode: ino_t
-        var size: off_t
-        var mtimeSec: Int
-        var mtimeNsec: Int
-        var ctimeSec: Int
-        var ctimeNsec: Int
+        var device: dev_t = 0
+        var inode: ino_t = 0
+        var size: off_t = 0
+        var mtimeSec: Int = 0
+        var mtimeNsec: Int = 0
+        var ctimeSec: Int = 0
+        var ctimeNsec: Int = 0
 
         static func of(_ path: String) -> FileStamp {
             var info = stat()
             guard stat(path, &info) == 0 else {
-                return FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+                return FileStamp(exists: false)
             }
             return FileStamp(
                 exists: true,
@@ -1160,79 +1162,214 @@ private enum TextConvConfigCache {
         }
     }
 
-    struct Key: Hashable, Sendable {
-        var repoPath: String
+    /// The configuration files git starts from, and the variables that
+    /// choose them.
+    struct Roots: Equatable, Sendable {
         var home: String?
         var xdgConfigHome: String?
         var configGlobal: String?
         var configSystem: String?
         var configNoSystem: String?
-        var localConfig: FileStamp
-        var globalConfig: FileStamp
-        var xdgConfig: FileStamp
+        /// The system, global, XDG, local, and worktree files.
+        var files: [FileStamp]
     }
 
-    private static let cache = Mutex<[Key: Bool]>([:])
+    struct Entry: Sendable {
+        var roots: Roots
+        /// The files the configuration includes, as they were before git
+        /// read them.
+        var includes: [ExactString: FileStamp]
+        var hasNoTextConv: Bool
+    }
 
-    /// Returns `true` when we know for certain that no `diff.*.textconv`
-    /// driver is configured for `repository`.
+    /// What the configuration says about textconv, and the files it
+    /// includes.
+    struct Listing {
+        /// False with a `diff.*.textconv`, or an include this can't follow.
+        var hasNoTextConv = true
+        var includes: Set<ExactString> = []
+    }
+
+    struct State: Sendable {
+        /// The last answer for each repository, by its path.
+        var entries: [ExactString: Entry] = [:]
+        /// The files the last answer's configuration included: most come
+        /// from the system and global files, which repositories share.
+        var lastIncludes: Set<ExactString> = []
+    }
+
+    private static let state = Mutex(State())
+
+    /// Variables that give git configuration no file holds, another git
+    /// directory, or the one file `git config` reads.
+    private static let untrackedVariables = ["GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR"]
+
+    /// Whether no `diff.*.textconv` is configured for `repository`, for
+    /// certain. False when it can't tell.
     static func definitelyHasNoTextConv(_ repository: Repository) async -> Bool {
-        let env = GitRuntime.current.processEnvironment
-        // Dynamic CLI/env config overrides or custom git dirs bypass the cache.
-        if env["GIT_CONFIG_COUNT"] != nil || env["GIT_CONFIG_PARAMETERS"] != nil
-            || env["GIT_DIR"] != nil || env["GIT_COMMON_DIR"] != nil {
+        let runtime = GitRuntime.current
+        let processEnvironment = runtime.processEnvironment
+        guard !untrackedVariables.contains(where: { processEnvironment[$0] != nil }) else {
             return false
         }
-        let localConfigPath = POSIXPath.join(repository.path, ".git", "config")
-        let localStamp = FileStamp.of(localConfigPath)
-        // Worktrees and submodules have `.git` as a file rather than a directory;
-        // fall back to normal `check-attr` there.
-        guard localStamp.exists else {
+        let gitDirectory = repository.path + "/.git"
+        let localConfig = FileStamp.of(gitDirectory + "/config")
+        // A linked worktree's or submodule's `.git` is a file, and a git
+        // directory with a `commondir` keeps its configuration elsewhere.
+        guard localConfig.exists, !FileStamp.of(gitDirectory + "/commondir").exists else {
             return false
         }
-        let home = env["HOME"]
-        let xdg = env["XDG_CONFIG_HOME"]
-        let globalPath = env["GIT_CONFIG_GLOBAL"] ?? home.map { POSIXPath.join($0, ".gitconfig") }
-        let xdgPath: String? = if env["GIT_CONFIG_GLOBAL"] != nil {
+        let (environment, _) = Dugite.setupEnvironment([:], processEnv: processEnvironment, gitDir: runtime.gitDirectory)
+        let home = environment["HOME"]
+        let xdgConfigHome = environment["XDG_CONFIG_HOME"].flatMap { $0.isEmpty ? nil : $0 }
+        let configGlobal = environment["GIT_CONFIG_GLOBAL"]
+        let configSystem = environment["GIT_CONFIG_SYSTEM"]
+        // Git reads a relative path from its own working directory.
+        guard [home, xdgConfigHome, configGlobal, configSystem].allSatisfy({ $0.map { $0.isEmpty || POSIXPath.isAbsolute($0) } ?? true }) else {
+            return false
+        }
+        let globalPath = configGlobal ?? home.map { $0 + "/.gitconfig" }
+        let xdgPath: String? = if configGlobal != nil {
             nil
-        } else if let xdg, !xdg.isEmpty {
-            POSIXPath.join(xdg, "git", "config")
+        } else if let xdgConfigHome {
+            xdgConfigHome + "/git/config"
         } else {
-            home.map { POSIXPath.join($0, ".config", "git", "config") }
+            home.map { $0 + "/.config/git/config" }
         }
-        let key = Key(
-            repoPath: repository.path,
+        let roots = Roots(
             home: home,
-            xdgConfigHome: xdg,
-            configGlobal: env["GIT_CONFIG_GLOBAL"],
-            configSystem: env["GIT_CONFIG_SYSTEM"],
-            configNoSystem: env["GIT_CONFIG_NOSYSTEM"],
-            localConfig: localStamp,
-            globalConfig: globalPath.map(FileStamp.of) ?? FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0),
-            xdgConfig: xdgPath.map(FileStamp.of) ?? FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+            xdgConfigHome: xdgConfigHome,
+            configGlobal: configGlobal,
+            configSystem: configSystem,
+            configNoSystem: environment["GIT_CONFIG_NOSYSTEM"],
+            files: [
+                configSystem.map(FileStamp.of) ?? FileStamp(exists: false),
+                globalPath.map(FileStamp.of) ?? FileStamp(exists: false),
+                xdgPath.map(FileStamp.of) ?? FileStamp(exists: false),
+                localConfig,
+                FileStamp.of(gitDirectory + "/config.worktree"),
+            ]
         )
 
-        if let cached = cache.withLock({ $0[key] }) {
-            return cached
+        let repositoryKey = ExactString(repository.path)
+        let (cached, lastIncludes) = state.withLock { ($0.entries[repositoryKey], $0.lastIncludes) }
+        if let cached, cached.roots == roots, cached.includes.allSatisfy({ FileStamp.of($0.key.value) == $0.value }) {
+            return cached.hasNoTextConv
         }
 
-        // Check once if any `diff.*.textconv` or `include`/`includeIf` directive
-        // is present in the effective config. If none exist (exit code 1), no
-        // file in this repository can be text-converted until a config file changes.
-        let result = try? await git(
-            ["config", "--null", "--get-regexp", "^(diff\\..+\\.textconv|include\\.path|includeif\\..+\\.path)$"],
+        // The included files are stamped before git reads them, so a write
+        // while it runs shows on the next call. Git names them only once it
+        // has run: the last answer's are the first guess, and when git
+        // names others it runs again with those stamped.
+        var paths = cached.map { Set($0.includes.keys) } ?? lastIncludes
+        for _ in 0..<3 {
+            let stamps = Dictionary(uniqueKeysWithValues: paths.map { ($0, FileStamp.of($0.value)) })
+            guard let listing = await listing(repository, home: home) else {
+                return false
+            }
+            guard listing.includes.isSubset(of: paths) else {
+                paths = listing.includes
+                continue
+            }
+            let entry = Entry(
+                roots: roots,
+                includes: stamps.filter { listing.includes.contains($0.key) },
+                hasNoTextConv: listing.hasNoTextConv
+            )
+            state.withLock { state in
+                if state.entries.count >= 128, state.entries[repositoryKey] == nil {
+                    state.entries.removeAll(keepingCapacity: true)
+                }
+                state.entries[repositoryKey] = entry
+                state.lastIncludes = listing.includes
+            }
+            return listing.hasNoTextConv
+        }
+        return false
+    }
+
+    /// Asks git for the configuration's `diff.*.textconv` settings and
+    /// includes. Nil when git fails or prints something else.
+    private static func listing(_ repository: Repository, home: String?) async -> Listing? {
+        var options = GitExecutionOptions(
+            // Git returns 1 when no key matches.
+            successExitCodes: [0, 1]
+        )
+        // The pattern's `.` matches a name that isn't UTF-8 only without a
+        // UTF-8 locale.
+        options.env = ["LC_ALL": "C"]
+        guard let result = try? await git(
+            ["config", "--null", "--show-origin", "--get-regexp", "^(diff\\..+\\.textconv|include\\.path|includeif\\..+\\.path)$"],
             repository.path,
             "isTextConverted",
-            options: GitExecutionOptions(successExitCodes: [0, 1])
-        )
-        let noTextConv = result.map { $0.exitCode == 1 || $0.stdoutData.isEmpty } ?? false
-        cache.withLock { map in
-            if map.count >= 128 {
-                map.removeAll(keepingCapacity: true)
-            }
-            map[key] = noTextConv
+            options: options
+        ) else {
+            return nil
         }
-        return noTextConv
+        // <origin> NUL <key> LF <value> NUL, and a setting without a value
+        // has no LF.
+        var fields = result.stdoutData.split(separator: 0, omittingEmptySubsequences: false)
+        if !fields.isEmpty {
+            fields.removeLast()
+        }
+        guard fields.count.isMultiple(of: 2) else {
+            return nil
+        }
+        var listing = Listing()
+        for index in stride(from: 0, to: fields.count, by: 2) {
+            let origin = fields[index]
+            let setting = fields[index + 1]
+            let separator = setting.firstIndex(of: 0x0A)
+            let key = setting[setting.startIndex..<(separator ?? setting.endIndex)]
+            if key.starts(with: Array("diff.".utf8)) {
+                listing.hasNoTextConv = false
+                continue
+            }
+            if key.starts(with: Array("includeif.".utf8)) {
+                let condition = key.dropFirst("includeif.".utf8.count)
+                // Whether these hold depends on the repository's place and
+                // on the configuration files alone. Others can change with
+                // no file written: `onbranch:` on a checkout.
+                let fixedConditions = ["gitdir:", "gitdir/i:", "hasconfig:remote.*.url:"]
+                if !fixedConditions.contains(where: { condition.starts(with: Array($0.utf8)) }) {
+                    listing.hasNoTextConv = false
+                }
+            }
+            guard let separator,
+                  let value = String(validating: setting[setting.index(after: separator)...], as: UTF8.self),
+                  let path = includedPath(value, origin: origin, repository: repository, home: home) else {
+                listing.hasNoTextConv = false
+                continue
+            }
+            listing.includes.insert(ExactString(path))
+        }
+        return listing
+    }
+
+    /// The file an include's `path` names, as git opens it. Nil for a path
+    /// this can't follow.
+    private static func includedPath(_ value: String, origin: Data.SubSequence, repository: Repository, home: String?) -> String? {
+        if POSIXPath.isAbsolute(value) {
+            return value
+        }
+        if value.hasPrefix("~/") {
+            return home.map { $0 + value.dropFirst() }
+        }
+        // `~user/` and `%(prefix)/` are git's to expand.
+        guard !value.isEmpty, !value.hasPrefix("~"), !value.hasPrefix("%(prefix)/") else {
+            return nil
+        }
+        // A relative path starts from the directory of the file that has
+        // the include, which git names from the repository's directory.
+        let filePrefix = Array("file:".utf8)
+        guard origin.starts(with: filePrefix), let file = String(validating: origin.dropFirst(filePrefix.count), as: UTF8.self) else {
+            return nil
+        }
+        let absoluteFile = POSIXPath.isAbsolute(file) ? file : repository.path + "/" + file
+        guard let slash = absoluteFile.utf8.lastIndex(of: UInt8(ascii: "/")) else {
+            return nil
+        }
+        return String(absoluteFile[...slash]) + value
     }
 }
 

@@ -12,21 +12,29 @@ import Observation
 public final class RepositoryGitState {
     /// HEAD: a branch, a detached commit, an unborn branch, or unknown.
     public internal(set) var tip: Tip = .unknown {
-        didSet { branchesRevision &+= 1 }
+        didSet { branchesRevision = Self.nextBranchesRevision() }
     }
     /// How far the current branch is ahead of and behind its upstream.
     public internal(set) var aheadBehind: AheadBehind?
     /// The merge, rebase, cherry-pick, or revert in progress, if any.
     public internal(set) var inProgress: GitOperationInProgress?
     public internal(set) var branches = BranchesSnapshot() {
-        didSet { branchesRevision &+= 1 }
+        didSet { branchesRevision = Self.nextBranchesRevision() }
     }
     public internal(set) var remotes = RemotesSnapshot() {
-        didSet { branchesRevision &+= 1 }
+        didSet { branchesRevision = Self.nextBranchesRevision() }
     }
-    /// Monotonic revision bumped whenever `tip`, `branches`, or `remotes` is
-    /// assigned, allowing O(1) cache validation without rebuilding branch arrays.
-    @ObservationIgnored public private(set) var branchesRevision: UInt64 = 0
+    /// A number that changes whenever `tip`, `branches`, or `remotes` is
+    /// assigned, and that no repository's state had before: what was made
+    /// from them is still right while the number is the same.
+    @ObservationIgnored public private(set) var branchesRevision = RepositoryGitState.nextBranchesRevision()
+
+    private static var lastBranchesRevision: UInt64 = 0
+
+    private static func nextBranchesRevision() -> UInt64 {
+        lastBranchesRevision += 1
+        return lastBranchesRevision
+    }
     /// Tag name to the SHA of the commit it points at; nil before the first
     /// load.
     public internal(set) var tags: [String: String]?

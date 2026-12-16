@@ -57,7 +57,9 @@ final class DiffRowView: NSTableRowView {
             width: dirtyRect.width,
             height: dirtyRect.height
         ).intersection(shown)
-        DiffRowRenderer(controller: controller, row: row, bounds: shown, dirtyRect: visibleDirty, context: context).draw()
+        // Rects that don't meet intersect in the null rect, whose origin is
+        // infinite: no line is at it.
+        DiffRowRenderer(controller: controller, row: row, bounds: shown, dirtyRect: visibleDirty.isNull ? shown : visibleDirty, context: context).draw()
         context.restoreGState()
         controller.rowDidDraw()
     }
@@ -496,15 +498,16 @@ struct DiffRowRenderer {
             fill(range: range, layout: layout, prepared: prepared, side: side, scrollX: scrollX)
         }
 
-        // The text: faded on a line left out. Only draw visual lines intersecting
-        // `dirtyRect` so tall wrapped lines don't redraw offscreen visual lines.
+        // The text: faded on a line left out. Only the visual lines at
+        // `dirtyRect` draw, and the one above and below them, whose taller
+        // glyphs (emoji, other scripts) can reach into it.
         if excluded {
             context.setAlpha(DiffTableMetrics.excludedTextOpacity)
         }
         let totalVisualLines = prepared.visualLines.count
         if totalVisualLines > 0 {
             let lineHeight = font.lineHeight
-            let firstVisualLine = max(0, Int(floor(dirtyRect.minY / lineHeight)))
+            let firstVisualLine = max(0, Int(floor(dirtyRect.minY / lineHeight)) - 1)
             let lastVisualLine = min(totalVisualLines - 1, Int(ceil(dirtyRect.maxY / lineHeight)))
             if firstVisualLine <= lastVisualLine {
                 for visualLine in firstVisualLine...lastVisualLine {
