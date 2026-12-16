@@ -423,22 +423,36 @@ public struct WorkingDirectoryStatus: Hashable, Sendable {
     /// (nil).
     public let includeAll: Bool?
 
-    private init(files: [WorkingDirectoryFileChange], includeAll: Bool? = true) {
+    private init(files: [WorkingDirectoryFileChange], includeAll: Bool? = true, fileIxById: [ExactString: Int]? = nil) {
         self.files = files
         self.includeAll = includeAll
 
-        // A later file with the same ID replaces an earlier one.
-        var fileIxById: [ExactString: Int] = [:]
-        for (ix, file) in files.enumerated() {
-            fileIxById[ExactString(file.id)] = ix
+        if let fileIxById {
+            self.fileIxById = fileIxById
+        } else {
+            // A later file with the same ID replaces an earlier one.
+            var map: [ExactString: Int] = [:]
+            map.reserveCapacity(files.count)
+            for (ix, file) in files.enumerated() {
+                map[ExactString(file.id)] = ix
+            }
+            self.fileIxById = map
         }
-        self.fileIxById = fileIxById
+    }
+
+    public static func == (lhs: WorkingDirectoryStatus, rhs: WorkingDirectoryStatus) -> Bool {
+        lhs.includeAll == rhs.includeAll && lhs.files == rhs.files
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(includeAll)
+        hasher.combine(files)
     }
 
     /// Update the include state of all files in the working directory
     public func withIncludeAllFiles(_ includeAll: Bool) -> WorkingDirectoryStatus {
         let newFiles = files.map { $0.withIncludeAll(includeAll) }
-        return WorkingDirectoryStatus(files: newFiles, includeAll: includeAll)
+        return WorkingDirectoryStatus(files: newFiles, includeAll: includeAll, fileIxById: fileIxById)
     }
 
     /// Find the file with the given ID.

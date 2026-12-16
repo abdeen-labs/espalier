@@ -11,13 +11,22 @@ import Observation
 @MainActor @Observable
 public final class RepositoryGitState {
     /// HEAD: a branch, a detached commit, an unborn branch, or unknown.
-    public internal(set) var tip: Tip = .unknown
+    public internal(set) var tip: Tip = .unknown {
+        didSet { branchesRevision &+= 1 }
+    }
     /// How far the current branch is ahead of and behind its upstream.
     public internal(set) var aheadBehind: AheadBehind?
     /// The merge, rebase, cherry-pick, or revert in progress, if any.
     public internal(set) var inProgress: GitOperationInProgress?
-    public internal(set) var branches = BranchesSnapshot()
-    public internal(set) var remotes = RemotesSnapshot()
+    public internal(set) var branches = BranchesSnapshot() {
+        didSet { branchesRevision &+= 1 }
+    }
+    public internal(set) var remotes = RemotesSnapshot() {
+        didSet { branchesRevision &+= 1 }
+    }
+    /// Monotonic revision bumped whenever `tip`, `branches`, or `remotes` is
+    /// assigned, allowing O(1) cache validation without rebuilding branch arrays.
+    @ObservationIgnored public private(set) var branchesRevision: UInt64 = 0
     /// Tag name to the SHA of the commit it points at; nil before the first
     /// load.
     public internal(set) var tags: [String: String]?

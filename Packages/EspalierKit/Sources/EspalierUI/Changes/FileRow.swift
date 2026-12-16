@@ -658,10 +658,16 @@ final class FileRowView: NSTableCellView {
         let dotRoom = uncommittedDot.isHidden ? 0 : FileRowMetrics.dotSpacing + FileRowMetrics.dotSize
         let widths = FileLabelWidths.widths(
             natural: natural,
-            floors: labels.map { FileLabelWidths.floor(of: $0.stringValue, font: $0.font ?? AppKitTypography.secondary) + 2 * padding },
             room: end - x - dotRoom,
             gap: gap
-        )
+        ) { index in
+            let label = labels[index]
+            return FileLabelWidths.floor(
+                of: label.stringValue,
+                naturalWidth: max(natural[index] - 2 * padding, 0),
+                font: label.font ?? AppKitTypography.secondary
+            ) + 2 * padding
+        }
         // The labels share the name's baseline.
         let nameHeight = ceil(nameLabel.intrinsicContentSize.height)
         let nameY = ((bounds.height - nameHeight) / 2).rounded()

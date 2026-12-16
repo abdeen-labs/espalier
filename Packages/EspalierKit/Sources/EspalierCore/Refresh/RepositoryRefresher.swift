@@ -127,75 +127,135 @@ final class RepositoryRefresher {
             // slower steps), and waiters that need only it go on.
             notifyFeatures(model, applied: .status, options: options, status: loaded, previousTip: previousTip)
             token.didApply(.status)
-            // The commits to push, for the piece of work's peek, once the
-            // status's waiters have gone on.
-            await app.worktreeActivity.recordStatusForUnpushedCommits(
-                loaded,
-                forWorktreeAt: repository.path,
-                gitDirectory: model.watchedPaths?.gitDirectory ?? model.record.resolvedGitDir,
-                of: model.id
-            )
-            guard token.isCurrent else { return }
             // A new tip loads the refs again, and so does a tip the refs
             // weren't loaded for: a pass that applied this tip's status may
             // have been superseded before its refs loaded (the local
             // commits stayed the previous branch's after a cherry-pick's
-            // undo checked the first branch out again).
-            if previousTip.sha != state.tip.sha || previousTip.branch?.name != state.tip.branch?.name
+            // undo checked the first branch out again). Skip promoting
+            // background indicator refreshes on inactive repositories.
+            if model.isActive,
+               previousTip.sha != state.tip.sha || previousTip.branch?.name != state.tip.branch?.name
                 || state.refsTip != RefsTip(state.tip) {
                 scope.insert(.refs)
             }
+            // Start unpushed-commit recording now; if later stages run, it
+            // overlaps with them.
+            let unpushedGitDirectory = model.watchedPaths?.gitDirectory ?? model.record.resolvedGitDir
+            if scope.subtracting(.status).isEmpty {
+                await app.worktreeActivity.recordStatusForUnpushedCommits(
+                    loaded,
+                    forWorktreeAt: repository.path,
+                    gitDirectory: unpushedGitDirectory,
+                    of: model.id
+                )
+                return
+            }
+            let unpushedTask = Task { @MainActor in
+                await app.worktreeActivity.recordStatusForUnpushedCommits(
+                    loaded,
+                    forWorktreeAt: repository.path,
+                    gitDirectory: unpushedGitDirectory,
+                    of: model.id
+                )
+            }
+            await runPostStatusStages(
+                scope: scope,
+                model: model,
+                app: app,
+                environment: environment,
+                repository: repository,
+                state: state,
+                token: token,
+                previousTip: previousTip,
+                options: options,
+                applied: &applied
+            )
+            await unpushedTask.value
+            return
         }
 
+        await runPostStatusStages(
+            scope: scope,
+            model: model,
+            app: app,
+            environment: environment,
+            repository: repository,
+            state: state,
+            token: token,
+            previousTip: previousTip,
+            options: options,
+            applied: &applied
+        )
+    }
+
+    /// Runs steps 4–7 (remotes, branches, metadata/stashes/worktrees/local
+    /// commits, and tags) concurrently in one parallel wave, then applies them
+    /// in order on the main actor.
+    private func runPostStatusStages(
+        scope: RefreshScope,
+        model: RepositoryModel,
+        app: AppModel,
+        environment: AppEnvironment,
+        repository: Repository,
+        state: RepositoryGitState,
+        token: RefreshPassToken,
+        previousTip: Tip,
+        options: RefreshOptions,
+        applied: inout RefreshScope
+    ) async {
+        let loadsRemotes = scope.contains(.remotes)
+        let loadsRefs = scope.contains(.refs)
+        let loadsMetadata = scope.contains(.metadata)
+        guard loadsRemotes || loadsRefs || loadsMetadata else {
+            return
+        }
+
+        let record = model.record
+        let tip = state.tip
+        let existingDefaultRemoteName = state.remotes.defaultRemote?.name
+
+        let fetched = await environment.withRuntimes {
+            await loadPostStatusData(
+                repository,
+                record: record,
+                tip: tip,
+                existingDefaultRemoteName: existingDefaultRemoteName,
+                loadsRemotes: loadsRemotes,
+                loadsRefs: loadsRefs,
+                loadsMetadata: loadsMetadata
+            )
+        }
+        guard token.isCurrent else { return }
+
         // 4. Remotes.
-        if scope.contains(.remotes) {
-            do {
-                let (remotes, forkRemoteNames, pushDestinationNames) = try await environment.withRuntimes {
-                    (try await getRemotes(repository), await loadForkRemoteNames(repository), await loadPushDestinationNames(repository))
-                }
-                guard token.isCurrent else { return }
-                // The current branch's upstream remote, with these remotes.
+        if loadsRemotes, let remotesResult = fetched.remotes {
+            switch remotesResult {
+            case .success(let loadedRemotes):
                 if case .valid(let branch) = state.tip {
-                    assign(\.tip, .valid(branch: branch.resolvingRemotes(remotes.map(\.name))), in: state)
+                    assign(\.tip, .valid(branch: branch.resolvingRemotes(loadedRemotes.remotes.map(\.name))), in: state)
                 }
                 let snapshot = remotesSnapshot(
-                    remotes,
-                    forkRemoteNames: forkRemoteNames,
-                    pushDestinationNames: pushDestinationNames,
+                    loadedRemotes.remotes,
+                    forkRemoteNames: loadedRemotes.forkRemoteNames,
+                    pushDestinationNames: loadedRemotes.pushDestinationNames,
                     tip: state.tip,
                     record: model.record
                 )
                 assign(\.remotes, snapshot, in: state)
                 applied.insert(.remotes)
-            } catch {
-                guard token.isCurrent else { return }
+            case .failure(let error):
                 logger.error("Could not load the remotes: \(error.localizedDescription, privacy: .public)")
             }
         }
 
         // 5. Branches.
-        if scope.contains(.refs) {
-            let record = model.record
-            let defaultRemoteName = state.remotes.defaultRemote?.name
-            let loaded = await environment.withRuntimes {
-                await loadBranches(repository, record: record, defaultRemoteName: defaultRemoteName)
-            }
-            guard token.isCurrent else { return }
-            if let loaded {
-                assign(\.branches, loaded, in: state)
-                applied.insert(.refs)
-            }
+        if loadsRefs, let branches = fetched.branches {
+            assign(\.branches, branches, in: state)
+            applied.insert(.refs)
         }
 
         // 6. FETCH_HEAD, author, stashes, worktrees, local commits.
-        if !scope.isDisjoint(with: [.refs, .metadata]) {
-            let loadsRefs = scope.contains(.refs)
-            let loadsMetadata = scope.contains(.metadata)
-            let tip = state.tip
-            let loaded = await environment.withRuntimes {
-                await loadRefsAndMetadata(repository, tip: tip, refs: loadsRefs, metadata: loadsMetadata)
-            }
-            guard token.isCurrent else { return }
+        if let loaded = fetched.refsAndMetadata {
             if case .some(let date) = loaded.lastFetched {
                 assign(\.lastFetched, date, in: state)
             }
@@ -218,22 +278,17 @@ final class RepositoryRefresher {
         }
 
         // 7. Tags.
-        if scope.contains(.refs) {
-            do {
-                let tags = try await environment.withRuntimes { try await getAllTags(repository) }
-                guard token.isCurrent else { return }
+        if loadsRefs, let tagsResult = fetched.tags {
+            switch tagsResult {
+            case .success(let tags):
                 assign(\.tags, tags, in: state)
-                // Remove any unpushed tag that cannot be found in the list
-                // of local tags. This can happen when the user deletes an
-                // unpushed tag from outside of Espalier.
                 let queued = model.record.tagsToPush
                 let remaining = queued.filter { tags[$0] != nil }
                 if remaining != queued {
                     app.updateRecord(model.id) { $0.tagsToPush = remaining }
                 }
                 applied.insert(.refs)
-            } catch {
-                guard token.isCurrent else { return }
+            case .failure(let error):
                 logger.error("Could not load the tags: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -493,19 +548,41 @@ func loadBranches(_ repository: Repository, record: RepositoryRecord, defaultRem
     // branch which we filter out below. So grab one more than we need to
     // account for that.
     async let recentNames = loadRecentBranchNames(repository)
+    async let pullRebaseRaw = try? getConfigValue(repository, "pull.rebase")
 
     guard let branches = await branchList else {
-        _ = await recentNames
+        _ = await (recentNames, pullRebaseRaw)
         return nil
     }
+    return await finishBranches(
+        repository,
+        branches: branches,
+        recentNames: await recentNames,
+        pullRebaseRaw: await pullRebaseRaw,
+        record: record,
+        defaultRemoteName: defaultRemoteName
+    )
+}
+
+@concurrent
+private func finishBranches(
+    _ repository: Repository,
+    branches: [Branch],
+    recentNames: [String],
+    pullRebaseRaw: String?,
+    record: RepositoryRecord,
+    defaultRemoteName: String?
+) async -> BranchesSnapshot {
     let allBranches = mergeRemoteAndLocalBranches(branches)
     // From every branch: the remote's default branch is the default even
     // when a local branch of another name tracks it, which leaves it out of
     // `allBranches`.
-    let defaultBranch = try? await findDefaultBranch(record, branches, defaultRemoteName)
-    let upstreamDefaultBranch = await findUpstreamDefaultBranch(repository, record: record, branches: allBranches)
-    let recent = recentBranches(await recentNames, allBranches: allBranches, defaultBranch: defaultBranch)
-    let pullWithRebase = parsePullRebase(try? await getConfigValue(repository, "pull.rebase"))
+    async let defaultBranchTask = try? findDefaultBranch(record, branches, defaultRemoteName)
+    async let upstreamDefaultBranchTask = findUpstreamDefaultBranch(repository, record: record, branches: allBranches)
+    let defaultBranch = await defaultBranchTask
+    let upstreamDefaultBranch = await upstreamDefaultBranchTask
+    let recent = recentBranches(recentNames, allBranches: allBranches, defaultBranch: defaultBranch)
+    let pullWithRebase = parsePullRebase(pullRebaseRaw)
 
     return BranchesSnapshot(
         all: allBranches,
@@ -514,6 +591,90 @@ func loadBranches(_ repository: Repository, record: RepositoryRecord, defaultRem
         recent: recent,
         pullWithRebase: pullWithRebase,
         upstreams: trackedUpstreams(branches)
+    )
+}
+
+private struct LoadedRemotes: Sendable {
+    var remotes: [Remote]
+    var forkRemoteNames: Set<ExactString>
+    var pushDestinationNames: Set<ExactString>
+}
+
+private struct PostStatusData: Sendable {
+    var remotes: Result<LoadedRemotes, any Error>?
+    var branches: BranchesSnapshot?
+    var refsAndMetadata: RefsAndMetadata?
+    var tags: Result<[String: String], any Error>?
+}
+
+/// Loads remotes, branches, metadata/stashes/worktrees/local commits, and tags
+/// in one concurrent wave.
+@concurrent
+private func loadPostStatusData(
+    _ repository: Repository,
+    record: RepositoryRecord,
+    tip: Tip,
+    existingDefaultRemoteName: String?,
+    loadsRemotes: Bool,
+    loadsRefs: Bool,
+    loadsMetadata: Bool
+) async -> PostStatusData {
+    async let remotesTask: Result<LoadedRemotes, any Error>? = {
+        guard loadsRemotes else { return nil }
+        async let forkNames = loadForkRemoteNames(repository)
+        async let pushNames = loadPushDestinationNames(repository)
+        do {
+            let remotes = try await getRemotes(repository)
+            return .success(LoadedRemotes(
+                remotes: remotes,
+                forkRemoteNames: await forkNames,
+                pushDestinationNames: await pushNames
+            ))
+        } catch {
+            _ = await (forkNames, pushNames)
+            return .failure(error)
+        }
+    }()
+    async let branchListTask: [Branch]? = loadsRefs ? loadBranchList(repository) : nil
+    async let recentNamesTask: [String] = loadsRefs ? loadRecentBranchNames(repository) : []
+    async let pullRebaseTask: String? = loadsRefs ? (try? getConfigValue(repository, "pull.rebase")) : nil
+    async let refsAndMetadataTask: RefsAndMetadata? = (loadsRefs || loadsMetadata)
+        ? loadRefsAndMetadata(repository, tip: tip, refs: loadsRefs, metadata: loadsMetadata)
+        : nil
+    async let tagsTask: Result<[String: String], any Error>? = {
+        guard loadsRefs else { return nil }
+        do {
+            return .success(try await getAllTags(repository))
+        } catch {
+            return .failure(error)
+        }
+    }()
+
+    let remotesResult = await remotesTask
+    var defaultRemoteName = existingDefaultRemoteName
+    if case .success(let loadedRemotes) = remotesResult {
+        defaultRemoteName = findDefaultRemote(loadedRemotes.remotes)?.name
+    }
+
+    var branchesSnapshot: BranchesSnapshot?
+    if loadsRefs, let branches = await branchListTask {
+        branchesSnapshot = await finishBranches(
+            repository,
+            branches: branches,
+            recentNames: await recentNamesTask,
+            pullRebaseRaw: await pullRebaseTask,
+            record: record,
+            defaultRemoteName: defaultRemoteName
+        )
+    } else {
+        _ = await (recentNamesTask, pullRebaseTask)
+    }
+
+    return PostStatusData(
+        remotes: remotesResult,
+        branches: branchesSnapshot,
+        refsAndMetadata: await refsAndMetadataTask,
+        tags: await tagsTask
     )
 }
 

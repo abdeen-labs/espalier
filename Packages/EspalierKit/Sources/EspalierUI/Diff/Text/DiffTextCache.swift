@@ -111,21 +111,27 @@ final class DiffTextCache {
     }
 
     private var texts: [Key: PreparedText] = [:]
+    private var previousTexts: [Key: PreparedText] = [:]
     private var numbers: [NumberKey: CTLine] = [:]
+    private var previousNumbers: [NumberKey: CTLine] = [:]
     private var markers: [MarkerKey: CTLine] = [:]
     /// Hunk headers' lines, by the document line they show.
     private var headers: [Int: CTLine] = [:]
+    private var previousHeaders: [Int: CTLine] = [:]
     private var appearance: AppearanceVariant?
     /// The look the colors and fonts are in.
     private var look: Look?
-    private static let limit = 2_000
+    private static let limit = 1_500
 
     /// Forgets everything (new document, tokens, font, or width).
     func reset() {
         texts.removeAll(keepingCapacity: true)
+        previousTexts.removeAll(keepingCapacity: true)
         numbers.removeAll(keepingCapacity: true)
+        previousNumbers.removeAll(keepingCapacity: true)
         markers.removeAll(keepingCapacity: true)
         headers.removeAll(keepingCapacity: true)
+        previousHeaders.removeAll(keepingCapacity: true)
     }
 
     /// Forgets everything when the appearance or the look changed (colors
@@ -151,7 +157,12 @@ final class DiffTextCache {
         if let prepared = texts[key] {
             return prepared
         }
-        let units = documentLine.contentUTF16
+        if let prepared = previousTexts[key] {
+            texts[key] = prepared
+            return prepared
+        }
+        let utf16Count = documentLine.info.utf16Count
+        let units: [UInt16] = layout.isSimple ? [] : documentLine.contentUTF16
         let attributed = NSMutableAttributedString(
             string: documentLine.content,
             attributes: [.font: font, DiffRowRenderer.foregroundKey: Palette.text.cgColor]
@@ -159,7 +170,7 @@ final class DiffTextCache {
         if let tokens {
             for token in tokens where token.style != .plain {
                 let lower = max(token.range.lowerBound, 0)
-                let upper = min(token.range.upperBound, units.count)
+                let upper = min(token.range.upperBound, utf16Count)
                 guard lower < upper else {
                     continue
                 }
@@ -195,6 +206,7 @@ final class DiffTextCache {
         }
         let prepared = PreparedText(visualLines: visualLines)
         if texts.count >= Self.limit {
+            previousTexts = texts
             texts.removeAll(keepingCapacity: true)
         }
         texts[key] = prepared
@@ -234,11 +246,16 @@ final class DiffTextCache {
         if let line = numbers[key] {
             return line
         }
+        if let line = previousNumbers[key] {
+            numbers[key] = line
+            return line
+        }
         let line = CTLineCreateWithAttributedString(NSAttributedString(
             string: String(number),
             attributes: [.font: font, DiffRowRenderer.foregroundKey: color.cgColor]
         ))
         if numbers.count >= Self.limit {
+            previousNumbers = numbers
             numbers.removeAll(keepingCapacity: true)
         }
         numbers[key] = line
@@ -251,11 +268,16 @@ final class DiffTextCache {
         if let line = headers[index] {
             return line
         }
+        if let line = previousHeaders[index] {
+            headers[index] = line
+            return line
+        }
         let line = CTLineCreateWithAttributedString(NSAttributedString(
             string: text,
             attributes: [.font: font, DiffRowRenderer.foregroundKey: color.cgColor]
         ))
         if headers.count >= Self.limit {
+            previousHeaders = headers
             headers.removeAll(keepingCapacity: true)
         }
         headers[index] = line

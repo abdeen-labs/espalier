@@ -449,15 +449,18 @@ private struct FieldScanner {
     mutating func submoduleStatusCode() -> Range<Int>? {
         let start = position
         let dot = UInt8(ascii: ".")
-        let code = (0..<4).map { byte(at: start + $0) }
+        let b0 = byte(at: start)
+        let b1 = byte(at: start + 1)
+        let b2 = byte(at: start + 2)
+        let b3 = byte(at: start + 3)
         let matches: Bool
-        switch code[0] {
+        switch b0 {
         case UInt8(ascii: "N"):
-            matches = code[1] == dot && code[2] == dot && code[3] == dot
+            matches = b1 == dot && b2 == dot && b3 == dot
         case UInt8(ascii: "S"):
-            matches = (code[1] == UInt8(ascii: "C") || code[1] == dot)
-                && (code[2] == UInt8(ascii: "M") || code[2] == dot)
-                && (code[3] == UInt8(ascii: "U") || code[3] == dot)
+            matches = (b1 == UInt8(ascii: "C") || b1 == dot)
+                && (b2 == UInt8(ascii: "M") || b2 == dot)
+                && (b3 == UInt8(ascii: "U") || b3 == dot)
         default:
             matches = false
         }

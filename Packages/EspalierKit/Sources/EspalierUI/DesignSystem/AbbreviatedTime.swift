@@ -27,10 +27,8 @@ extension RelativeTime {
                 return "\(Int(elapsed / 3_600))h"
             }
         }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let isThisYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         let isRecent = elapsed < 183 * 86_400
+        let isThisYear = isRecent ? true : isSameYear(date, as: now, timeZone: timeZone)
         guard isThisYear || isRecent else {
             return format(date, pattern: "yyyy", timeZone: timeZone)
         }

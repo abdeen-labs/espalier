@@ -20,7 +20,7 @@ struct CommitDetailView: View {
                 if selection.shas.count == 1, let commit = history.commit(selection.shas[0]) {
                     CommitHeader(
                         content: CommitHeaderContent(commit, repository: repository, underlinesLinks: context.app.preferences.underlineLinks),
-                        palette: .history(of: repository)
+                        palette: TrackPalette.Resolved()
                     )
                     .environment(\.openURL, OpenURLAction { url in
                         context.app.integrations.openInBrowser(url)

@@ -16,45 +16,69 @@ public struct RemoteConfigurationError: Error, Equatable, CustomStringConvertibl
 /// Returns the first fetch URL for each remote, with Git's URL rewrites applied.
 /// Remotes without a fetch URL are omitted.
 public func getRemotes(_ repository: Repository) async throws -> [Remote] {
-    // Config queries also work outside repositories, where they can still return
-    // global remotes. Preserve the empty result for non-repository directories.
-    let result = try await git(
-        ["rev-parse", "--git-dir"],
-        repository.path,
-        "getRemotes",
-        options: GitExecutionOptions(expectedErrors: [.notAGitRepository])
-    )
-
-    if result.gitError == .notAGitRepository {
-        return []
-    }
-
-    // Unlike `remote -v`, this format keeps tabs and line separators in URLs
-    // separate from remote names. Don't restrict the query to --local: included
-    // and globally configured remotes should remain visible.
+    // Run the repository check and config query concurrently. Config queries
+    // also work outside repositories, so we still check `rev-parse` first
+    // before trusting the config result.
     var configOptions = GitExecutionOptions(
-        // Git returns 1 when no URL keys match, including in a new repository.
+        // Git returns 1 when no keys match, including in a new repository.
         successExitCodes: [0, 1]
     )
     // The pattern's `.` matches a name that isn't UTF-8 only without a
     // UTF-8 locale.
     configOptions.addsDefaultLocale = false
-    let config = try await git(
-        ["config", "--null", "--get-regexp", "^remote\\..+\\.url$"],
+
+    async let gitDirTask = git(
+        ["rev-parse", "--git-dir"],
+        repository.path,
+        "getRemotes",
+        options: GitExecutionOptions(expectedErrors: [.notAGitRepository])
+    )
+    async let configTask = git(
+        ["config", "--null", "--get-regexp", "^(remote\\..+\\.url|url\\..+\\.insteadof)$"],
         repository.path,
         "getRemotes",
         options: configOptions
     )
 
+    let result = try await gitDirTask
+    if result.gitError == .notAGitRepository {
+        return []
+    }
+    let config = try await configTask
+
     // Names compare as their UTF-8 bytes, as JavaScript's `Set` compares code
     // units; Swift's `String` equality would merge canonically equivalent
-    // names.
-    var names: [[UInt8]: String] = [:]
+    // names. For each remote, keep its first non-empty fetch URL after any
+    // empty reset (matching `git ls-remote --get-url`).
+    var firstURLByName: [[UInt8]: (name: String, url: String)] = [:]
+    var hasInsteadOf = false
+
     // Output is key<LF>value<NUL>. The trailing NUL creates an empty split element.
     // Only the first LF separates the key and value; later LFs belong to the URL.
+    let remotePrefix = Array("remote.".utf8)
+    let urlSuffix = Array(".url".utf8)
+    let urlPrefix = Array("url.".utf8)
+
     var entries = config.stdoutData.split(separator: 0, omittingEmptySubsequences: false)
-    entries.removeLast()
+    if !entries.isEmpty {
+        entries.removeLast()
+    }
     for entry in entries {
+        if entry.starts(with: urlPrefix) {
+            if let separator = entry.firstIndex(of: 0x0A) {
+                if entry.index(after: separator) < entry.endIndex {
+                    hasInsteadOf = true
+                }
+            } else {
+                hasInsteadOf = true
+            }
+            continue
+        }
+
+        guard entry.starts(with: remotePrefix) else {
+            continue
+        }
+
         // A valueless setting has no LF, unlike an explicitly empty URL value.
         guard let separator = entry.firstIndex(of: 0x0A) else {
             throw RemoteConfigurationError(message: "Remote URL configuration is missing a value")
@@ -62,46 +86,55 @@ public func getRemotes(_ repository: Repository) async throws -> [Remote] {
 
         // The name between `remote.` and `.url`.
         let key = entry[entry.startIndex..<separator]
-        let nameStart = key.startIndex + "remote.".utf8.count
-        let nameEnd = separator - ".url".utf8.count
+        let nameStart = key.startIndex + remotePrefix.count
+        let nameEnd = separator - urlSuffix.count
         let nameBytes = nameStart < nameEnd ? Array(key[nameStart..<nameEnd]) : []
         let name = String(decoding: nameBytes, as: UTF8.self)
         let nameKey = Array(name.utf8)
 
-        if entry.index(after: separator) == entry.endIndex {
+        let valueStart = entry.index(after: separator)
+        if valueStart == entry.endIndex {
             // An empty URL entry clears any URLs previously configured for this remote.
-            names[nameKey] = nil
-        } else {
-            names[nameKey] = name
+            firstURLByName[nameKey] = nil
+        } else if firstURLByName[nameKey] == nil {
+            let url = String(decoding: entry[valueStart..<entry.endIndex], as: UTF8.self)
+            firstURLByName[nameKey] = (name: name, url: url)
         }
     }
 
-    var remotes: [Remote] = []
-    // Sorted by UTF-16 code units.
-    for name in names.values.sorted(by: { $0.utf16.lexicographicallyPrecedes($1.utf16) }) {
-        // Let Git select the first fetch URL and apply insteadOf rewrites rather
-        // than returning raw config values or implementing those rules ourselves.
-        // Unlike remote get-url, this also resolves globally configured remotes.
-        // --get-url does not contact the remote.
-        // Match `remote -v` enumeration even when a URL contains credentials.
-        // Override the transfer policy only for this offline lookup, not transfers.
-        let result = try await git(
-            [
-                "-c",
-                "transfer.credentialsInUrl=allow",
-                "ls-remote",
-                "--get-url",
-                "--",
-                name,
-            ],
-            repository.path,
-            "getRemotes"
-        )
-        // Remove only Git's final LF; trimming would also remove URL whitespace.
-        remotes.append(Remote(name: name, url: dropLastCodeUnit(result.stdout)))
+    let sorted = firstURLByName.values.sorted { $0.name.utf16.lexicographicallyPrecedes($1.name.utf16) }
+
+    // Without `url.*.insteadOf` rules, the first configured fetch URL is
+    // already the exact URL `git ls-remote --get-url` would return.
+    if !hasInsteadOf {
+        return sorted.map { Remote(name: $0.name, url: $0.url) }
     }
 
-    return remotes
+    // With `insteadOf` rules present, let Git apply rewrites in parallel.
+    return try await withThrowingTaskGroup(of: (Int, Remote).self) { group in
+        for (index, item) in sorted.enumerated() {
+            group.addTask {
+                let result = try await git(
+                    [
+                        "-c",
+                        "transfer.credentialsInUrl=allow",
+                        "ls-remote",
+                        "--get-url",
+                        "--",
+                        item.name,
+                    ],
+                    repository.path,
+                    "getRemotes"
+                )
+                return (index, Remote(name: item.name, url: dropLastCodeUnit(result.stdout)))
+            }
+        }
+        var results = [Remote?](repeating: nil, count: sorted.count)
+        for try await (index, remote) in group {
+            results[index] = remote
+        }
+        return results.compactMap { $0 }
+    }
 }
 
 /// The names of the repository's remotes (`git remote`), in git's order;

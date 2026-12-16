@@ -273,24 +273,23 @@ public func git(
 ) async throws -> GitResult {
     let runtime = GitRuntime.current
 
-    // The combined contents of stdout and stderr with some light processing
-    // applied to remove redundant lines caused by git's use of `\r` to
-    // "erase" the current line while writing progress output.
-    //
-    // Note: the output is capped at a maximum of 256kb and its sole intent is
-    // to provide "terminal-like" output to the user when a git command fails.
-    let terminal = TerminalOutputRecorder(capacity: 256 * 1024)
-
+    // Only allocate a live `TerminalOutputRecorder` (and its DispatchQueue and
+    // per-chunk stdout/stderr observers) when the caller wants streaming
+    // terminal output. On the rare unexpected-error path without subscribers,
+    // we construct the capped terminal output directly from `result`.
+    let terminal: TerminalOutputRecorder?
     var configured = options
-    configured.processCallback = { process in
-        if let onTerminalOutputAvailable = options.onTerminalOutputAvailable {
-            onTerminalOutputAvailable { callback in terminal.subscribe(callback) }
+    if let onTerminalOutputAvailable = options.onTerminalOutputAvailable {
+        let recorder = TerminalOutputRecorder(capacity: 256 * 1024)
+        terminal = recorder
+        configured.processCallback = { process in
+            onTerminalOutputAvailable { callback in recorder.subscribe(callback) }
+            process.observeStandardOutput { recorder.push($0, from: .stdout) }
+            process.observeStandardError { recorder.push($0, from: .stderr) }
+            options.processCallback?(process)
         }
-
-        process.observeStandardOutput { terminal.push($0, from: .stdout) }
-        process.observeStandardError { terminal.push($0, from: .stderr) }
-
-        options.processCallback?(process)
+    } else {
+        terminal = nil
     }
     let opts = configured
 
@@ -350,21 +349,21 @@ public func git(
 
             // Subscribers have received all of the output before git()
             // returns.
-            if opts.onTerminalOutputAvailable != nil {
+            if let terminal {
                 await terminal.flush()
             }
 
             let exitCode = result.exitCode
-            let stderr = String(decoding: result.stderr, as: UTF8.self)
-
-            var gitError: DugiteError?
             let acceptableExitCode = opts.successExitCodes.contains(exitCode)
+            var gitError: DugiteError?
+            var gitErrorDescription: String?
             if !acceptableExitCode {
+                let stderr = String(decoding: result.stderr, as: UTF8.self)
                 gitError = Dugite.parseError(stderr)
                     ?? Dugite.parseError(String(decoding: result.stdout, as: UTF8.self))
+                gitErrorDescription = gitError.flatMap { getDescriptionForError($0, stderr) }
             }
 
-            let gitErrorDescription = gitError.flatMap { getDescriptionForError($0, stderr) }
             let gitResult = GitResult(
                 stdoutData: result.stdout,
                 stderrData: result.stderr,
@@ -385,7 +384,15 @@ public func git(
 
             // The caller should either handle this error, or expect that exit
             // code.
-            let terminalOutput = terminal.output()
+            let terminalOutput: String
+            if let terminal {
+                terminalOutput = terminal.output()
+            } else {
+                let fallback = TerminalOutputRecorder(capacity: 256 * 1024)
+                fallback.push(result.stdout, from: .stdout)
+                fallback.push(result.stderr, from: .stderr)
+                terminalOutput = fallback.output()
+            }
             var errorMessage = ["`git \(loggedArguments)` exited with an unexpected code: \(exitCode)."]
             if !terminalOutput.isEmpty {
                 // Leave even less of the combined output in the log, without

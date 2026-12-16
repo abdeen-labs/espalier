@@ -72,15 +72,44 @@ extension StashModel {
 /// list.
 @concurrent
 private func countStashedFiles(_ shas: [String], in repository: Repository) async -> [String: Int] {
+    guard !shas.isEmpty else {
+        return [:]
+    }
+    let maxConcurrency = 4
     var counts: [String: Int] = [:]
-    for sha in shas {
-        guard !Task.isCancelled else {
-            break
+    counts.reserveCapacity(shas.count)
+    await withTaskGroup(of: (String, Int?).self) { group in
+        var nextIndex = 0
+        while nextIndex < min(maxConcurrency, shas.count) {
+            let sha = shas[nextIndex]
+            nextIndex += 1
+            group.addTask {
+                guard !Task.isCancelled else { return (sha, nil) }
+                do {
+                    return (sha, try await getStashedFiles(repository, sha).count)
+                } catch {
+                    logger.error("Could not count the files of stash \(sha, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    return (sha, nil)
+                }
+            }
         }
-        do {
-            counts[sha] = try await getStashedFiles(repository, sha).count
-        } catch {
-            logger.error("Could not count the files of stash \(sha, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        for await (sha, count) in group {
+            if let count {
+                counts[sha] = count
+            }
+            if !Task.isCancelled, nextIndex < shas.count {
+                let nextSHA = shas[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    guard !Task.isCancelled else { return (nextSHA, nil) }
+                    do {
+                        return (nextSHA, try await getStashedFiles(repository, nextSHA).count)
+                    } catch {
+                        logger.error("Could not count the files of stash \(nextSHA, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        return (nextSHA, nil)
+                    }
+                }
+            }
         }
     }
     return counts

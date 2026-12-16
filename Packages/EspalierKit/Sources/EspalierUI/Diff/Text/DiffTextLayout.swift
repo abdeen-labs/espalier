@@ -182,6 +182,42 @@ nonisolated struct LineTextInfo: Sendable, Equatable {
         let rest = columnsPerLine - hangingIndent(columnsPerLine: columnsPerLine)
         return 1 + (columns - columnsPerLine + rest - 1) / rest
     }
+
+    /// Exact visual line count for any line (including tabs, wide characters,
+    /// and RTL) without allocating a full `LineLayout`.
+    func visualLineCount(of text: String, skippingFirstScalar: Bool, tabSize: Int, columnsPerLine: Int) -> Int {
+        if let fast = visualLineCount(columnsPerLine: columnsPerLine) {
+            return fast
+        }
+        let columnsPerLine = max(columnsPerLine, 1)
+        let indent = hangingIndent(columnsPerLine: columnsPerLine)
+        var visualLines = 1
+        var column = 0
+        var lineStart = 0
+        var isFirst = skippingFirstScalar
+        for scalar in text.unicodeScalars {
+            if isFirst {
+                isFirst = false
+                continue
+            }
+            let isTab = scalar == "\t"
+            var width = isTab ? tabSize - column % tabSize : DisplayColumns.width(of: scalar)
+            if width > 0, column > lineStart, column + width > columnsPerLine {
+                if isTab, column < columnsPerLine {
+                    width = columnsPerLine - column
+                } else {
+                    visualLines += 1
+                    column = indent
+                    lineStart = indent
+                    if isTab {
+                        width = max(min(tabSize - column % tabSize, columnsPerLine - column), 1)
+                    }
+                }
+            }
+            column += width
+        }
+        return visualLines
+    }
 }
 
 /// One line's content laid out at a number of columns per visual line.

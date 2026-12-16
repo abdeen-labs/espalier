@@ -21,15 +21,23 @@ nonisolated enum DiffExpansionKind: Sendable, Equatable {
 
 /// Builds the diff text string given a list of hunks.
 nonisolated func getDiffTextFromHunks(_ hunks: [DiffHunk]) -> String {
-    // Grab all hunk lines and rebuild the diff text from it
+    var totalBytes = 0
+    var lineCount = 0
+    for hunk in hunks {
+        lineCount += hunk.lines.count
+        for line in hunk.lines {
+            totalBytes += line.text.utf8.count
+        }
+    }
     var text = ""
+    text.reserveCapacity(totalBytes + max(lineCount - 1, 0))
     var isFirst = true
     for hunk in hunks {
         for line in hunk.lines {
             if !isFirst {
-                text += "\n"
+                text.append("\n")
             }
-            text += line.text
+            text.append(line.text)
             isFirst = false
         }
     }
@@ -83,34 +91,165 @@ nonisolated func mergeDiffHunks(_ hunk1: DiffHunk, _ hunk2: DiffHunk) -> DiffHun
     )
 }
 
-/// Expands a text diff completely.
+/// Expands a text diff completely in a single O(N) pass.
 ///
 /// - Parameters:
 ///   - diff: Original text diff to expand.
 ///   - newContentLines: Array with all the lines of the new content.
 nonisolated func expandWholeTextDiff(_ diff: TextDiff, _ newContentLines: [String]) -> TextDiff? {
-    var result = diff
-
-    // The logic is to keep expanding the first hunk until it's the only one.
-    // First expand the first hunk up, and then down as many times as possible.
-    // If there is only one hunk, just expand it once up.
-    while result.hunks.count > 1 || (result.hunks.count == 1 && result.hunks[0].expansionType == .up) {
-        let firstHunk = result.hunks[0]
-
-        guard let partialResult = expandTextDiffHunk(
-            result,
-            hunkIndex: 0,
-            firstHunk.expansionType == .up ? .up : .down,
-            newContentLines,
-            step: newContentLines.count
-        ) else {
-            return nil
+    let hunks = diff.hunks
+    guard !hunks.isEmpty else {
+        return diff
+    }
+    if hunks.count == 1 {
+        guard hunks[0].expansionType == .up else {
+            return diff
         }
-
-        result = partialResult
+        return expandTextDiffHunk(diff, hunkIndex: 0, .up, newContentLines, step: newContentLines.count)
     }
 
-    return result
+    let firstHunk = hunks[0]
+    let lastIndex = hunks.count - 1
+    let lastIsDummy = hunks[lastIndex].lines.count == 1 && hunks[lastIndex].lines[0].type == .hunk
+    let realEnd = lastIsDummy ? lastIndex : hunks.count
+
+    var hasHiddenBidiChars = diff.hasHiddenBidiChars
+    var mergedLines: [DiffLine] = []
+    mergedLines.reserveCapacity(newContentLines.count + hunks.reduce(0) { $0 + $1.lines.count })
+    // Placeholder for the combined hunk header line at index 0.
+    mergedLines.append(firstHunk.lines[0])
+
+    var oldStart = firstHunk.header.oldStartLine
+    var newStart = firstHunk.header.newStartLine
+    var oldCount = firstHunk.header.oldLineCount
+    var newCount = firstHunk.header.newLineCount
+
+    func appendContextLines(
+        sliceStart: Int,
+        sliceEnd: Int,
+        startOldLine: Int,
+        startNewLine: Int
+    ) {
+        for offset in 0..<(sliceEnd - sliceStart) {
+            let line = newContentLines[sliceStart + offset]
+            if !hasHiddenBidiChars, containsHiddenBidiChars(line) {
+                hasHiddenBidiChars = true
+            }
+            mergedLines.append(DiffLine(
+                text: " " + line,
+                type: .context,
+                originalLineNumber: nil,
+                oldLineNumber: startOldLine + offset,
+                newLineNumber: startNewLine + offset,
+                noTrailingNewLine: false
+            ))
+        }
+    }
+
+    // 1. If the first hunk can expand up, prepend lines before it.
+    if firstHunk.expansionType == .up {
+        let from = max(newStart - newContentLines.count, 1)
+        let sliceStart = max(from - 1, 0)
+        let sliceEnd = min(newStart - 1, newContentLines.count)
+        let added = sliceEnd - sliceStart
+        guard added > 0 else {
+            return nil
+        }
+        appendContextLines(
+            sliceStart: sliceStart,
+            sliceEnd: sliceEnd,
+            startOldLine: oldStart - added,
+            startNewLine: newStart - added
+        )
+        oldStart -= added
+        newStart -= added
+        oldCount += added
+        newCount += added
+    }
+
+    mergedLines.append(contentsOf: firstHunk.lines.dropFirst())
+
+    // 2. Stitch each gap between consecutive real hunks and append each hunk's lines.
+    for index in 1..<realEnd {
+        let nextHunk = hunks[index]
+        let gapFrom = newStart + newCount
+        let gapTo = min(gapFrom + newContentLines.count, nextHunk.header.newStartLine)
+        let sliceStart = max(gapFrom - 1, 0)
+        let sliceEnd = min(gapTo - 1, newContentLines.count)
+        let added = sliceEnd - sliceStart
+        guard added > 0 else {
+            return nil
+        }
+        appendContextLines(
+            sliceStart: sliceStart,
+            sliceEnd: sliceEnd,
+            startOldLine: oldStart + oldCount,
+            startNewLine: gapFrom
+        )
+        oldCount += added
+        newCount += added
+
+        // If the expansion stopped short of `nextHunk` (e.g. `newContentLines`
+        // ended early), fall back to the exact step-by-step behavior.
+        if gapTo != nextHunk.header.newStartLine {
+            return nil
+        }
+        mergedLines.append(contentsOf: nextHunk.lines.dropFirst())
+        oldCount += nextHunk.header.oldLineCount
+        newCount += nextHunk.header.newLineCount
+    }
+
+    // 3. If there is a bottom dummy hunk, expand down through the rest of the file.
+    if lastIsDummy {
+        let gapFrom = newStart + newCount
+        let sliceStart = max(gapFrom - 1, 0)
+        let sliceEnd = min(gapFrom + newContentLines.count - 1, newContentLines.count)
+        let added = sliceEnd - sliceStart
+        guard added > 0 else {
+            return nil
+        }
+        appendContextLines(
+            sliceStart: sliceStart,
+            sliceEnd: sliceEnd,
+            startOldLine: oldStart + oldCount,
+            startNewLine: gapFrom
+        )
+        oldCount += added
+        newCount += added
+    }
+
+    let finalHeader = DiffHunkHeader(
+        oldStartLine: oldStart,
+        oldLineCount: oldCount,
+        newStartLine: newStart,
+        newLineCount: newCount
+    )
+    let firstLine = firstHunk.lines[0]
+    mergedLines[0] = DiffLine(
+        text: finalHeader.toDiffLineRepresentation(),
+        type: .hunk,
+        originalLineNumber: nil,
+        oldLineNumber: firstLine.oldLineNumber,
+        newLineNumber: firstLine.newLineNumber,
+        noTrailingNewLine: firstLine.noTrailingNewLine
+    )
+
+    let expansionType = getHunkHeaderExpansionType(0, finalHeader, nil)
+    let mergedHunk = DiffHunk(
+        header: finalHeader,
+        lines: mergedLines,
+        unifiedDiffStart: firstHunk.unifiedDiffStart,
+        unifiedDiffEnd: firstHunk.unifiedDiffStart + mergedLines.count - 1,
+        expansionType: expansionType
+    )
+    let newHunks = [mergedHunk]
+    return TextDiff(
+        text: getDiffTextFromHunks(newHunks),
+        hunks: newHunks,
+        lineEndingsChange: diff.lineEndingsChange,
+        maxLineNumber: getLargestLineNumber(newHunks),
+        hasHiddenBidiChars: hasHiddenBidiChars
+    )
 }
 
 /// Expands a hunk in a text diff. Returns the new diff with the expanded hunk,
@@ -392,8 +531,20 @@ nonisolated func getTextDiffWithBottomDummyHunk(
     var newHunks = hunks
     newHunks.append(dummyHunk)
 
+    // When `hunks` matches `diff.hunks` and `diff.text` is populated, appending
+    // the empty-text dummy hunk simply appends a single trailing newline.
+    let newText: String
+    if !diff.text.isEmpty,
+       hunks.count == diff.hunks.count,
+       hunks.first?.unifiedDiffStart == diff.hunks.first?.unifiedDiffStart,
+       hunks.last?.unifiedDiffEnd == diff.hunks.last?.unifiedDiffEnd {
+        newText = diff.text + "\n"
+    } else {
+        newText = getDiffTextFromHunks(newHunks)
+    }
+
     return TextDiff(
-        text: getDiffTextFromHunks(newHunks),
+        text: newText,
         hunks: newHunks,
         lineEndingsChange: diff.lineEndingsChange,
         maxLineNumber: diff.maxLineNumber,

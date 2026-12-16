@@ -11,12 +11,14 @@ import EspalierCore
 import Foundation
 import GitHubKit
 import SwiftUI
+import Synchronization
 
 nonisolated enum RichText {
     /// `text` with its emoji shortcodes (`:tada:`) as emoji.
     static func emojified(_ text: String) -> String {
-        // Most summaries have no shortcode at all.
-        guard text.utf8.contains(UInt8(ascii: ":")) else {
+        // Most summaries (including conventional commits like `feat(ui): ...`)
+        // have no `:shortcode:` pair at all.
+        guard mayContainEmojiShortcode(text) else {
             return text
         }
         var result = ""
@@ -28,6 +30,35 @@ nonisolated enum RichText {
             }
         }
         return result
+    }
+
+    /// Fast scan for at least two `:` bytes enclosing non-empty shortcode
+    /// characters (`[A-Za-z0-9_+-]`), avoiding `Tokenizer` on conventional
+    /// commit prefixes (`feat(ui): ...`, `fix: ...`).
+    private static func mayContainEmojiShortcode(_ text: String) -> Bool {
+        var inCandidate = false
+        var candidateLength = 0
+        for byte in text.utf8 {
+            if byte == UInt8(ascii: ":") {
+                if inCandidate && candidateLength > 0 {
+                    return true
+                }
+                inCandidate = true
+                candidateLength = 0
+            } else if inCandidate {
+                let isShortcodeChar = (byte >= UInt8(ascii: "a") && byte <= UInt8(ascii: "z"))
+                    || (byte >= UInt8(ascii: "A") && byte <= UInt8(ascii: "Z"))
+                    || (byte >= UInt8(ascii: "0") && byte <= UInt8(ascii: "9"))
+                    || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "+") || byte == UInt8(ascii: "-")
+                if isShortcodeChar {
+                    candidateLength += 1
+                } else {
+                    inCandidate = false
+                    candidateLength = 0
+                }
+            }
+        }
+        return false
     }
 
     /// `text` with emoji and links: URLs, and for a GitHub repository its
@@ -60,15 +91,28 @@ nonisolated enum RichText {
         return result
     }
 
+    /// Shared link detector, compiled once instead of per commit message.
+    private static let linkDetector = Mutex<NSDataDetector?>(
+        try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    )
+
     /// `text` with the links `NSDataDetector` finds in it.
     private static func detectingLinks(_ text: String, underlinesLinks: Bool) -> AttributedString {
         var attributed = AttributedString(text)
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+        // Quick skip when there's no `.` or `:` or `@` (a URL or email requires one).
+        guard text.utf8.contains(where: { $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: ":") || $0 == UInt8(ascii: "@") }) else {
             return attributed
         }
         let range = NSRange(text.startIndex..., in: text)
-        for match in detector.matches(in: text, range: range) {
-            guard let url = match.url, let textRange = Range(match.range, in: text),
+        let matches: [(NSRange, URL)] = linkDetector.withLock { detector in
+            guard let detector else { return [] }
+            return detector.matches(in: text, range: range).compactMap { match in
+                guard let url = match.url else { return nil }
+                return (match.range, url)
+            }
+        }
+        for (matchRange, url) in matches {
+            guard let textRange = Range(matchRange, in: text),
                   let lower = AttributedString.Index(textRange.lowerBound, within: attributed),
                   let upper = AttributedString.Index(textRange.upperBound, within: attributed) else {
                 continue

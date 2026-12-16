@@ -187,21 +187,28 @@ nonisolated public enum RelativeTime {
     /// match date-fns' except `do` (an ordinal day, "19th") and `aaa` (a
     /// lowercase "am" or "pm"), which are spelled out as literals.
     static func format(_ date: Date, pattern: String, timeZone: TimeZone) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let components = calendar.dateComponents([.day, .hour], from: date)
-        var unicodePattern = pattern
-        if unicodePattern.contains("do"), let day = components.day {
-            unicodePattern = unicodePattern.replacingOccurrences(of: "do", with: "'\(ordinal(day))'")
-        }
-        if unicodePattern.contains("aaa"), let hour = components.hour {
-            unicodePattern = unicodePattern.replacingOccurrences(of: "aaa", with: hour < 12 ? "'am'" : "'pm'")
-        }
-        // Making a date formatter costs far more than using one (lists
-        // format a date per row), so they're kept per pattern and time zone.
-        let pattern = unicodePattern
+        let needsDay = pattern.contains("do")
+        let needsMeridiem = pattern.contains("aaa")
+        let tzID = timeZone.identifier
+
+        // Making a date formatter or Calendar costs far more than using one
+        // (lists format a date per row), so both are kept per key and time zone.
         return formatters.withLock { cache in
-            let key = "\(pattern)|\(timeZone.identifier)"
+            let calendar = cache.calendar(for: timeZone, id: tzID)
+            var unicodePattern = pattern
+            if needsDay || needsMeridiem {
+                let components = calendar.dateComponents(
+                    needsDay && needsMeridiem ? [.day, .hour] : (needsDay ? [.day] : [.hour]),
+                    from: date
+                )
+                if needsDay, let day = components.day {
+                    unicodePattern = unicodePattern.replacingOccurrences(of: "do", with: "'\(ordinal(day))'")
+                }
+                if needsMeridiem, let hour = components.hour {
+                    unicodePattern = unicodePattern.replacingOccurrences(of: "aaa", with: hour < 12 ? "'am'" : "'pm'")
+                }
+            }
+            let key = "\(unicodePattern)|\(tzID)"
             if let formatter = cache.dates[key] {
                 return formatter.string(from: date)
             }
@@ -209,12 +216,22 @@ nonisolated public enum RelativeTime {
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.calendar = calendar
             formatter.timeZone = timeZone
-            formatter.dateFormat = pattern
+            formatter.dateFormat = unicodePattern
             if cache.dates.count >= 256 {
                 cache.dates.removeAll()
             }
             cache.dates[key] = formatter
             return formatter.string(from: date)
+        }
+    }
+
+    /// Whether `date` and `now` fall in the same Gregorian calendar year in
+    /// `timeZone`, reusing the cached calendar.
+    static func isSameYear(_ date: Date, as now: Date, timeZone: TimeZone) -> Bool {
+        let tzID = timeZone.identifier
+        return formatters.withLock { cache in
+            let calendar = cache.calendar(for: timeZone, id: tzID)
+            return calendar.component(.year, from: date) == calendar.component(.year, from: now)
         }
     }
 
@@ -248,6 +265,22 @@ nonisolated private struct FormatterCache {
 
     /// Date formatters by pattern and time zone.
     var dates: [String: DateFormatter] = [:]
+
+    /// Gregorian calendars by time zone identifier.
+    var calendars: [String: Calendar] = [:]
+
+    mutating func calendar(for timeZone: TimeZone, id: String) -> Calendar {
+        if let cached = calendars[id] {
+            return cached
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        if calendars.count >= 16 {
+            calendars.removeAll(keepingCapacity: true)
+        }
+        calendars[id] = calendar
+        return calendar
+    }
 }
 
 extension EnvironmentValues {

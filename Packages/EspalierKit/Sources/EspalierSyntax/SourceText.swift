@@ -126,10 +126,22 @@ struct SourceText {
                     encoding: TSInputEncodingUTF16LE,
                     decode: nil
                 )
-                let options = TSParseOptions(payload: nil, progress_callback: { _ in
-                    Task.isCancelled
-                })
-                return ts_parser_parse_with_options(parser.pointer, nil, input, options)
+                var progressTicks: UInt32 = 0
+                return withUnsafeMutablePointer(to: &progressTicks) { ticksPointer in
+                    let options = TSParseOptions(payload: UnsafeMutableRawPointer(ticksPointer), progress_callback: { state in
+                        guard let payload = state?.pointee.payload else {
+                            return Task.isCancelled
+                        }
+                        let counter = payload.assumingMemoryBound(to: UInt32.self)
+                        let tick = counter.pointee
+                        counter.pointee = tick &+ 1
+                        if tick & 0x3F != 0 {
+                            return false
+                        }
+                        return Task.isCancelled
+                    })
+                    return ts_parser_parse_with_options(parser.pointer, nil, input, options)
+                }
             }
         }
         guard let tree else {

@@ -195,8 +195,17 @@ extension ComposerContent {
         let draft = commit.draft
         let state = repository.gitState
         let files = repository.changes.workingDirectory.files
-        let included = files.filter(\.isIncludedInCommit)
-        let hasCommittableFiles = files.contains { !$0.isUncommittableSubmodule }
+        var includedCount = 0
+        var hasCommittableFiles = false
+        for file in files {
+            if file.isIncludedInCommit {
+                includedCount += 1
+            }
+            if !hasCommittableFiles, !file.isUncommittableSubmodule {
+                hasCommittableFiles = true
+            }
+        }
+        let hasIncludedFiles = includedCount > 0
         let isCommitting = commit.isCommitting
         let isGenerating = repository.ai.commitMessageGeneration == .generating
         let isAmending = commit.amending != nil
@@ -224,13 +233,13 @@ extension ComposerContent {
                 || (state.aheadBehind == nil && (rules.creationRestricted == .enforced || branchNameStatus == .fail))
         }
 
-        let canCommit = (((!included.isEmpty || commit.options.allowEmpty) && !draft.summary.isEmpty) || prepopulate) && !hasRuleFailure
+        let canCommit = (((hasIncludedFiles || commit.options.allowEmpty) && !draft.summary.isEmpty) || prepopulate) && !hasRuleFailure
         let canAmend = isAmending && (!draft.summary.isEmpty || prepopulate) && !hasRuleFailure
         let isSummaryBlank = summaryOrPlaceholder.unicodeScalars.allSatisfy(JSCompat.isWhitespace)
         let isEnabled = (canCommit || canAmend) && !isCommitting && !isSummaryBlank && !isGenerating
         let disabledReason: String? = if isSummaryBlank {
             "Enter a summary to commit"
-        } else if included.isEmpty, hasCommittableFiles, !commit.options.allowEmpty, !isAmending {
+        } else if !hasIncludedFiles, hasCommittableFiles, !commit.options.allowEmpty, !isAmending {
             "Select one or more files to commit"
         } else if isCommitting {
             "Committing changes…"
@@ -263,7 +272,7 @@ extension ComposerContent {
         if let assisted {
             button = assistedButton(
                 assisted,
-                included: included,
+                included: files.filter(\.isIncludedInCommit),
                 hasCommittableFiles: hasCommittableFiles,
                 allowEmpty: commit.options.allowEmpty,
                 branch: branch,
@@ -275,10 +284,10 @@ extension ComposerContent {
         } else {
             let pushes = Self.pushesAfterCommit(repository)
             // A commit is made with files included, or as an empty commit.
-            let makesCommit = !included.isEmpty || commit.options.allowEmpty
+            let makesCommit = hasIncludedFiles || commit.options.allowEmpty
             button = CommitButtonContent(
                 isAmending: isAmending,
-                fileCount: included.count,
+                fileCount: includedCount,
                 branch: branch,
                 isCommitting: isCommitting,
                 isGenerating: isGenerating,
@@ -287,7 +296,7 @@ extension ComposerContent {
                 numberFormat: app.preferences.numberFormat,
                 pushes: pushes,
                 pushCaption: pushes && makesCommit
-                    ? Self.pushCaption(repository, fileCount: included.count, numberFormat: app.preferences.numberFormat)
+                    ? Self.pushCaption(repository, fileCount: includedCount, numberFormat: app.preferences.numberFormat)
                     : nil
             )
         }

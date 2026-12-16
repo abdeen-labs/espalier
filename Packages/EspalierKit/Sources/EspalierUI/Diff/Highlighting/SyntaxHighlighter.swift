@@ -208,6 +208,7 @@ nonisolated func highlightContents(
 
 /// Highlights every line of the file's new contents (a conflicted file
 /// drawn as blocks shows the whole working file), off the main actor.
+@concurrent
 nonisolated func highlightNewFile(
     _ contents: DiffFileContents,
     path: String,

@@ -156,6 +156,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private var layoutWidth: CGFloat = 0
     private var relayoutTask: Task<Void, Never>?
     private var lineLayouts: [LayoutKey: LineLayout] = [:]
+    private var previousLineLayouts: [LayoutKey: LineLayout] = [:]
     private var intraLineChanges: [Int: IntraLineChange] = [:]
     private var intraLineMisses = Set<Int>()
 
@@ -406,6 +407,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         hunkInclusions.removeAll()
         textCache.reset()
         lineLayouts.removeAll()
+        previousLineLayouts.removeAll()
         intraLineChanges.removeAll()
         intraLineMisses.removeAll()
         hoveredBlock = nil
@@ -558,6 +560,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         )
         layoutWidth = width
         lineLayouts.removeAll()
+        previousLineLayouts.removeAll()
         textCache.reset()
         computeRowHeights(wraps: shownContent?.wrapsLines ?? true)
         updateDocumentWidth()
@@ -675,6 +678,7 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         layoutWidth = width
         if columnsChanged || force {
             lineLayouts.removeAll()
+        previousLineLayouts.removeAll()
             textCache.reset()
         }
         let wraps = content?.wrapsLines ?? true
@@ -738,17 +742,24 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func visualLineCount(_ line: Int, columnsPerLine: Int) -> Int {
-        let info = document.lines[line].info
-        if let count = info.visualLineCount(columnsPerLine: columnsPerLine) {
-            return count
-        }
-        return layout(ofLine: line, columnsPerLine: columnsPerLine).visualLineCount
+        let documentLine = document.lines[line]
+        return documentLine.info.visualLineCount(
+            of: documentLine.text,
+            skippingFirstScalar: documentLine.hasMarker,
+            tabSize: document.tabSize,
+            columnsPerLine: columnsPerLine
+        )
     }
 
-    /// A line laid out at a number of columns (cached).
+    /// A line laid out at a number of columns (cached with two-generation
+    /// eviction so scrolling past the cap never drops currently visible rows).
     func layout(ofLine line: Int, columnsPerLine: Int) -> LineLayout {
         let key = LayoutKey(line: line, columnsPerLine: columnsPerLine)
         if let layout = lineLayouts[key] {
+            return layout
+        }
+        if let layout = previousLineLayouts[key] {
+            lineLayouts[key] = layout
             return layout
         }
         let documentLine = document.lines[line]
@@ -759,7 +770,8 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             tabSize: document.tabSize,
             columnsPerLine: columnsPerLine
         )
-        if lineLayouts.count > 4_000 {
+        if lineLayouts.count >= 2_000 {
+            previousLineLayouts = lineLayouts
             lineLayouts.removeAll(keepingCapacity: true)
         }
         lineLayouts[key] = layout
@@ -1046,17 +1058,47 @@ final class DiffTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         return computed
     }
 
-    /// How much of a hunk `selection` includes.
+    /// How much of a hunk `selection` includes. Short-circuits as soon as both
+    /// a selected and an unselected line are seen, with zero heap allocations.
     private func inclusion(ofHunk hunk: DocumentHunk, in selection: DiffSelection) -> DiffSelectionType? {
-        var lines = Set<Int>()
+        var sawSelected = false
+        var sawUnselected = false
         for row in hunk.rows where document.rows[row].isChange {
-            for column in [DiffColumn.before, .after] {
-                if let line = document.rows[row].line(column), document.lines[line].isChange, document.lines[line].diffLineNumber >= 0 {
-                    lines.insert(line)
+            let documentRow = document.rows[row]
+            if let beforeLine = documentRow.line(.before) {
+                let dl = document.lines[beforeLine]
+                if dl.isChange, dl.diffLineNumber >= 0 {
+                    if selection.isSelected(dl.diffLineNumber) {
+                        sawSelected = true
+                    } else {
+                        sawUnselected = true
+                    }
+                    if sawSelected && sawUnselected {
+                        return .partial
+                    }
+                }
+            }
+            if let afterLine = documentRow.line(.after), afterLine != documentRow.line(.before) {
+                let dl = document.lines[afterLine]
+                if dl.isChange, dl.diffLineNumber >= 0 {
+                    if selection.isSelected(dl.diffLineNumber) {
+                        sawSelected = true
+                    } else {
+                        sawUnselected = true
+                    }
+                    if sawSelected && sawUnselected {
+                        return .partial
+                    }
                 }
             }
         }
-        return hunkInclusion(ofChangedLines: lines.map { document.lines[$0].diffLineNumber }, in: selection)
+        if sawSelected {
+            return .all
+        }
+        if sawUnselected {
+            return DiffSelectionType.none
+        }
+        return nil
     }
 
     // MARK: Hit-testing

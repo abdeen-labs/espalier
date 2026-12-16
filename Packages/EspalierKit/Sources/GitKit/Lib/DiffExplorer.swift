@@ -30,7 +30,20 @@ public struct DiffRange: Hashable, Sendable {
 
 /// Locate the diff hunk for the given (absolute) line number in the diff.
 public func diffHunkForIndex(_ hunks: [DiffHunk], _ index: Int) -> DiffHunk? {
-    hunks.first { index >= $0.unifiedDiffStart && index <= $0.unifiedDiffEnd }
+    var low = 0
+    var high = hunks.count - 1
+    while low <= high {
+        let mid = low + (high - low) / 2
+        let hunk = hunks[mid]
+        if index < hunk.unifiedDiffStart {
+            high = mid - 1
+        } else if index > hunk.unifiedDiffEnd {
+            low = mid + 1
+        } else {
+            return hunk
+        }
+    }
+    return nil
 }
 
 /// For the given row in the diff, determine the range of elements that

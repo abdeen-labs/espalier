@@ -22,11 +22,21 @@ nonisolated enum FileLabelWidths {
     /// - Returns: Each label's width; 0 for one that leaves. The name never
     ///   leaves: it takes what's left, down to 0.
     static func widths(natural: [CGFloat], floors: [CGFloat], room: CGFloat, gap: CGFloat) -> [CGFloat] {
+        widths(natural: natural, room: room, gap: gap) { floors[$0] }
+    }
+
+    /// Each label's width in `room`, computing each secondary label's floor
+    /// lazily only when the labels overflow `room`. Index 0 (the name) never
+    /// queries `floor`.
+    static func widths(natural: [CGFloat], room: CGFloat, gap: CGFloat, floor: (Int) -> CGFloat) -> [CGFloat] {
         var widths = natural
         var overflow = natural.reduce(0, +) + gap * CGFloat(max(natural.count - 1, 0)) - max(room, 0)
+        guard overflow > 0 else {
+            return widths
+        }
         for index in natural.indices.dropFirst().reversed() where overflow > 0 {
             let cut = widths[index] - overflow
-            if cut >= min(floors[index], natural[index]) {
+            if cut >= min(floor(index), natural[index]) {
                 widths[index] = cut
                 overflow = 0
             } else {
@@ -48,7 +58,41 @@ nonisolated enum FileLabelWidths {
         guard let first = text.first, let last = text.last, text.count > 2 else {
             return width(of: text, font: font)
         }
-        return min(width(of: "\(first)\u{2026}\(last)", font: font), width(of: text, font: font))
+        return min(truncatedFloorWidth(first: first, last: last, font: font), width(of: text, font: font))
+    }
+
+    /// The width of `text`'s shortest truncation in `font`, reusing an already
+    /// measured `naturalWidth` so the full string isn't measured a second time.
+    @MainActor
+    static func floor(of text: String, naturalWidth: CGFloat, font: NSFont) -> CGFloat {
+        guard let first = text.first, let last = text.last, text.count > 2 else {
+            return naturalWidth
+        }
+        return min(truncatedFloorWidth(first: first, last: last, font: font), naturalWidth)
+    }
+
+    @MainActor
+    private struct FloorKey: Hashable {
+        var first: Character
+        var last: Character
+        var font: ObjectIdentifier
+    }
+
+    @MainActor
+    private static var floorWidthCache: [FloorKey: CGFloat] = [:]
+
+    @MainActor
+    private static func truncatedFloorWidth(first: Character, last: Character, font: NSFont) -> CGFloat {
+        let key = FloorKey(first: first, last: last, font: ObjectIdentifier(font))
+        if let cached = floorWidthCache[key] {
+            return cached
+        }
+        let measured = width(of: "\(first)\u{2026}\(last)", font: font)
+        if floorWidthCache.count >= 512 {
+            floorWidthCache.removeAll(keepingCapacity: true)
+        }
+        floorWidthCache[key] = measured
+        return measured
     }
 
     @MainActor

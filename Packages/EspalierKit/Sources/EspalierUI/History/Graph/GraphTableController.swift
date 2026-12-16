@@ -216,11 +216,13 @@ final class GraphTableController: NSObject, NSTableViewDataSource, NSTableViewDe
         defer {
             animatesRowChanges = false
         }
+        let previousGeneration = appliedGeneration
         self.presentation = presentation
         let reloaded = applyGraphChange()
-        // After the rows: a page can bring a branch's commit, whose line
-        // then takes the branch's color.
-        let colorsChanged = updateTrackColors()
+        // Only recompute track colors when the graph changed or the
+        // presentation changed (not on every commit-selection click).
+        let graphChanged = appliedGeneration != previousGeneration
+        let colorsChanged = (reloaded || graphChanged || presentationChanged) ? updateTrackColors() : false
         if colorsChanged || (presentationChanged && !reloaded) {
             reconfigureVisibleRows()
         }
@@ -1321,6 +1323,7 @@ struct DateTextCache {
     }
 
     private var entries: [String: Text] = [:]
+    private var previousEntries: [String: Text] = [:]
     private var counter: UInt64 = 0
     let capacity: Int
 
@@ -1333,8 +1336,10 @@ struct DateTextCache {
     mutating func entry(for sha: String, date: Date, now: Date, formatting: DateTimeFormatting, timeZone: TimeZone) -> Text {
         let minute = Int(now.timeIntervalSinceReferenceDate / 60)
         counter &+= 1
-        if var entry = entries[sha], entry.minute == minute {
-            entry.stamp = counter
+        if let entry = entries[sha], entry.minute == minute {
+            return entry
+        }
+        if let entry = previousEntries[sha], entry.minute == minute {
             entries[sha] = entry
             return entry
         }
@@ -1345,12 +1350,11 @@ struct DateTextCache {
             minute: minute,
             stamp: counter
         )
-        entries[sha] = entry
-        if entries.count > capacity {
-            // Forget the least recently used half.
-            let threshold = entries.values.map(\.stamp).sorted()[entries.count / 2]
-            entries = entries.filter { $0.value.stamp > threshold }
+        if entries.count >= max(capacity / 2, 1) {
+            previousEntries = entries
+            entries.removeAll(keepingCapacity: true)
         }
+        entries[sha] = entry
         return entry
     }
 }

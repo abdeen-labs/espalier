@@ -74,18 +74,38 @@ public func getWorkingDirectoryLineCounts(
                 renames.append(file)
             }
         }
-        let byPath = numstatByPath(try await diffNumstat(repository, base, paths: paths, detectsRenames: false))
+        // When many files are tracked, passing all paths as CLI pathspecs makes
+        // git compile/match O(files * pathspecs) and risks hitting ARG_MAX.
+        // Without pathspecs, git diff already returns only changed tracked files
+        // and we look up only the requested `tracked` paths in `byPath`.
+        let scopedPaths: [String]? = paths.count <= 64 ? paths : nil
+
+        let noRenameEntries: [NumstatEntry]
+        let renameEntries: [NumstatEntry]
+        if !renames.isEmpty {
+            let renamePaths: [String]? = renames.count <= 32
+                ? renames.flatMap { [$0.status.oldPath ?? $0.path, $0.path] }
+                : nil
+            async let baseRun = diffNumstat(repository, base, paths: scopedPaths, detectsRenames: false)
+            async let renameRun = diffNumstat(repository, base, paths: renamePaths, detectsRenames: true)
+            (noRenameEntries, renameEntries) = try await (baseRun, renameRun)
+        } else {
+            noRenameEntries = try await diffNumstat(repository, base, paths: scopedPaths, detectsRenames: false)
+            renameEntries = []
+        }
+
+        let byPath = numstatByPath(noRenameEntries)
 
         // The renames as git pairs them, by their new path.
         var pairs: [ExactString: NumstatEntry] = [:]
-        if !renames.isEmpty {
-            try Task.checkCancellation()
-            let renamePaths = renames.flatMap { [$0.status.oldPath ?? $0.path, $0.path] }
-            for entry in try await diffNumstat(repository, base, paths: renamePaths, detectsRenames: true) where entry.oldPath != nil {
+        if !renameEntries.isEmpty {
+            pairs.reserveCapacity(renameEntries.count)
+            for entry in renameEntries where entry.oldPath != nil {
                 pairs[ExactString(entry.path)] = entry
             }
         }
 
+        counts.reserveCapacity(tracked.count + untracked.count)
         for file in tracked {
             let count: FileLineCount?
             if case .renamed(let oldPath, _, _) = file.status {
@@ -104,10 +124,13 @@ public func getWorkingDirectoryLineCounts(
         }
     }
 
-    for file in untracked {
-        try Task.checkCancellation()
-        if let count = countUntrackedLines(POSIXPath.join(repository.path, file.path)) {
-            counts[ExactString(file.id)] = count
+    if !untracked.isEmpty {
+        var readBuffer = [UInt8](repeating: 0, count: 64 * 1024)
+        for file in untracked {
+            try Task.checkCancellation()
+            if let count = countUntrackedLines(POSIXPath.join(repository.path, file.path), buffer: &readBuffer) {
+                counts[ExactString(file.id)] = count
+            }
         }
     }
     return counts
@@ -131,9 +154,10 @@ struct NumstatEntry: Equatable, Sendable {
 }
 
 /// Runs `git diff --numstat -z` of the working tree against `base` for
-/// `paths` (as literal pathspecs), with or without rename detection.
-private func diffNumstat(_ repository: Repository, _ base: String, paths: [String], detectsRenames: Bool) async throws -> [NumstatEntry] {
-    let args = [
+/// `paths` (as literal pathspecs, or all changed tracked files when nil),
+/// with or without rename detection.
+private func diffNumstat(_ repository: Repository, _ base: String, paths: [String]?, detectsRenames: Bool) async throws -> [NumstatEntry] {
+    var args = [
         "--no-optional-locks",
         "diff",
         "--numstat",
@@ -142,8 +166,11 @@ private func diffNumstat(_ repository: Repository, _ base: String, paths: [Strin
         "--ignore-submodules=all",
         detectsRenames ? "-M" : "--no-renames",
         base,
-        "--",
-    ] + literalPathspecs(paths)
+    ]
+    if let paths {
+        args.append("--")
+        args.append(contentsOf: literalPathspecs(paths))
+    }
     let result = try await git(args, repository.path, "getWorkingDirectoryLineCounts")
     return parseNumstatEntries(result.stdoutData)
 }
@@ -153,52 +180,109 @@ private func diffNumstat(_ repository: Repository, _ base: String, paths: [Strin
 /// <new path>\0`; `-` counts for a binary file. A field that isn't an entry
 /// is skipped.
 func parseNumstatEntries(_ output: Data) -> [NumstatEntry] {
-    let fields = splitBuffer(output, "\0")
     let tab = UInt8(ascii: "\t")
-
-    /// A count field: digits, or nil for `-` and anything else.
-    func count(_ bytes: Data) -> Int? {
-        guard !bytes.isEmpty, bytes.allSatisfy({ $0 >= UInt8(ascii: "0") && $0 <= UInt8(ascii: "9") }) else {
-            return nil
+    return output.withUnsafeBytes { rawBuffer -> [NumstatEntry] in
+        guard let base = rawBuffer.bindMemory(to: UInt8.self).baseAddress else {
+            return []
         }
-        return Int(String(decoding: bytes, as: UTF8.self))
-    }
-
-    var entries: [NumstatEntry] = []
-    var i = 0
-    while i < fields.count {
-        let field = fields[i]
-        i += 1
-
-        guard let firstTab = field.firstIndex(of: tab),
-              let secondTab = field[(firstTab + 1)...].firstIndex(of: tab)
-        else {
-            continue
+        let total = rawBuffer.count
+        guard total > 0 else {
+            return []
         }
 
-        let added = Data(field[field.startIndex..<firstTab])
-        let deleted = Data(field[(firstTab + 1)..<secondTab])
-        let path = field[(secondTab + 1)...]
-        var entry = NumstatEntry(added: count(added), deleted: count(deleted), path: String(decoding: path, as: UTF8.self))
+        // Collect NUL-separated byte ranges directly without allocating a `Data` per field.
+        var fieldStarts: [Int] = []
+        var fieldEnds: [Int] = []
+        let est = max(total / 40, 8)
+        fieldStarts.reserveCapacity(est)
+        fieldEnds.reserveCapacity(est)
 
-        if path.isEmpty {
-            // A rename or copy: the old and new paths are the next fields.
-            guard i + 1 < fields.count else {
+        var pos = 0
+        while pos <= total {
+            let remaining = total - pos
+            if remaining > 0, let found = memchr(base + pos, 0, remaining) {
+                let end = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
+                fieldStarts.append(pos)
+                fieldEnds.append(end)
+                pos = end + 1
+            } else {
+                fieldStarts.append(pos)
+                fieldEnds.append(total)
                 break
             }
-            entry.oldPath = String(decoding: fields[i], as: UTF8.self)
-            entry.path = String(decoding: fields[i + 1], as: UTF8.self)
-            i += 2
         }
-        // A binary file's counts are both `-`; a count that isn't a number
-        // makes the entry binary too, rather than a wrong count.
-        if entry.added == nil || entry.deleted == nil {
-            entry.added = nil
-            entry.deleted = nil
+
+        @inline(__always)
+        func parseCount(_ start: Int, _ end: Int) -> Int? {
+            guard start < end else { return nil }
+            var value = 0
+            var idx = start
+            while idx < end {
+                let b = base[idx]
+                guard b >= UInt8(ascii: "0"), b <= UInt8(ascii: "9") else {
+                    return nil
+                }
+                let (mul, o1) = value.multipliedReportingOverflow(by: 10)
+                let (add, o2) = mul.addingReportingOverflow(Int(b - UInt8(ascii: "0")))
+                if o1 || o2 { return nil }
+                value = add
+                idx += 1
+            }
+            return value
         }
-        entries.append(entry)
+
+        @inline(__always)
+        func decode(_ start: Int, _ end: Int) -> String {
+            guard start < end else { return "" }
+            return String(decoding: UnsafeBufferPointer(start: base + start, count: end - start), as: UTF8.self)
+        }
+
+        var entries: [NumstatEntry] = []
+        entries.reserveCapacity(fieldStarts.count)
+        let fieldCount = fieldStarts.count
+        var i = 0
+        while i < fieldCount {
+            let start = fieldStarts[i]
+            let end = fieldEnds[i]
+            i += 1
+            let len = end - start
+            guard len > 0,
+                  let tab1Ptr = memchr(base + start, Int32(tab), len)
+            else {
+                continue
+            }
+            let tab1 = base.distance(to: UnsafePointer(tab1Ptr.assumingMemoryBound(to: UInt8.self)))
+            let afterTab1 = tab1 + 1
+            guard afterTab1 <= end,
+                  let tab2Ptr = memchr(base + afterTab1, Int32(tab), end - afterTab1)
+            else {
+                continue
+            }
+            let tab2 = base.distance(to: UnsafePointer(tab2Ptr.assumingMemoryBound(to: UInt8.self)))
+            let pathStart = tab2 + 1
+
+            var added = parseCount(start, tab1)
+            var deleted = parseCount(afterTab1, tab2)
+            let path: String
+            var oldPath: String?
+            if pathStart == end {
+                guard i + 1 < fieldCount else {
+                    break
+                }
+                oldPath = decode(fieldStarts[i], fieldEnds[i])
+                path = decode(fieldStarts[i + 1], fieldEnds[i + 1])
+                i += 2
+            } else {
+                path = decode(pathStart, end)
+            }
+            if added == nil || deleted == nil {
+                added = nil
+                deleted = nil
+            }
+            entries.append(NumstatEntry(added: added, deleted: deleted, path: path, oldPath: oldPath))
+        }
+        return entries
     }
-    return entries
 }
 
 /// The entries by path, a path listed twice (a file turned into a
@@ -250,6 +334,11 @@ private func combined(_ first: NumstatEntry?, _ second: NumstatEntry?) -> FileLi
 /// that isn't a regular file or a symbolic link (a nested repository's
 /// folder, a FIFO, which is never opened).
 func countUntrackedLines(_ path: String, limit: Int = untrackedLineCountSizeLimit) -> FileLineCount? {
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    return countUntrackedLines(path, limit: limit, buffer: &buffer)
+}
+
+func countUntrackedLines(_ path: String, limit: Int = untrackedLineCountSizeLimit, buffer: inout [UInt8]) -> FileLineCount? {
     var info = stat()
     guard lstat(path, &info) == 0 else {
         return nil
@@ -275,13 +364,16 @@ func countUntrackedLines(_ path: String, limit: Int = untrackedLineCountSizeLimi
     guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_size <= off_t(limit) else {
         return nil
     }
+    if info.st_size == 0 {
+        return FileLineCount(added: 0, deleted: 0)
+    }
 
     var newlines = 0
     var total = 0
     var lastByte: UInt8?
-    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    let readCap = min(buffer.count, max(Int(info.st_size) + 1, 4096))
     while true {
-        let bytesRead = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+        let bytesRead = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, readCap) }
         if bytesRead < 0 {
             if errno == EINTR {
                 continue
@@ -291,8 +383,22 @@ func countUntrackedLines(_ path: String, limit: Int = untrackedLineCountSizeLimi
         if bytesRead == 0 {
             break
         }
-        let chunk = buffer[0..<bytesRead]
-        if total < binaryDetectionLength, chunk.prefix(binaryDetectionLength - total).contains(0) {
+        let isBinary = buffer.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return false }
+            if total < binaryDetectionLength {
+                let checkLen = min(bytesRead, binaryDetectionLength - total)
+                if memchr(base, 0, checkLen) != nil {
+                    return true
+                }
+            }
+            var offset = 0
+            while offset < bytesRead, let nl = memchr(base + offset, Int32(UInt8(ascii: "\n")), bytesRead - offset) {
+                newlines += 1
+                offset = base.distance(to: UnsafeRawPointer(nl)) + 1
+            }
+            return false
+        }
+        if isBinary {
             return nil
         }
         total += bytesRead
@@ -300,10 +406,7 @@ func countUntrackedLines(_ path: String, limit: Int = untrackedLineCountSizeLimi
         if total > limit {
             return nil
         }
-        for byte in chunk where byte == UInt8(ascii: "\n") {
-            newlines += 1
-        }
-        lastByte = chunk.last
+        lastByte = buffer[bytesRead - 1]
     }
     let lines = newlines + (lastByte != nil && lastByte != UInt8(ascii: "\n") ? 1 : 0)
     return FileLineCount(added: lines, deleted: 0)

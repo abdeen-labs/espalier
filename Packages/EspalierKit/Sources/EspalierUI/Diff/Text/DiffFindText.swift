@@ -57,9 +57,18 @@ nonisolated final class DiffFindText: @unchecked Sendable {
     let segments: [Segment]
 
     init(_ document: DiffDocument) {
-        let text = NSMutableString()
-        var segments: [Segment] = []
+        var totalUTF16 = 0
         let columns: [DiffColumn] = document.isSplit ? [.before, .after] : [.before]
+        for row in document.rows.indices {
+            for column in columns {
+                if let line = document.textLine(ofRow: row, column: column) {
+                    totalUTF16 += document.lines[line].info.utf16Count + 1
+                }
+            }
+        }
+        let text = NSMutableString(capacity: totalUTF16)
+        var segments: [Segment] = []
+        segments.reserveCapacity(document.rows.count * columns.count)
         for row in document.rows.indices {
             for column in columns {
                 guard let line = document.textLine(ofRow: row, column: column) else {
@@ -71,7 +80,7 @@ nonisolated final class DiffFindText: @unchecked Sendable {
                 text.append("\n")
             }
         }
-        self.text = NSString(string: text)
+        self.text = text.copy() as! NSString
         self.segments = segments
     }
 
@@ -86,7 +95,7 @@ nonisolated final class DiffFindText: @unchecked Sendable {
         var location = 0
         var segment = 0
         while location < length {
-            let found = text.range(of: query, options: [.caseInsensitive], range: NSRange(location: location, length: length - location))
+            let found = text.range(of: query, options: [.caseInsensitive, .literal], range: NSRange(location: location, length: length - location))
             guard found.location != NSNotFound, found.length > 0 else {
                 break
             }

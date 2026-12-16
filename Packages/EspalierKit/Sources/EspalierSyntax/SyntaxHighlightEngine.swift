@@ -125,9 +125,12 @@ final class HighlightRun {
     /// Where the requested lines are, in code units: runs of lines close
     /// together, each queried on its own.
     let spans: [Range<Int>]
-    /// From the first requested line's start to the last one's end: what
-    /// `paint` covers.
+    /// From the first requested line's start to the last one's end.
     let extent: Range<Int>
+    /// The start offset in `paint` for each span in `spans`. Packing `paint`
+    /// over `spans` instead of `extent` avoids multi-megabyte zero-filled
+    /// allocations when highlighting sparse hunks in a large file.
+    private let spanOffsets: [Int]
 
     private let parser = ParserHandle()
     private let cursor = QueryCursorHandle()
@@ -135,7 +138,7 @@ final class HighlightRun {
     /// The styles of captures, by ID; 0 is none.
     private(set) var styles: [Style] = [Style(name: "", category: .plain)]
     private var styleIDs: [String: [UInt16]] = [:]
-    /// Each code unit's style in `extent`.
+    /// Each code unit's style, packed across `spans`.
     private var paint: [UInt16]
     /// Injected layers already parsed, by their content's range.
     private var injected: Set<NodeKey> = []
@@ -158,7 +161,15 @@ final class HighlightRun {
         spans.append(source.lineStarts[first]..<source.lineRange(last).upperBound)
         self.spans = spans
         extent = spans[0].lowerBound..<spans[spans.count - 1].upperBound
-        paint = [UInt16](repeating: 0, count: extent.count)
+        var offsets: [Int] = []
+        offsets.reserveCapacity(spans.count)
+        var totalUnits = 0
+        for span in spans {
+            offsets.append(totalUnits)
+            totalUnits += span.count
+        }
+        spanOffsets = offsets
+        paint = [UInt16](repeating: 0, count: totalUnits)
     }
 
     /// Paints the file's tree (`parseRoot`) and the languages injected in
@@ -252,16 +263,20 @@ final class HighlightRun {
         let firstWins = language.spec.precedence == .firstWins
         let query = language.highlights.query.pointer
         let root = tree.rootNode
-        let base = extent.lowerBound
         var match = TSQueryMatch()
         var captureIndex: UInt32 = 0
         var steps = 0
+        var ownerSpanIndex = 0
         for span in layerSpans {
             try Task.checkCancellation()
+            while ownerSpanIndex < spans.count, spans[ownerSpanIndex].upperBound <= span.lowerBound {
+                ownerSpanIndex += 1
+            }
+            let paintOffset = spanOffsets[ownerSpanIndex] - spans[ownerSpanIndex].lowerBound
             ts_query_cursor_set_byte_range(cursor.pointer, UInt32(span.lowerBound * 2), UInt32(span.upperBound * 2))
             ts_query_cursor_exec(cursor.pointer, query, root)
-            // Whether each match passed its predicates (a match's captures
-            // come one at a time, between other matches' captures).
+            // Whether each multi-capture match passed its predicates (a match's
+            // captures come one at a time, between other matches' captures).
             var verdicts: [UInt32: Bool] = [:]
             var previousNode: TSNode?
             try paint.withUnsafeMutableBufferPointer { buffer in
@@ -279,7 +294,10 @@ final class HighlightRun {
                     let pattern = patterns[Int(match.pattern_index)]
                     if !pattern.predicates.isEmpty || pattern.isNotLocal {
                         let passed: Bool
-                        if let verdict = verdicts[match.id] {
+                        if match.capture_count == 1 {
+                            passed = (pattern.predicates.isEmpty || evaluator.satisfies(pattern.predicates, regexes: regexes, captures: captures))
+                                && !(pattern.isNotLocal && locals.contains(NodeKey(capture.node)))
+                        } else if let verdict = verdicts[match.id] {
                             passed = verdict
                         } else {
                             passed = (pattern.predicates.isEmpty || evaluator.satisfies(pattern.predicates, regexes: regexes, captures: captures))
@@ -296,8 +314,8 @@ final class HighlightRun {
                         continue
                     }
                     previousNode = capture.node
-                    let start = max(capture.node.startUnit, span.lowerBound) - base
-                    let end = min(capture.node.endUnit, span.upperBound) - base
+                    let start = max(capture.node.startUnit, span.lowerBound) + paintOffset
+                    let end = min(capture.node.endUnit, span.upperBound) + paintOffset
                     guard start < end else {
                         continue
                     }
@@ -487,16 +505,21 @@ final class HighlightRun {
     /// The requested lines' runs of one style (without unpainted text, and
     /// without plain text unless asked).
     func spans(keepingPlain: Bool) -> [Int: [Span]] {
-        let base = extent.lowerBound
         var result: [Int: [Span]] = [:]
+        result.reserveCapacity(requested.count)
+        var spanIndex = 0
         for line in requested {
             let range = source.lineRange(line)
+            while spanIndex + 1 < spans.count, range.lowerBound >= spans[spanIndex].upperBound {
+                spanIndex += 1
+            }
+            let paintOffset = spanOffsets[spanIndex] - spans[spanIndex].lowerBound
             var lineSpans: [Span] = []
             var index = range.lowerBound
             while index < range.upperBound {
-                let style = paint[index - base]
+                let style = paint[index + paintOffset]
                 var end = index + 1
-                while end < range.upperBound, paint[end - base] == style {
+                while end < range.upperBound, paint[end + paintOffset] == style {
                     end += 1
                 }
                 if style != 0, keepingPlain || styles[Int(style)].category != .plain {

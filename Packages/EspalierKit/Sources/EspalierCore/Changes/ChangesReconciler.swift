@@ -40,39 +40,55 @@ func updateChangedFiles(
     // Populate a map for all files in the current working directory state
     var filesByID: [ExactString: WorkingDirectoryFileChange] = [:]
     var filesByPath: [ExactString: WorkingDirectoryFileChange] = [:]
+    filesByID.reserveCapacity(current.files.count)
+    filesByPath.reserveCapacity(current.files.count)
     for file in current.files {
         filesByID[ExactString(file.id)] = file
         filesByPath[ExactString(file.path)] = file
     }
 
     // Attempt to preserve the selection state for each file in the new
-    // working directory state by looking at the current files
-    let merged = status.workingDirectory.files.map { file -> WorkingDirectoryFileChange in
+    // working directory state by looking at the current files, and precompute
+    // each file's lowercased path once (Schwartzian transform) so sorting
+    // doesn't lowercase O(N log N) times.
+    let statusFiles = status.workingDirectory.files
+    var keyed: [(file: WorkingDirectoryFileChange, sortKey: String, offset: Int)] = []
+    keyed.reserveCapacity(statusFiles.count)
+    for (offset, file) in statusFiles.enumerated() {
+        let updated: WorkingDirectoryFileChange
         if let existing = filesByID[ExactString(file.id)] {
             if clearPartialState, existing.selection.getSelectionType() == .partial {
-                return file.withIncludeAll(false)
+                updated = file.withIncludeAll(false)
+            } else {
+                updated = file.withSelection(existing.selection)
             }
-            return file.withSelection(existing.selection)
-        }
-        if let existing = filesByPath[ExactString(file.path)] {
+        } else if let existing = filesByPath[ExactString(file.path)] {
             switch existing.selection.getSelectionType() {
-            case .all: return file.withIncludeAll(true)
-            case .none: return file.withIncludeAll(false)
-            case .partial: return existing.selection.diffHunks == nil ? file : file.withSelection(existing.selection)
+            case .all: updated = file.withIncludeAll(true)
+            case .none: updated = file.withIncludeAll(false)
+            case .partial: updated = existing.selection.diffHunks == nil ? file : file.withSelection(existing.selection)
             }
+        } else {
+            updated = file
         }
-        return file
+        keyed.append((updated, JSCompat.toLowerCase(updated.path), offset))
     }
-    let mergedFiles = merged.enumerated()
-        .sorted { x, y in
-            let order = JSCompat.caseInsensitiveCompare(x.element.path, y.element.path)
-            return order != 0 ? order < 0 : x.offset < y.offset
-        }
-        .map(\.element)
+    keyed.sort { x, y in
+        let order = JSCompat.compare(x.sortKey, y.sortKey)
+        return order != 0 ? order < 0 : x.offset < y.offset
+    }
+    var mergedFiles: [WorkingDirectoryFileChange] = []
+    mergedFiles.reserveCapacity(keyed.count)
+    for item in keyed {
+        mergedFiles.append(item.file)
+    }
 
     // Collect all the currently available file ids into a set to avoid O(N)
     // lookups using .find on the mergedFiles array.
-    let mergedFileIDs = Set(mergedFiles.map { ExactString($0.id) })
+    var mergedFileIDs = Set<ExactString>(minimumCapacity: mergedFiles.count)
+    for file in mergedFiles {
+        mergedFileIDs.insert(ExactString(file.id))
+    }
 
     // The file selection could have changed if the previously selected files
     // are no longer selectable (they were discarded or committed) but if they
@@ -90,6 +106,7 @@ func updateChangedFiles(
         // A selected file whose status kind changed (so its ID did) stays
         // selected under its new ID.
         var newFilesByPath: [ExactString: WorkingDirectoryFileChange] = [:]
+        newFilesByPath.reserveCapacity(mergedFiles.count)
         for file in mergedFiles where newFilesByPath[ExactString(file.path)] == nil {
             newFilesByPath[ExactString(file.path)] = file
         }

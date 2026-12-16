@@ -412,9 +412,6 @@ public func getChangedFiles(_ repository: Repository, _ sha: String) async throw
     return try parseRawLogWithNumstat(result.stdout, sha, "\(sha)^")
 }
 
-/// `/^(\d+|-)\t(\d+|-)\t/`
-private let numstatPattern = JSCompat.regex("^([0-9]+|-)\\t([0-9]+|-)\\t")
-
 /// Parses output of diff flags -z --raw --numstat.
 ///
 /// Given the -z flag the new lines are separated by \0 character (left them as
@@ -453,39 +450,96 @@ public func parseRawLogWithNumstat(
     var linesDeleted = 0
     var lineCounts: [String: FileLineCount] = [:]
     var numStatCount = 0
-    let lines = JSCompat.split(stdout, "\0")
 
-    /// The line at `i`, or nil past the end.
-    func lineAt(_ i: Int) -> String? {
-        lines.indices.contains(i) ? lines[i] : nil
+    let utf8 = stdout.utf8
+    // Collect NUL-delimited field bounds in one pass (avoids JSCompat.split
+    // allocating a String for every raw header and numstat line).
+    var starts: [String.UTF8View.Index] = []
+    var ends: [String.UTF8View.Index] = []
+    let estimatedFields = max(utf8.count / 40, 8)
+    starts.reserveCapacity(estimatedFields)
+    ends.reserveCapacity(estimatedFields)
+
+    var cursor = utf8.startIndex
+    while true {
+        if let nul = utf8[cursor...].firstIndex(of: 0) {
+            starts.append(cursor)
+            ends.append(nul)
+            cursor = utf8.index(after: nul)
+        } else {
+            starts.append(cursor)
+            ends.append(utf8.endIndex)
+            break
+        }
+    }
+
+    let fieldCount = starts.count
+    @inline(__always)
+    func fieldString(_ idx: Int) -> String? {
+        guard idx < fieldCount else { return nil }
+        return String(stdout[starts[idx]..<ends[idx]])
+    }
+
+    @inline(__always)
+    func parseNonNegativeInt(_ range: Range<String.UTF8View.Index>) -> Int? {
+        guard !range.isEmpty else { return nil }
+        var value = 0
+        var idx = range.lowerBound
+        while idx < range.upperBound {
+            let b = utf8[idx]
+            guard b >= UInt8(ascii: "0"), b <= UInt8(ascii: "9") else {
+                return nil
+            }
+            let (mul, overflow1) = value.multipliedReportingOverflow(by: 10)
+            let (add, overflow2) = mul.addingReportingOverflow(Int(b - UInt8(ascii: "0")))
+            if overflow1 || overflow2 {
+                return nil
+            }
+            value = add
+            utf8.formIndex(after: &idx)
+        }
+        return value
     }
 
     var i = 0
-    while i < lines.count - 1 {
-        defer { i += 1 }
-        let line = lines[i]
+    while i < fieldCount - 1 {
+        let start = starts[i]
+        let end = ends[i]
 
-        if JSCompat.startsWith(line, ":") {
-            let lineComponents = JSCompat.split(line, " ")
-            let srcMode = try forceUnwrap(
-                "Invalid log output (srcMode)",
-                lineComponents.first.map { JSCompat.replaceFirst($0, ":", with: "") }
-            )
-            let dstMode = try forceUnwrap(
-                "Invalid log output (dstMode)",
-                lineComponents.count > 1 ? lineComponents[1] : nil
-            )
-            let status = try forceUnwrap("Invalid log output (status)", lineComponents.last)
+        if start < end, utf8[start] == UInt8(ascii: ":") {
+            // Raw format: `:<srcMode> <dstMode> <srcSha> <dstSha> <status>`
+            let srcStart = utf8.index(after: start)
+            let firstSpace = utf8[srcStart..<end].firstIndex(of: UInt8(ascii: " "))
+            let srcMode = String(stdout[srcStart..<(firstSpace ?? end)])
+            guard let sp1 = firstSpace else {
+                throw GitLibError("Invalid log output (dstMode)")
+            }
+            let dstStart = utf8.index(after: sp1)
+            let secondSpace = utf8[dstStart..<end].firstIndex(of: UInt8(ascii: " "))
+            let dstMode = String(stdout[dstStart..<(secondSpace ?? end)])
+
+            // Status is the last space-delimited token on the raw line.
+            var statusStart = end
+            while statusStart > start {
+                let prev = utf8.index(before: statusStart)
+                if utf8[prev] == UInt8(ascii: " ") {
+                    break
+                }
+                statusStart = prev
+            }
+            let status = String(stdout[statusStart..<end])
 
             // `/^R|C/`: a status starting with R, or containing C.
             var oldPath: String?
-            if JSCompat.startsWith(status, "R") || JSCompat.includes(status, "C") {
+            let isRenameOrCopy = (statusStart < end && utf8[statusStart] == UInt8(ascii: "R"))
+                || utf8[statusStart..<end].contains(UInt8(ascii: "C"))
+            if isRenameOrCopy {
                 i += 1
-                oldPath = try forceUnwrap("Missing old path", lineAt(i))
+                oldPath = try forceUnwrap("Missing old path", fieldString(i))
             }
 
             i += 1
-            let path = try forceUnwrap("Missing path", lineAt(i))
+            let path = try forceUnwrap("Missing path", fieldString(i))
 
             files.append(CommittedFileChange(
                 path: path,
@@ -493,12 +547,46 @@ public func parseRawLogWithNumstat(
                 commitish: sha,
                 parentCommitish: parentCommitish
             ))
+            i += 1
         } else {
-            let match = try forceUnwrap("Invalid numstat line", JSCompat.match(line, numstatPattern))
-            let added = match[1] ?? ""
-            let deleted = match[2] ?? ""
-            linesAdded += added == "-" ? 0 : JSCompat.parseInt(added) ?? 0
-            linesDeleted += deleted == "-" ? 0 : JSCompat.parseInt(deleted) ?? 0
+            // Numstat format: `(\d+|-)\t(\d+|-)\t...`
+            let slice = utf8[start..<end]
+            guard let tab1 = slice.firstIndex(of: UInt8(ascii: "\t")),
+                  tab1 > start,
+                  let tab2 = utf8[utf8.index(after: tab1)..<end].firstIndex(of: UInt8(ascii: "\t")),
+                  tab2 > utf8.index(after: tab1)
+            else {
+                throw GitLibError("Invalid numstat line")
+            }
+
+            let addedRange = start..<tab1
+            let deletedRange = utf8.index(after: tab1)..<tab2
+
+            let addedIsDash = utf8.distance(from: addedRange.lowerBound, to: addedRange.upperBound) == 1
+                && utf8[addedRange.lowerBound] == UInt8(ascii: "-")
+            let deletedIsDash = utf8.distance(from: deletedRange.lowerBound, to: deletedRange.upperBound) == 1
+                && utf8[deletedRange.lowerBound] == UInt8(ascii: "-")
+
+            let addedCount: Int?
+            if addedIsDash {
+                addedCount = nil
+            } else if let n = parseNonNegativeInt(addedRange) {
+                addedCount = n
+            } else {
+                throw GitLibError("Invalid numstat line")
+            }
+
+            let deletedCount: Int?
+            if deletedIsDash {
+                deletedCount = nil
+            } else if let n = parseNonNegativeInt(deletedRange) {
+                deletedCount = n
+            } else {
+                throw GitLibError("Invalid numstat line")
+            }
+
+            linesAdded += addedCount ?? 0
+            linesDeleted += deletedCount ?? 0
 
             // If this entry denotes a rename or copy the old and new paths are on
             // two separate fields (separated by \0). Otherwise they're on the same
@@ -506,14 +594,18 @@ public func parseRawLogWithNumstat(
             guard files.indices.contains(numStatCount) else {
                 throw GitLibError("Invalid numstat line: no file for entry \(numStatCount)")
             }
+            if numStatCount == 0 {
+                lineCounts.reserveCapacity(files.count)
+            }
             lineCounts[files[numStatCount].id] = FileLineCount(
-                added: added == "-" ? nil : JSCompat.parseInt(added) ?? 0,
-                deleted: deleted == "-" ? nil : JSCompat.parseInt(deleted) ?? 0
+                added: addedCount,
+                deleted: deletedCount
             )
             if isCopyOrRename(files[numStatCount].status) {
                 i += 2
             }
             numStatCount += 1
+            i += 1
         }
     }
 

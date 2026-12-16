@@ -21,7 +21,9 @@ final class RefCapsulesView: NSView {
     /// The colors capsules take their track colors from.
     var palette = TrackPalette.Resolved() {
         didSet {
-            needsDisplay = true
+            if palette != oldValue {
+                needsDisplay = true
+            }
         }
     }
 

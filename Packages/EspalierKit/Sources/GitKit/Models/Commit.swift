@@ -33,6 +33,9 @@ public struct CommitContext: Hashable, Sendable {
 /// included, stays as written, so each co-author is either in the list or
 /// in the body, never both or neither.
 private func extractCoAuthors(_ trailers: [Trailer], _ body: String) -> (coAuthors: [GitAuthor], body: String) {
+    guard trailers.contains(where: isCoAuthoredByTrailer) else {
+        return ([], body)
+    }
     var lines = JSCompat.split(body, "\n")
     var removed = Set<Int>()
     var coAuthors: [GitAuthor] = []

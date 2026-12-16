@@ -1,7 +1,9 @@
 // Ported from desktop/app/src/lib/git/diff.ts
 
+import Darwin
 import EspalierSupport
 import Foundation
+import Synchronization
 
 /// This is a hard limit on how big a buffer can be and still be converted into
 /// a string.
@@ -1125,11 +1127,123 @@ private func ensureRelativePath(_ path: String) -> String {
     POSIXPath.isAbsolute(path) ? ":(top,literal)\(path)" : literalPathspec(path)
 }
 
+/// Caches whether a repository's effective Git configuration has no
+/// `diff.*.textconv` (and no `include`/`includeIf` directives), keyed by the
+/// repository path, config-related environment variables, and `stat`
+/// fingerprints of the local and global config files.
+private enum TextConvConfigCache {
+    struct FileStamp: Hashable, Sendable {
+        var exists: Bool
+        var device: dev_t
+        var inode: ino_t
+        var size: off_t
+        var mtimeSec: Int
+        var mtimeNsec: Int
+        var ctimeSec: Int
+        var ctimeNsec: Int
+
+        static func of(_ path: String) -> FileStamp {
+            var info = stat()
+            guard stat(path, &info) == 0 else {
+                return FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+            }
+            return FileStamp(
+                exists: true,
+                device: info.st_dev,
+                inode: info.st_ino,
+                size: info.st_size,
+                mtimeSec: info.st_mtimespec.tv_sec,
+                mtimeNsec: info.st_mtimespec.tv_nsec,
+                ctimeSec: info.st_ctimespec.tv_sec,
+                ctimeNsec: info.st_ctimespec.tv_nsec
+            )
+        }
+    }
+
+    struct Key: Hashable, Sendable {
+        var repoPath: String
+        var home: String?
+        var xdgConfigHome: String?
+        var configGlobal: String?
+        var configSystem: String?
+        var configNoSystem: String?
+        var localConfig: FileStamp
+        var globalConfig: FileStamp
+        var xdgConfig: FileStamp
+    }
+
+    private static let cache = Mutex<[Key: Bool]>([:])
+
+    /// Returns `true` when we know for certain that no `diff.*.textconv`
+    /// driver is configured for `repository`.
+    static func definitelyHasNoTextConv(_ repository: Repository) async -> Bool {
+        let env = GitRuntime.current.processEnvironment
+        // Dynamic CLI/env config overrides or custom git dirs bypass the cache.
+        if env["GIT_CONFIG_COUNT"] != nil || env["GIT_CONFIG_PARAMETERS"] != nil
+            || env["GIT_DIR"] != nil || env["GIT_COMMON_DIR"] != nil {
+            return false
+        }
+        let localConfigPath = POSIXPath.join(repository.path, ".git", "config")
+        let localStamp = FileStamp.of(localConfigPath)
+        // Worktrees and submodules have `.git` as a file rather than a directory;
+        // fall back to normal `check-attr` there.
+        guard localStamp.exists else {
+            return false
+        }
+        let home = env["HOME"]
+        let xdg = env["XDG_CONFIG_HOME"]
+        let globalPath = env["GIT_CONFIG_GLOBAL"] ?? home.map { POSIXPath.join($0, ".gitconfig") }
+        let xdgPath: String? = if env["GIT_CONFIG_GLOBAL"] != nil {
+            nil
+        } else if let xdg, !xdg.isEmpty {
+            POSIXPath.join(xdg, "git", "config")
+        } else {
+            home.map { POSIXPath.join($0, ".config", "git", "config") }
+        }
+        let key = Key(
+            repoPath: repository.path,
+            home: home,
+            xdgConfigHome: xdg,
+            configGlobal: env["GIT_CONFIG_GLOBAL"],
+            configSystem: env["GIT_CONFIG_SYSTEM"],
+            configNoSystem: env["GIT_CONFIG_NOSYSTEM"],
+            localConfig: localStamp,
+            globalConfig: globalPath.map(FileStamp.of) ?? FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0),
+            xdgConfig: xdgPath.map(FileStamp.of) ?? FileStamp(exists: false, device: 0, inode: 0, size: 0, mtimeSec: 0, mtimeNsec: 0, ctimeSec: 0, ctimeNsec: 0)
+        )
+
+        if let cached = cache.withLock({ $0[key] }) {
+            return cached
+        }
+
+        // Check once if any `diff.*.textconv` or `include`/`includeIf` directive
+        // is present in the effective config. If none exist (exit code 1), no
+        // file in this repository can be text-converted until a config file changes.
+        let result = try? await git(
+            ["config", "--null", "--get-regexp", "^(diff\\..+\\.textconv|include\\.path|includeif\\..+\\.path)$"],
+            repository.path,
+            "isTextConverted",
+            options: GitExecutionOptions(successExitCodes: [0, 1])
+        )
+        let noTextConv = result.map { $0.exitCode == 1 || $0.stdoutData.isEmpty } ?? false
+        cache.withLock { map in
+            if map.count >= 128 {
+                map.removeAll(keepingCapacity: true)
+            }
+            map[key] = noTextConv
+        }
+        return noTextConv
+    }
+}
+
 /// Whether git shows `path`'s diff through a textconv program: its `diff`
 /// attribute names a driver with `diff.<driver>.textconv` set. Such a diff
 /// shows the converted text, which isn't the file's, so no patch can be
 /// built from its lines.
 public func isTextConverted(_ repository: Repository, _ path: String) async -> Bool {
+    if await TextConvConfigCache.definitelyHasNoTextConv(repository) {
+        return false
+    }
     guard let result = try? await git(
         ["check-attr", "-z", "diff", "--", path],
         repository.path,

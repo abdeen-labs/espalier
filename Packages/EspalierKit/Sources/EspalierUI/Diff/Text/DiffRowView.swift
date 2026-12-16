@@ -51,7 +51,13 @@ final class DiffRowView: NSTableRowView {
         context.saveGState()
         context.translateBy(x: scrollX, y: 0)
         let shown = CGRect(x: 0, y: 0, width: max(bounds.width - scrollX, 0), height: bounds.height)
-        DiffRowRenderer(controller: controller, row: row, bounds: shown, context: context).draw()
+        let visibleDirty = CGRect(
+            x: max(dirtyRect.minX - scrollX, 0),
+            y: dirtyRect.minY,
+            width: dirtyRect.width,
+            height: dirtyRect.height
+        ).intersection(shown)
+        DiffRowRenderer(controller: controller, row: row, bounds: shown, dirtyRect: visibleDirty, context: context).draw()
         context.restoreGState()
         controller.rowDidDraw()
     }
@@ -95,6 +101,7 @@ struct DiffRowRenderer {
     let controller: DiffTableController
     let row: Int
     let bounds: CGRect
+    let dirtyRect: CGRect
     let context: CGContext
 
     private var document: DiffDocument {
@@ -111,8 +118,6 @@ struct DiffRowRenderer {
 
     func draw() {
         controller.textCache.use(AppearanceVariant.of(NSAppearance.currentDrawing()))
-        Palette.pane.setFill()
-        bounds.fill()
         guard document.rows.indices.contains(row) else {
             return
         }
@@ -491,28 +496,37 @@ struct DiffRowRenderer {
             fill(range: range, layout: layout, prepared: prepared, side: side, scrollX: scrollX)
         }
 
-        // The text: faded on a line left out.
+        // The text: faded on a line left out. Only draw visual lines intersecting
+        // `dirtyRect` so tall wrapped lines don't redraw offscreen visual lines.
         if excluded {
             context.setAlpha(DiffTableMetrics.excludedTextOpacity)
         }
-        for (visualLine, runs) in prepared.visualLines.enumerated() {
-            let top = CGFloat(visualLine) * font.lineHeight
-            guard top < bounds.height else {
-                break
-            }
-            let baseline = top + font.baseline
-            for run in runs {
-                let x = geometry.x(ofColumn: run.column, side: side, scrollX: scrollX)
-                if x > textArea.maxX {
-                    break
-                }
-                if run.isSimple {
-                    drawLine(run.line, x: x, baseline: baseline)
-                } else if run.isRightToLeft {
-                    let placement = run.placement(characterWidth: font.characterWidth)
-                    drawLine(run.line, x: x + placement.offset, baseline: baseline, scale: placement.scale)
-                } else {
-                    drawGlyphs(of: run.line, runStart: run.range.lowerBound, layout: layout, side: side, scrollX: scrollX, baseline: baseline)
+        let totalVisualLines = prepared.visualLines.count
+        if totalVisualLines > 0 {
+            let lineHeight = font.lineHeight
+            let firstVisualLine = max(0, Int(floor(dirtyRect.minY / lineHeight)))
+            let lastVisualLine = min(totalVisualLines - 1, Int(ceil(dirtyRect.maxY / lineHeight)))
+            if firstVisualLine <= lastVisualLine {
+                for visualLine in firstVisualLine...lastVisualLine {
+                    let top = CGFloat(visualLine) * lineHeight
+                    guard top < bounds.height else {
+                        break
+                    }
+                    let baseline = top + font.baseline
+                    for run in prepared.visualLines[visualLine] {
+                        let x = geometry.x(ofColumn: run.column, side: side, scrollX: scrollX)
+                        if x > textArea.maxX {
+                            break
+                        }
+                        if run.isSimple {
+                            drawLine(run.line, x: x, baseline: baseline)
+                        } else if run.isRightToLeft {
+                            let placement = run.placement(characterWidth: font.characterWidth)
+                            drawLine(run.line, x: x + placement.offset, baseline: baseline, scale: placement.scale)
+                        } else {
+                            drawGlyphs(of: run.line, runStart: run.range.lowerBound, layout: layout, side: side, scrollX: scrollX, baseline: baseline)
+                        }
+                    }
                 }
             }
         }
@@ -522,7 +536,13 @@ struct DiffRowRenderer {
     /// Fills the rects a range of code units covers, visual line by visual
     /// line, with rounded corners when `radius` isn't zero.
     private func fill(range: Range<Int>, layout: LineLayout, prepared: DiffTextCache.PreparedText, side: DiffColumn, scrollX: CGFloat, radius: CGFloat = 0) {
-        for visualLine in 0..<layout.visualLineCount {
+        let totalVisualLines = layout.visualLineCount
+        guard totalVisualLines > 0 else { return }
+        let lineHeight = font.lineHeight
+        let firstVisualLine = max(0, Int(floor(dirtyRect.minY / lineHeight)))
+        let lastVisualLine = min(totalVisualLines - 1, Int(ceil(dirtyRect.maxY / lineHeight)))
+        guard firstVisualLine <= lastVisualLine else { return }
+        for visualLine in firstVisualLine...lastVisualLine {
             let lineRange = layout.range(ofVisualLine: visualLine)
             let lower = max(range.lowerBound, lineRange.lowerBound)
             let upper = min(range.upperBound, lineRange.upperBound)

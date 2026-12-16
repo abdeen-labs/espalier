@@ -32,6 +32,16 @@ final class RowAvatarView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
+        // Suppress implicit Core Animation transitions on the standalone
+        // sublayer so cell reuse during 120Hz scrolling doesn't spawn
+        // 0.25s animations on every recycled row.
+        imageLayer.actions = [
+            "contents": NSNull(),
+            "bounds": NSNull(),
+            "position": NSNull(),
+            "frame": NSNull(),
+            "cornerRadius": NSNull(),
+        ]
         layer?.addSublayer(imageLayer)
         imageLayer.masksToBounds = true
         imageLayer.contentsGravity = .resizeAspectFill

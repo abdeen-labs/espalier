@@ -263,15 +263,36 @@ public func isTrackedByLFS(_ repository: Repository, _ path: String) async throw
 ///   - repository: The repository
 ///   - filePaths: List of relative paths in the repository
 public func filesNotTrackedByLFS(_ repository: Repository, _ filePaths: [String]) async throws -> [String] {
-    var filesNotTrackedByGitLFS: [String] = []
-
-    for file in filePaths {
-        let isTracked = try await isTrackedByLFS(repository, file)
-
-        if !isTracked {
-            filesNotTrackedByGitLFS.append(file)
-        }
+    guard !filePaths.isEmpty else {
+        return []
+    }
+    if filePaths.count == 1 {
+        let isTracked = try await isTrackedByLFS(repository, filePaths[0])
+        return isTracked ? [] : filePaths
     }
 
-    return filesNotTrackedByGitLFS
+    // Batch all paths into a single `git check-attr --stdin -z filter` call
+    // instead of spawning one git process per file.
+    var stdin = Data()
+    for path in filePaths {
+        stdin.append(contentsOf: path.utf8)
+        stdin.append(0)
+    }
+    let result = try await git(
+        ["check-attr", "--stdin", "-z", "filter"],
+        repository.path,
+        "filesNotTrackedByLFS",
+        options: GitExecutionOptions(stdin: stdin)
+    )
+    // Output is triples: <path>\0<attribute>\0<value>\0
+    let fields = JSCompat.split(result.stdout, "\0")
+    var tracked = Set<ExactString>()
+    var i = 0
+    while i + 2 < fields.count {
+        if JSCompat.strictEquals(fields[i + 2], "lfs") {
+            tracked.insert(ExactString(fields[i]))
+        }
+        i += 3
+    }
+    return filePaths.filter { !tracked.contains(ExactString($0)) }
 }

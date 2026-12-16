@@ -58,7 +58,10 @@ extension CommitHeaderContent {
     init(_ commit: Commit, repository: RepositoryModel, underlinesLinks: Bool) {
         let history = repository.history
         let track = history.row(of: commit.sha).map { history.graph[$0].track } ?? 0
-        let presentation = GraphPresentation(repository: repository, place: .history)
+        let tags = history.refs(at: commit.sha).compactMap { ref -> RefCapsuleContent? in
+            guard ref.kind == .tag else { return nil }
+            return RefCapsuleContent(name: ref.name, kind: .tag, track: track)
+        }
         self.init(
             sha: commit.sha,
             summary: commit.summary,
@@ -67,7 +70,7 @@ extension CommitHeaderContent {
             authorEmail: commit.author.email,
             avatarEndpoint: repository.record.gitHubRepository?.endpoint,
             date: commit.author.date,
-            tags: presentation.refCapsules(history.refs(at: commit.sha).filter { $0.kind == .tag }, sha: commit.sha, track: track),
+            tags: tags,
             gitHubRepository: getNonForkGitHubRepository(repository.record),
             underlinesLinks: underlinesLinks
         )

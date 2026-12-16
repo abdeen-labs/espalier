@@ -85,6 +85,13 @@ public struct DiffSelection: Hashable, Sendable {
         self.diffHunks = diffHunks
     }
 
+    /// Compares everything but `diffHunks`, matching `hash(into:)`.
+    public static func == (lhs: DiffSelection, rhs: DiffSelection) -> Bool {
+        lhs.defaultSelectionType == rhs.defaultSelectionType
+            && lhs.divergingLines == rhs.divergingLines
+            && lhs.selectableLines == rhs.selectableLines
+    }
+
     /// Hashes everything but `diffHunks`, which can be millions of lines.
     public func hash(into hasher: inout Hasher) {
         hasher.combine(defaultSelectionType)

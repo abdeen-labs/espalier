@@ -120,9 +120,20 @@ public struct Branch: Hashable, Sendable {
     /// `/`.
     static func longestRemoteName(prefixing text: String, _ remoteNames: [String]) -> String? {
         var longest: String?
-        for remoteName in remoteNames where !remoteName.isEmpty && JSCompat.startsWith(text, remoteName + "/") {
-            if longest.map({ remoteName.unicodeScalars.count > $0.unicodeScalars.count }) ?? true {
+        var longestScalarCount = 0
+        let textBytes = text.utf8
+        for remoteName in remoteNames where !remoteName.isEmpty {
+            let prefixBytes = remoteName.utf8
+            guard textBytes.count > prefixBytes.count,
+                  textBytes.starts(with: prefixBytes),
+                  textBytes[textBytes.index(textBytes.startIndex, offsetBy: prefixBytes.count)] == UInt8(ascii: "/")
+            else {
+                continue
+            }
+            let scalarCount = remoteName.unicodeScalars.count
+            if longest == nil || scalarCount > longestScalarCount {
                 longest = remoteName
+                longestScalarCount = scalarCount
             }
         }
         return longest

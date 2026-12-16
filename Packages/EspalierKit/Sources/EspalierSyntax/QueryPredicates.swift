@@ -369,44 +369,99 @@ struct SimpleRegex {
         guard index < nodes.count else {
             return then(position)
         }
-        switch nodes[index] {
+        return matchNode(nodes[index], position, text) { next in
+            match(nodes, index + 1, next, text, then)
+        }
+    }
+
+    private func matchNode(_ node: Node, _ position: Int, _ text: UnsafeBufferPointer<UInt16>, _ then: (Int) -> Bool) -> Bool {
+        switch node {
         case .unit(let unit):
             guard position < text.count, text[position] == unit else {
                 return false
             }
-            return match(nodes, index + 1, position + 1, text, then)
+            return then(position + 1)
         case .any:
             guard position < text.count, text[position] != 0x0A else {
                 return false
             }
-            return match(nodes, index + 1, position + 1, text, then)
+            return then(position + 1)
         case .set(let set):
             guard position < text.count, set.contains(text[position]) else {
                 return false
             }
-            return match(nodes, index + 1, position + 1, text, then)
+            return then(position + 1)
         case .start:
-            return position == 0 && match(nodes, index + 1, position, text, then)
+            return position == 0 && then(position)
         case .end:
-            return position == text.count && match(nodes, index + 1, position, text, then)
+            return position == text.count && then(position)
         case .group(let alternatives):
             for alternative in alternatives {
-                if match(alternative, 0, position, text, { end in match(nodes, index + 1, end, text, then) }) {
+                if match(alternative, 0, position, text, then) {
                     return true
                 }
             }
             return false
-        case .repeated(let node, let min, let max):
-            return repeatMatch(node, count: 0, min: min, max: max, position, text) { end in
-                match(nodes, index + 1, end, text, then)
-            }
+        case .repeated(let inner, let min, let max):
+            return repeatMatch(inner, count: 0, min: min, max: max, position, text, then)
         }
     }
 
     /// Greedy repetition with backtracking.
     private func repeatMatch(_ node: Node, count: Int, min: Int, max: Int?, _ position: Int, _ text: UnsafeBufferPointer<UInt16>, _ then: (Int) -> Bool) -> Bool {
+        // Fast iterative path for single-unit atoms (`.unit`, `.any`, `.set`)
+        // avoids deep recursion and closure allocation on long tokens.
+        switch node {
+        case .unit(let unit):
+            let limit = max.map { Swift.min(text.count - position, $0 - count) } ?? (text.count - position)
+            var matched = 0
+            while matched < limit, text[position + matched] == unit {
+                matched += 1
+            }
+            let minNeeded = Swift.max(min - count, 0)
+            var take = matched
+            while take >= minNeeded {
+                if then(position + take) {
+                    return true
+                }
+                take -= 1
+            }
+            return false
+        case .any:
+            let limit = max.map { Swift.min(text.count - position, $0 - count) } ?? (text.count - position)
+            var matched = 0
+            while matched < limit, text[position + matched] != 0x0A {
+                matched += 1
+            }
+            let minNeeded = Swift.max(min - count, 0)
+            var take = matched
+            while take >= minNeeded {
+                if then(position + take) {
+                    return true
+                }
+                take -= 1
+            }
+            return false
+        case .set(let set):
+            let limit = max.map { Swift.min(text.count - position, $0 - count) } ?? (text.count - position)
+            var matched = 0
+            while matched < limit, set.contains(text[position + matched]) {
+                matched += 1
+            }
+            let minNeeded = Swift.max(min - count, 0)
+            var take = matched
+            while take >= minNeeded {
+                if then(position + take) {
+                    return true
+                }
+                take -= 1
+            }
+            return false
+        default:
+            break
+        }
         if max.map({ count < $0 }) ?? true {
-            let advanced = match([node], 0, position, text) { end in
+            let advanced = matchNode(node, position, text) { end in
                 end != position && repeatMatch(node, count: count + 1, min: min, max: max, end, text, then)
             }
             if advanced {

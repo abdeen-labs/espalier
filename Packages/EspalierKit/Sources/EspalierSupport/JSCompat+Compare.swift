@@ -9,8 +9,27 @@ extension JSCompat {
     /// Swift's `lowercased()` uses the same mappings but has no final-sigma
     /// rule, so `"\u{3A3}\u{391}\u{3A3}"` would end in `"\u{3C3}"`.
     public static func toLowerCase(_ string: String) -> String {
-        if string.utf8.allSatisfy({ $0 < 0x80 }) {
-            return string.lowercased()
+        var hasNonASCII = false
+        var hasASCIIUpper = false
+        for byte in string.utf8 {
+            if byte >= 0x80 {
+                hasNonASCII = true
+                break
+            }
+            if byte >= 0x41 && byte <= 0x5A {
+                hasASCIIUpper = true
+            }
+        }
+        if !hasNonASCII {
+            guard hasASCIIUpper else {
+                return string
+            }
+            var lowered = [UInt8]()
+            lowered.reserveCapacity(string.utf8.count)
+            for byte in string.utf8 {
+                lowered.append((byte >= 0x41 && byte <= 0x5A) ? (byte &+ 32) : byte)
+            }
+            return String(decoding: lowered, as: UTF8.self)
         }
 
         let scalars = Array(string.unicodeScalars)
@@ -34,10 +53,30 @@ extension JSCompat {
     /// characters above U+FFFF after U+E000–U+FFFF. The order is visible
     /// (sorted file lists), so this compares code units.
     public static func compare(_ x: String, _ y: String) -> Int {
-        if x.utf8.elementsEqual(y.utf8) {
+        let xBytes = x.utf8
+        let yBytes = y.utf8
+        var xi = xBytes.startIndex
+        var yi = yBytes.startIndex
+        let xEnd = xBytes.endIndex
+        let yEnd = yBytes.endIndex
+        while xi < xEnd && yi < yEnd {
+            let xb = xBytes[xi]
+            let yb = yBytes[yi]
+            if xb != yb {
+                // Both ASCII: UTF-8 byte order equals UTF-16 code-unit order.
+                if xb < 0x80 && yb < 0x80 {
+                    return xb < yb ? -1 : 1
+                }
+                // Non-ASCII difference: compare exact UTF-16 code units.
+                return x.utf16.lexicographicallyPrecedes(y.utf16) ? -1 : 1
+            }
+            xBytes.formIndex(after: &xi)
+            yBytes.formIndex(after: &yi)
+        }
+        if xi == xEnd && yi == yEnd {
             return 0
         }
-        return x.utf16.lexicographicallyPrecedes(y.utf16) ? -1 : 1
+        return xi == xEnd ? -1 : 1
     }
 
     /// Compares the two strings in a case-insensitive manner and returns a

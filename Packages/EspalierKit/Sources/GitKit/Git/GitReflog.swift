@@ -65,6 +65,12 @@ public func getRecentBranches(_ repository: Repository, _ limit: Int) async thro
     var excludedNames = Set<String>()
 
     for line in lines {
+        // Fast pre-filter before running the unanchored ICU regex: matching
+        // lines always contain "checkout" or "renamed" (ASCII case-insensitive)
+        // and " to ".
+        guard containsReflogKeyword(line) else {
+            continue
+        }
         if let result = JSCompat.match(line, recentBranchesPattern), result.count == 4 {
             let operationType = result[1] ?? ""
             let excludeBranchName = result[2] ?? ""
@@ -207,12 +213,53 @@ func parseGitISODate(_ timestamp: String) -> Date {
         return Date(timeIntervalSince1970: .nan)
     }
 
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
     let components = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
-    guard let utc = calendar.date(from: components) else {
+    guard let utc = utcGregorianCalendar.date(from: components) else {
         return Date(timeIntervalSince1970: .nan)
     }
     let offset = (offsetHours * 3600 + offsetMinutes * 60) * (match[7] == "-" ? -1 : 1)
     return utc.addingTimeInterval(TimeInterval(-offset))
+}
+
+private let utcGregorianCalendar: Calendar = {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    return calendar
+}()
+
+/// Fast ASCII case-insensitive check for whether `line` contains `checkout` or
+/// `renamed`, skipping the ~90% of reflog lines that are commits/pulls/resets.
+private func containsReflogKeyword(_ line: String) -> Bool {
+    @inline(__always)
+    func lower(_ b: UInt8) -> UInt8 {
+        (b >= UInt8(ascii: "A") && b <= UInt8(ascii: "Z")) ? (b &+ 32) : b
+    }
+    let bytes = Array(line.utf8)
+    let n = bytes.count
+    guard n >= 8 else { return false }
+    // Look for " checkout" or " renamed" (preceded by space per regex ` (renamed|checkout)`).
+    for i in 0..<(n - 7) where bytes[i] == UInt8(ascii: " ") {
+        let b1 = lower(bytes[i + 1])
+        if b1 == UInt8(ascii: "r") {
+            if lower(bytes[i + 2]) == UInt8(ascii: "e"),
+               lower(bytes[i + 3]) == UInt8(ascii: "n"),
+               lower(bytes[i + 4]) == UInt8(ascii: "a"),
+               lower(bytes[i + 5]) == UInt8(ascii: "m"),
+               lower(bytes[i + 6]) == UInt8(ascii: "e"),
+               lower(bytes[i + 7]) == UInt8(ascii: "d") {
+                return true
+            }
+        } else if b1 == UInt8(ascii: "c"), i + 8 < n {
+            if lower(bytes[i + 2]) == UInt8(ascii: "h"),
+               lower(bytes[i + 3]) == UInt8(ascii: "e"),
+               lower(bytes[i + 4]) == UInt8(ascii: "c"),
+               lower(bytes[i + 5]) == UInt8(ascii: "k"),
+               lower(bytes[i + 6]) == UInt8(ascii: "o"),
+               lower(bytes[i + 7]) == UInt8(ascii: "u"),
+               lower(bytes[i + 8]) == UInt8(ascii: "t") {
+                return true
+            }
+        }
+    }
+    return false
 }

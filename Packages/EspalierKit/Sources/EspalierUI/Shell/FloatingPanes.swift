@@ -520,7 +520,17 @@ struct WindowDividerStyler: NSViewRepresentable {
 
         private static func visit(_ view: NSView, _ body: (NSSplitView) -> Void) {
             if let splitView = view as? NSSplitView {
+                // `PaneSplitView` draws its own dividers and only contains pane
+                // contents, never window-level SwiftUI splits.
+                if splitView is PaneSplitView {
+                    return
+                }
                 body(splitView)
+            }
+            // Don't descend into scroll views or tables (hundreds/thousands of
+            // table cells and tooltip regions never contain window splits).
+            if view is NSScrollView || view is NSTableView {
+                return
             }
             for subview in view.subviews {
                 visit(subview, body)

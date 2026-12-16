@@ -41,10 +41,10 @@ final class BranchPruner: SelectionScopedService {
     static let pruneThreshold: TimeInterval = 24 * 60 * 60
 
     /// Branches checked out within this window are kept (two weeks).
-    static let recentCheckoutWindow: TimeInterval = 14 * 24 * 60 * 60
+    nonisolated static let recentCheckoutWindow: TimeInterval = 14 * 24 * 60 * 60
 
     /// Refs that are never pruned.
-    static let reservedRefs = [
+    nonisolated static let reservedRefs = [
         "HEAD",
         "refs/heads/main",
         "refs/heads/master",
@@ -184,6 +184,7 @@ final class BranchPruner: SelectionScopedService {
     /// from the last refresh, which at the selection may not have loaded them
     /// yet: the prune would then find no default branch and spend the day's
     /// prune on nothing.
+    @concurrent
     private static func findBranchesToPrune(_ gitRepository: Repository, record: RepositoryRecord, now: Date) async -> [PrunedBranch] {
         let name = record.name
         let remotes = (try? await getRemotes(gitRepository)) ?? []
@@ -197,10 +198,10 @@ final class BranchPruner: SelectionScopedService {
             // By the default branch's full ref: git reads its short name as a
             // tag of that name first, and the branches merged into the tag
             // aren't necessarily merged into the branch.
-            var mergedBranches = try await getMergedBranches(gitRepository, defaultBranch.ref)
-
-            // remove the current branch
-            if let currentBranchCanonicalRef = try await getSymbolicRef(gitRepository, "HEAD") {
+            async let mergedTask = getMergedBranches(gitRepository, defaultBranch.ref)
+            async let currentRefTask = getSymbolicRef(gitRepository, "HEAD")
+            var mergedBranches = try await mergedTask
+            if let currentBranchCanonicalRef = try await currentRefTask {
                 mergedBranches[currentBranchCanonicalRef] = nil
             }
 
@@ -209,22 +210,19 @@ final class BranchPruner: SelectionScopedService {
                 return []
             }
 
-            // Get all branches checked out within the past 2 weeks
+            // Run the remaining independent queries in parallel off the main actor.
             let twoWeeksAgo = now.addingTimeInterval(-Self.recentCheckoutWindow)
-            let recentlyCheckedOutCanonicalRefs = try await getBranchCheckouts(gitRepository, twoWeeksAgo)
-                .keys.map(formatAsLocalRef).exactSet
+            async let checkoutsTask = getBranchCheckouts(gitRepository, twoWeeksAgo)
+            async let remoteBranchesTask = getBranches(gitRepository, "refs/remotes/")
+            async let upstreamRefsTask = upstreamRefsByBranch(gitRepository)
+            async let worktreesTask = listWorktrees(gitRepository)
+            async let rebasingTask = branchesBeingRebased(gitRepository)
 
-            // get the locally cached branches of remotes (ie `refs/remotes/origin/main`)
-            let remoteBranches = try await getBranches(gitRepository, "refs/remotes/").map(\.ref).exactSet
-
-            // and each local branch's upstream, as a full ref
-            let upstreamRefs = try await upstreamRefsByBranch(gitRepository)
-
-            // get branches checked out in linked worktrees so we don't delete them
-            let worktreeBranches = try await listWorktrees(gitRepository).compactMap(\.branch).exactSet
-
-            // and the branches rebases in progress are rebasing
-            let rebasingBranches = await branchesBeingRebased(gitRepository)
+            let recentlyCheckedOutCanonicalRefs = try await checkoutsTask.keys.map(formatAsLocalRef).exactSet
+            let remoteBranches = try await remoteBranchesTask.map(\.ref).exactSet
+            let upstreamRefs = try await upstreamRefsTask
+            let worktreeBranches = try await worktreesTask.compactMap(\.branch).exactSet
+            let rebasingBranches = await rebasingTask
 
             // create list of branches to be pruned, in git's order (by ref)
             let branchesReadyForPruning = mergedBranches.keys.sorted {

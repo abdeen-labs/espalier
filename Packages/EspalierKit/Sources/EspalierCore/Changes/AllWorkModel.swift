@@ -263,9 +263,18 @@ public final class AllWorkModel: RepositoryFeature {
         }
     }
 
+    private struct ComparisonCacheKey: Equatable {
+        let headSHA: String
+        let baseRef: String
+        let branchesRevision: UInt64
+    }
+
+    @ObservationIgnored private var cachedComparisonKey: ComparisonCacheKey?
+
     func repositoryDidBecomeInactive() {
         loads.cancel()
         diffLoads.cancel()
+        cachedComparisonKey = nil
         if case .loading(let previous) = diff {
             diff = previous.map { .loaded($0) } ?? .idle
         }
@@ -276,6 +285,7 @@ public final class AllWorkModel: RepositoryFeature {
     func repositoryPathDidChange(keepingSharedState: Bool) {
         loads.cancel()
         diffLoads.cancel()
+        cachedComparisonKey = nil
         comparison = nil
         files = []
         failure = nil
@@ -304,7 +314,22 @@ public final class AllWorkModel: RepositoryFeature {
         }
         guard let base = Self.base(for: repository) else {
             loads.cancel()
+            cachedComparisonKey = nil
             apply(nil)
+            return
+        }
+        // When All Work isn't open (the common Uncommitted view), only the
+        // branch-level ahead/behind comparison is needed, which depends solely
+        // on HEAD and the base branch tip. Skip spawning `merge-base` and
+        // `rev-list` on working-tree saves when neither tip moved.
+        let comparisonKey: ComparisonCacheKey? = repository.gitState.tip.sha.map {
+            ComparisonCacheKey(headSHA: $0, baseRef: base.ref, branchesRevision: repository.gitState.branchesRevision)
+        }
+        if chosenScope == .uncommitted,
+           failure == nil,
+           comparison != nil,
+           let comparisonKey,
+           cachedComparisonKey == comparisonKey {
             return
         }
         let request = AllWorkRequest(
@@ -330,8 +355,10 @@ public final class AllWorkModel: RepositoryFeature {
             }
             switch loaded {
             case .success(let loaded):
+                self.cachedComparisonKey = loaded != nil ? comparisonKey : nil
                 self.apply(loaded)
             case .failure(let error):
+                self.cachedComparisonKey = nil
                 logger.error("Could not load All Work: \(error.message, privacy: .private)")
                 self.failure = error
             }
