@@ -16,6 +16,24 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8.2] - 2026-12-16
+
+### Added
+
+- Use in other Git apps, in Settings ▸ Git ▸ Author under Each Account. With it on, Terminal, editors, and other apps commit with each repository's account too. Espalier adds one include to your global Git config for it, and takes it out when you turn the option off. It's off until you turn it on.
+- Choose an account when you create a repository. With Each Account, the first commit and the license use that account's name and email.
+- A repository that isn't on GitHub can have an account, on any server: the account Publish starts on and, with Each Account, the one its commits use. Repository Settings ▸ Remotes shows it, changes it, and clears it.
+
+### Changed
+
+- Espalier is faster, most of all in large repositories: refreshing after files change, scrolling History and selecting commits in it, the Changes list, syntax coloring, and showing, searching, and expanding long diffs.
+- Open with Default App shows a file in the Finder instead when opening it would run it: an app, an executable, or a script that its default app runs.
+
+### Fixed
+
+- Fetching could take a long time and a lot of CPU and memory: after it, the bundled Git repacked the repository far more than it used to. It's back to the lighter maintenance, and your Git config can still choose another.
+- Signing in to a GitHub account whose primary email isn't verified says so, and how to fix it, instead of "The OAuth token request failed."
+
 ## [1.8.1] - 2026-12-13
 
 ### Added
@@ -373,7 +391,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...HEAD
+[1.8.2]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/abdeen-labs/espalier/compare/v1.8...v1.8.1
 [1.8]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...v1.8
 [1.7.6]: https://github.com/abdeen-labs/espalier/compare/v1.7.5...v1.7.6
