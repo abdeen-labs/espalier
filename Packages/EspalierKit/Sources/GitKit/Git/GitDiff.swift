@@ -658,10 +658,14 @@ public func getResolutionDiff(
 ///     when the user is amending a commit and wants to generate
 ///     a commit message based on both the new changes and the
 ///     changes in the commit.
+///   - leftOutNames: Names of files, in any directory and any case, whose
+///     changes are left out of the diff unless nothing else changed. Git
+///     reads them as globs.
 public func getFilesDiffText(
     _ repository: Repository,
     _ files: [WorkingDirectoryFileChange],
-    _ commitish: String? = nil
+    _ commitish: String? = nil,
+    leavingOut leftOutNames: [String] = []
 ) async throws -> String {
     let maxSize = DiffLimits.maxFilesDiffTextSize
     let stdout = try await withTemporaryIndex(repository) { () async throws -> Data? in
@@ -686,17 +690,29 @@ public func getFilesDiffText(
         }
 
         // Output past the limit stops git and gives nil.
-        do {
-            let result = try await git(
-                args,
-                repository.path,
-                "getFilesDiffText",
-                options: GitExecutionOptions(maxBuffer: maxSize + 1, successExitCodes: [0])
-            )
-            return result.stdoutData
-        } catch let error as ExecError where error.isMaxBufferExceeded {
-            return nil
+        func diff(_ pathspecs: [String]) async throws -> Data? {
+            do {
+                let result = try await git(
+                    args + ["--"] + pathspecs,
+                    repository.path,
+                    "getFilesDiffText",
+                    options: GitExecutionOptions(maxBuffer: maxSize + 1, successExitCodes: [0])
+                )
+                return result.stdoutData
+            } catch let error as ExecError where error.isMaxBufferExceeded {
+                return nil
+            }
         }
+
+        if !leftOutNames.isEmpty {
+            // The diff against an amended commit's parent has that commit's
+            // files too, so git leaves the names out of the diff itself.
+            let rest = try await diff([":(top)"] + leftOutNames.map { ":(top,exclude,glob,icase)**/\($0)" })
+            guard let rest, rest.isEmpty else {
+                return rest
+            }
+        }
+        return try await diff([])
     }
 
     // No more than 10MB

@@ -2,6 +2,8 @@
 //
 // - The diff is made with a temporary index (GitKit's `getFilesDiffText`),
 //   so the repository's own index is never reset and restaged around it.
+// - Dependency lockfiles are left out of the diff when amending too, where
+//   desktop sends them.
 // - Amending the first commit diffs against the empty tree: `<sha>^`
 //   doesn't exist there.
 // - The repository's instructions (`.github/copilot-instructions.md`) are
@@ -22,9 +24,35 @@ enum CommitMessageGenerator {
     /// `MaxRepositoryInstructionsLength` characters of it.
     static let maxInstructionsReadBytes = 256 * 1024
 
+    /// The names of dependency managers' lockfiles: long, generated, and
+    /// not what a commit message is about.
+    static let lockfileNames = [
+        "package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "bun.lock",
+        "bun.lockb",
+        "cargo.lock",
+        "poetry.lock",
+        "pipfile.lock",
+        "uv.lock",
+        "gemfile.lock",
+        "composer.lock",
+        "go.sum",
+        "podfile.lock",
+        "package.resolved",
+        "flake.lock",
+        "mix.lock",
+        "pubspec.lock",
+        "gradle.lockfile",
+        "packages.lock.json",
+    ]
+
     /// The diff of the changes the commit would include: the files whose
     /// selection isn't none, against HEAD, or against the parent of the commit
-    /// being amended (the empty tree for a first commit).
+    /// being amended (the empty tree for a first commit). Lockfiles
+    /// (`lockfileNames`) are in it only when nothing else changed.
     ///
     /// - Throws: Git's error; `GitLibError("Diff is too large to render")`
     ///   over 10 MB.
@@ -33,7 +61,7 @@ enum CommitMessageGenerator {
         if let amending {
             commitish = amending.parentSHAs.isEmpty ? try await emptyTree(repository) : "\(amending.sha)^"
         }
-        return try await getFilesDiffText(repository, files, commitish)
+        return try await getFilesDiffText(repository, files, commitish, leavingOut: lockfileNames)
     }
 
     /// The empty tree's ID in the repository's object format.

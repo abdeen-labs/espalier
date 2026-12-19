@@ -151,4 +151,17 @@ struct DiffSizeLimitTests {
             }
         }
     }
+
+    @Test("files left out of the diff text don't count toward its limit")
+    func filesDiffTextLeavingOut() async throws {
+        let repo = try await Self.makeRepository(for: .modified)
+        try write(repo, "small.txt", "small\n")
+        let files = [Self.workingDirectoryFile("file.txt", .modified()), Self.workingDirectoryFile("small.txt", .untracked())]
+
+        let diff = try await DiffLimits.$maxFilesDiffTextSize.withValue(smallLimit) {
+            try await getFilesDiffText(repo, files, leavingOut: ["file.txt"])
+        }
+        #expect(diff.contains("+small"))
+        #expect(!diff.contains("file.txt"))
+    }
 }

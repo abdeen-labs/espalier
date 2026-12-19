@@ -349,6 +349,30 @@ struct CommitMessageGenerationTests {
         #expect(fixture.model.commit.draft.summary == "Amended")
     }
 
+    @Test("lockfiles aren't sent with other changes, amending or not", arguments: [false, true])
+    func leavesOutLockfiles(amending: Bool) async throws {
+        let fixture = try await AIFixture.make { repository in
+            try await commit(["base.txt": "base\n"], "Initial commit", in: repository)
+            try await commit(["App/Package.resolved": "pinned\n", "package.json": "manifest\n"], "Second commit", in: repository)
+        }
+        try fixture.addProvider()
+        fixture.server.answer { _ in .commitMessage(title: "Update a dependency", description: "") }
+        try fixture.write("App/Package.resolved", "pinned again\n")
+        try fixture.write("package.json", "manifest again\n")
+        await fixture.refresh()
+        if amending {
+            try await fixture.model.commit.startAmending()
+            await fixture.settle()
+        }
+
+        try await fixture.ai.generateCommitMessage(confirmed: [.overwriteCommitMessage])
+
+        let request = try #require(fixture.server.requests.first)
+        #expect(request.userPrompt.contains("+manifest again"))
+        #expect(!request.userPrompt.contains("Package.resolved"))
+        #expect(!request.userPrompt.contains("pinned"))
+    }
+
     @Test("amending the first commit describes it against the empty tree")
     func amendingFirstCommit() async throws {
         let fixture = try await AIFixture.make { repository in

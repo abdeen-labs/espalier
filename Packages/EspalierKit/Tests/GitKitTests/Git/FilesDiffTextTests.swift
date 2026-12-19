@@ -237,6 +237,53 @@ struct FilesDiffTextTests {
         #expect(!diff.contains("staged"))
     }
 
+    @Test("leaves out files by name, in any directory and any case, while something else changed")
+    func leavesOutNames() async throws {
+        let repo = try setupEmptyRepository()
+        try FileManager.default.createDirectory(
+            atPath: POSIXPath.join(repo.path, "packages/web"),
+            withIntermediateDirectories: true
+        )
+        try await makeCommit(repo, Tree(entries: [
+            TreeEntry(path: "yarn.lock", contents: "top\n"),
+            TreeEntry(path: "packages/web/Yarn.lock", contents: "nested\n"),
+            TreeEntry(path: "my-yarn.lock", contents: "similar\n"),
+            TreeEntry(path: "file.txt", contents: "one\n"),
+        ]))
+        try writeFile(repo, "yarn.lock", "top changed\n")
+        try writeFile(repo, "packages/web/Yarn.lock", "nested changed\n")
+        try writeFile(repo, "my-yarn.lock", "similar changed\n")
+        try writeFile(repo, "file.txt", "two\n")
+
+        let files = try await statusFiles(repo)
+        let diff = try await getFilesDiffText(repo, Array(files.values), leavingOut: ["yarn.lock"])
+        #expect(diff.contains("+two"))
+        #expect(diff.contains("+similar changed"))
+        #expect(!diff.contains("top"))
+        #expect(!diff.contains("nested"))
+
+        // With nothing else in the diff, they're in it.
+        let lockfiles = [try #require(files["yarn.lock"]), try #require(files["packages/web/Yarn.lock"])]
+        let lockfilesDiff = try await getFilesDiffText(repo, lockfiles, leavingOut: ["yarn.lock"])
+        #expect(lockfilesDiff.contains("+top changed"))
+        #expect(lockfilesDiff.contains("+nested changed"))
+    }
+
+    @Test("leaves out an amended commit's own files by name")
+    func leavesOutNamesWhenAmending() async throws {
+        let repo = try setupEmptyRepository()
+        try await makeCommit(repo, Tree(entries: [TreeEntry(path: "file.txt", contents: "one\n")]))
+        try await makeCommit(repo, Tree(entries: [
+            TreeEntry(path: "yarn.lock", contents: "locked\n"),
+            TreeEntry(path: "committed.txt", contents: "committed\n"),
+        ]))
+        let head = try await getTipOrError(repo)
+
+        let diff = try await getFilesDiffText(repo, [], "\(head.sha)^", leavingOut: ["yarn.lock"])
+        #expect(diff.contains("+committed"))
+        #expect(!diff.contains("locked"))
+    }
+
     @Test("leaves staged changes staged, and works while another process holds index.lock")
     func leavesIndexAlone() async throws {
         let repo = try setupEmptyRepository()
