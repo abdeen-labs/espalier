@@ -150,6 +150,16 @@ extension Acknowledgement {
     static let syntax: [Acknowledgement] = [
         package("swift-tree-sitter", name: "SwiftTreeSitter", version: "0.25.0", license: "BSD 3-Clause License", url: "https://github.com/tree-sitter/swift-tree-sitter"),
         package("tree-sitter", version: "0.25.10", url: "https://github.com/tree-sitter/tree-sitter"),
+        Acknowledgement(
+            id: "icu",
+            name: "ICU",
+            version: nil,
+            license: "Unicode License",
+            url: URL(string: "https://icu.unicode.org")!,
+            note: "tree-sitter includes ICU's Unicode headers.",
+            text: AcknowledgementTexts.icu,
+            group: .syntax
+        ),
         package("tree-sitter-bash", version: "0.25.1", url: "https://github.com/tree-sitter/tree-sitter-bash"),
         package("tree-sitter-c", version: "0.24.2", url: "https://github.com/tree-sitter/tree-sitter-c"),
         package("tree-sitter-c-sharp", version: "0.23.5", url: "https://github.com/tree-sitter/tree-sitter-c-sharp"),
