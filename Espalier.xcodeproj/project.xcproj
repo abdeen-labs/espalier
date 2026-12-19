@@ -88,7 +88,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Espalier/Info.plist",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
-        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Labs",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Industries",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/../Frameworks",
