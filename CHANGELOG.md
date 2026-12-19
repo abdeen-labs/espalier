@@ -16,6 +16,10 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+### Changed
+
+- Espalier is now under the Mozilla Public License 2.0 instead of MIT. It's still free and open source.
+
 ## [1.8.2] - 2026-12-16
 
 ### Added
