@@ -166,10 +166,12 @@ Packages/EspalierKit/Vendor/Grammars/README.md lists their sources.
 -----------------------------------------
 
 The fonts in Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts are
-copied unmodified from their releases: Fixel Text (MacPaw), Geist Mono
-(The Geist Project Authors), Atkinson Hyperlegible Next and Atkinson
-Hyperlegible Mono (their Project Authors; Reserved Font Names "Atkinson" and
-"Hyperlegible"), and Martian Grotesk (The Martian Grotesk Project Authors).
+Allo (Josh Puckett, built from Inter by The Inter Project Authors), Maple
+Mono (The Maple Mono Project Authors), and Geist and Geist Mono (The Geist
+Project Authors). Maple Mono, Geist, and Geist Mono are copied unmodified
+from their releases. Allo is modified: its roundness and optical size axes
+are pinned to one value each, and its weights are unchanged. None of the four
+has a Reserved Font Name.
 Each folder keeps its own OFL.txt with its copyright, and
 Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/SOURCES.md lists
 their sources and versions.
