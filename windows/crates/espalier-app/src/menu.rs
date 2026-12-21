@@ -31,8 +31,24 @@ pub enum MenuAction {
     ToggleAmend,
     /// Asks, then undoes the last commit.
     UndoCommit(String),
+    /// Merges a branch into the current one, or squashes it in.
+    Merge { branch: String, squash: bool },
+    /// Rebases the current branch onto another.
+    Rebase { branch: String },
+    SwitchBranch(String),
+    /// Takes one side for a whole conflicted file.
+    UseSide { path: String, side: espalier_git::Side },
+    /// Marks a conflicted file resolved as it is.
+    MarkResolved(String),
+    /// Takes back the side chosen for a file.
+    UndoSide(String),
+    /// Opens a file in its default app.
+    OpenFile(PathBuf),
+    /// Settles one conflict of the shown file.
+    ResolveBlock { path: String, index: usize, choice: espalier_git::BlockChoice },
 }
 
+#[derive(Clone)]
 pub enum MenuEntry {
     Item { label: String, action: MenuAction, enabled: bool },
     Separator,
@@ -159,6 +175,17 @@ impl MainWindow {
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),
             MenuAction::ToggleAmend => self.toggle_amend(window, cx),
             MenuAction::UndoCommit(sha) => self.request_undo(sha, cx),
+            MenuAction::Merge { branch, squash } => self.request_merge(branch, squash, cx),
+            MenuAction::Rebase { branch } => self.request_rebase(branch, cx),
+            MenuAction::SwitchBranch(name) => self.request_switch(name, cx),
+            MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
+            MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),
+            MenuAction::UndoSide(path) => self.undo_side(path, cx),
+            MenuAction::OpenFile(path) => {
+                // Explorer opens a file in its default app; no shell reads the name.
+                let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();
+            }
+            MenuAction::ResolveBlock { path, index, choice } => self.resolve_block(path, index, choice, cx),
         }
     }
 }

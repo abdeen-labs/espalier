@@ -502,7 +502,7 @@ impl MainWindow {
 }
 
 /// What the user is told when switching or creating a branch fails.
-fn describe_branch_error(error: &GitError) -> String {
+pub(crate) fn describe_branch_error(error: &GitError) -> String {
     match error {
         GitError::Failed { stderr, .. } if stderr.contains("would be overwritten") => {
             "Your changes would be overwritten. Commit them, or leave them on this branch.".into()

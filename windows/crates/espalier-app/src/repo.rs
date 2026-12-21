@@ -69,6 +69,12 @@ pub struct RepoSnapshot {
     pub remotes: Vec<String>,
     /// The newest changes the app stashed on the current branch.
     pub current_stash: Option<espalier_git::StashEntry>,
+    /// A merge, rebase, cherry-pick or revert git is in the middle of.
+    pub in_progress: Option<espalier_git::InProgress>,
+    /// The git folder.
+    pub git_dir: std::path::PathBuf,
+    /// Each conflicted file's conflicts left in its text.
+    pub conflict_markers: HashMap<String, usize>,
 }
 
 /// How many commits History loads at first.
@@ -222,7 +228,36 @@ impl RepoSnapshot {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits, line_counts, author, remotes, current_stash })
+        let git_dir = espalier_git::git_dir(runtime, path, &ExecOptions::default())?;
+        let in_progress = espalier_git::in_progress(&git_dir);
+        let conflict_markers = status
+            .files
+            .iter()
+            .filter(|f| espalier_git::is_conflicted(f))
+            .map(|f| {
+                let text = std::fs::read(path.join(&f.path)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+                (f.path.clone(), espalier_git::conflict_marker_count(&text))
+            })
+            .collect();
+        Ok(Self {
+            name,
+            status,
+            commits,
+            branches,
+            tag_count,
+            graph,
+            branch_colors,
+            tracks,
+            refs,
+            local_commits,
+            line_counts,
+            author,
+            remotes,
+            current_stash,
+            in_progress,
+            git_dir,
+            conflict_markers,
+        })
     }
 
     /// A local branch's color.

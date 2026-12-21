@@ -23,6 +23,7 @@ pub enum Confirmed {
     DiscardFiles(Vec<WorkingDirectoryFile>),
     DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
     UndoCommit { sha: String },
+    Rebase { onto: String },
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -162,6 +163,7 @@ impl MainWindow {
                     },
                 );
             }
+            Confirmed::Rebase { onto } => self.start_rebase(onto, cx),
             Confirmed::UndoCommit { sha } => {
                 let Some(runtime) = self.runtime.clone() else { return };
                 // The commit's message comes back to the composer.

@@ -237,16 +237,20 @@ impl MainWindow {
 
     fn load_change_diff(&mut self) {
         let files = self.changed_files();
-        let (Some(runtime), Some(path)) = (&self.runtime, self.changes.selected.clone()) else {
+        let (Some(_), Some(path)) = (&self.runtime, self.changes.selected.clone()) else {
             self.changes.diff = None;
+            self.conflicts.text = None;
             return;
         };
         let Some(file) = files.iter().find(|f| f.path == path) else {
             self.changes.diff = None;
             return;
         };
+        let file = file.clone();
+        self.load_conflict_text(&file);
+        let Some(runtime) = &self.runtime else { return };
         self.changes.diff = Some(
-            get_working_directory_diff(runtime, &self.path, file, &ExecOptions::default())
+            get_working_directory_diff(runtime, &self.path, &file, &ExecOptions::default())
                 .map(Rc::new)
                 .map_err(|e| e.to_string()),
         );
@@ -338,6 +342,15 @@ impl MainWindow {
 
     /// Commits the included files and lines with the composer's message.
     pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) {
+            self.continue_operation(cx);
+            return;
+        }
+        if let Some(path) = self.unresolved_file() {
+            self.changes.error = Some(format!("Resolve the conflicts in {path} first."));
+            cx.notify();
+            return;
+        }
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
         let amend = self.changes.amending.is_some();
@@ -499,10 +512,14 @@ impl MainWindow {
             .child(
                 self.card()
                     .size_full()
+                    .children(self.operation_panel(cx))
                     .child(header)
                     .child(if files.is_empty() { self.no_changes().into_any_element() } else { list.into_any_element() })
                     .children(self.stashed_changes_row(cx))
-                    .child(self.composer(cx)),
+                    .child(match self.operation_slot(cx) {
+                        Some(slot) => slot,
+                        None => self.composer(cx).into_any_element(),
+                    }),
             )
     }
 
@@ -563,9 +580,13 @@ impl MainWindow {
             );
         }
         row = row.child(div().flex_1().min_w(px(COUNTS_SPACING)));
-        if let Some((added, deleted)) = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied() {
+        let conflict = self.file_conflict(file);
+        if let Some(conflict) = &conflict {
+            row = row.child(self.conflict_status(conflict));
+        } else if let Some((added, deleted)) = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied() {
             row = row.child(self.row_count_pills(added, deleted));
         }
+        let conflict_entries = conflict.is_some().then(|| self.conflict_menu(file));
         row = if selected {
             row.bg(t.col(t.definition.selection))
         } else {
@@ -577,6 +598,10 @@ impl MainWindow {
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                 use crate::menu::{MenuAction, MenuEntry};
                 let full = this.path.join(menu_path.replace('/', "\\"));
+                if let Some(entries) = conflict_entries.clone() {
+                    this.open_menu(event.position, entries, cx);
+                    return;
+                }
                 let entries = vec![
                     MenuEntry::item("Discard Changes…", MenuAction::DiscardFiles(vec![menu_path.clone()])),
                     MenuEntry::item("Discard All Changes…", MenuAction::DiscardAll),
@@ -652,8 +677,15 @@ impl MainWindow {
 
         let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         let amending = self.changes.amending.is_some();
-        let enabled = (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing;
-        let lead = if amending {
+        let merging = self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Merge { .. })));
+        let enabled = if merging {
+            self.unresolved_file().is_none() && !summary.is_empty() && self.busy.is_none()
+        } else {
+            (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing
+        };
+        let lead = if merging {
+            if self.busy.as_deref() == Some("Committing merge") { "Committing Merge".to_string() } else { "Commit Merge".to_string() }
+        } else if amending {
             if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
         } else if self.changes.committing {
             "Committing".to_string()
@@ -670,11 +702,10 @@ impl MainWindow {
             .px(px(COMPOSER_PADDING))
             .pb(px(COMPOSER_PADDING))
             .pt(px(4.))
-            .children(self.last_commit_row(cx))
-            .children(self.amend_banner(cx))
+            .when(!merging, |c| c.children(self.last_commit_row(cx)).children(self.amend_banner(cx)))
             .child(card)
             .child(
-                self.pillow(lead, if amending { None } else { branch }, self.changes.committing, enabled)
+                self.pillow(lead, if amending || merging { None } else { branch }, self.changes.committing, enabled)
                     .id("commit")
                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
                     .on_mouse_down(
@@ -699,7 +730,7 @@ impl MainWindow {
 
     /// The Commit pillow: 44 high in the prominent fill on a lip a shade
     /// deeper, "Commit 3 Files to" and the branch's pill, and the shortcut.
-    fn pillow(&self, lead: String, branch: Option<String>, working: bool, enabled: bool) -> Div {
+    pub(crate) fn pillow(&self, lead: String, branch: Option<String>, working: bool, enabled: bool) -> Div {
         let t = self.theme;
         let d = &t.definition;
         let fill = t.c(d.palette.prominent);
@@ -769,10 +800,16 @@ impl MainWindow {
             .child(sans(div().flex_shrink_0(), &t, 15.0, 700).child(name.to_string()))
             .child(sans(div().min_w_0().truncate(), &t, 13.0, 400).text_color(t.col(t.definition.text3)).child(dir.to_string()))
             .child(div().flex_1())
-            .child(self.count_pills(counts.0, counts.1))
+            .child(match self.resolve_capsule(file, cx) {
+                Some(capsule) => capsule,
+                None => self.count_pills(counts.0, counts.1).into_any_element(),
+            })
             .child(icon(Icon::OpenExternally, 15., t.col(t.definition.text2)))
             .child(icon(Icon::More, 15., t.col(t.definition.text2)));
+        let path = file.path.clone();
+        let blocks = self.conflict_blocks(&path, cx);
         let body: AnyElement = match &self.changes.diff {
+            _ if blocks.is_some() => blocks.unwrap(),
             Some(Ok(diff)) if diff.is_binary => {
                 div().flex_1().flex().items_center().justify_center().text_color(t.col(t.definition.text2)).child("Binary File").into_any_element()
             }

@@ -67,6 +67,7 @@ pub struct MainWindow {
     pub(crate) busy: Option<String>,
     /// What the last operation needs to tell.
     pub(crate) notice: Option<crate::branches::Notice>,
+    pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
     pub(crate) menu: Option<crate::menu::ContextMenu>,
@@ -121,6 +122,7 @@ impl MainWindow {
             sheet: None,
             popover: None,
             menu: None,
+            conflicts: Default::default(),
             pending_message: None,
             store: crate::store::Store::load(),
         };
@@ -161,6 +163,7 @@ impl MainWindow {
                 self.select_commit(ix);
             }
         }
+        self.reconcile_conflicts();
         self.reconcile_changes();
     }
 
@@ -413,7 +416,12 @@ impl MainWindow {
             .shadow(card_shadow(t));
         let location = match snapshot {
             Some(s) => {
-                let branch = s.status.current_branch.clone().unwrap_or_else(|| "Detached HEAD".into());
+                // A rebase detaches HEAD: the branch being rebased is named.
+                let rebasing = match &s.in_progress {
+                    Some(espalier_git::InProgress::Rebase { branch, .. }) => branch.clone(),
+                    _ => None,
+                };
+                let branch = s.status.current_branch.clone().or(rebasing).unwrap_or_else(|| "Detached HEAD".into());
                 location
                     .child(repository.child(sans(div(), t, text_style::BODY, 700).child(s.name.clone())))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
@@ -594,6 +602,27 @@ impl MainWindow {
                 .rounded(px(t.definition.radii.row))
                 .when(!branch.is_current, |row| row.cursor_pointer().hover(|s| s.bg(t.col(t.definition.hover))))
                 .on_click(cx.listener(move |this, _, _, cx| this.request_switch(target.clone(), cx)))
+                .on_mouse_down(gpui::MouseButton::Right, {
+                    let name = branch.name.clone();
+                    let is_current = branch.is_current;
+                    let current = s.status.current_branch.clone();
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                        use crate::menu::{MenuAction, MenuEntry};
+                        let mut entries = Vec::new();
+                        match (&current, is_current) {
+                            (Some(current), false) => {
+                                entries.push(MenuEntry::item(format!("Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: false }));
+                                entries.push(MenuEntry::item(format!("Squash and Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: true }));
+                                entries.push(MenuEntry::item(format!("Rebase {current} onto {name}"), MenuAction::Rebase { branch: name.clone() }));
+                                entries.push(MenuEntry::Separator);
+                                entries.push(MenuEntry::item("Switch to Branch", MenuAction::SwitchBranch(name.clone())));
+                            }
+                            _ => {}
+                        }
+                        entries.push(MenuEntry::item("Copy Branch Name", MenuAction::Copy(name.clone())));
+                        this.open_menu(event.position, entries, cx);
+                    })
+                })
                 .h(px(32.))
                 .px(px(metrics::sidebar::ROW_INSET))
                 .flex()
