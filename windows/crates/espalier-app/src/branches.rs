@@ -1,0 +1,505 @@
+// Switching and creating branches, restoring stashed changes, and the
+// toolbar's sync button: the intents, which run git off the main thread,
+// and the sheets they ask with (DecisionSheet, the New Branch sheet, and
+// SheetScaffold's frame), drawn as a card over a scrim.
+
+use espalier_git::{
+    create_branch, describe_sync_error, fetch, pop_stash, pull, push, split_upstream, switch_branch, ChangesStrategy, ExecOptions, GitError,
+    SwitchOutcome, SyncAction,
+};
+use gpui::{div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, Window};
+
+use crate::style::{hsla, sans, ThemeExt};
+use crate::text_field::{FieldEvent, FieldLook, TextField};
+use crate::views::MainWindow;
+
+/// SheetScaffold's padding, and between its header, content and buttons.
+const SHEET_PADDING: f32 = 24.;
+const SHEET_SPACING: f32 = 20.;
+/// Between a sheet's title and message.
+const SHEET_TITLE_SPACING: f32 = 4.;
+/// Metrics.Sheet's widths.
+const SHEET_COMPACT_WIDTH: f32 = 420.;
+const SHEET_STANDARD_WIDTH: f32 = 520.;
+/// ChoiceList's rows.
+const CHOICE_SPACING: f32 = 6.;
+const CHOICE_H_PADDING: f32 = 12.;
+const CHOICE_V_PADDING: f32 = 9.;
+const CHOICE_MARK_SPACING: f32 = 10.;
+const CHOICE_DOT: f32 = 7.;
+const RADIO_SIZE: f32 = 18.;
+/// SoftBanner, which the Stashed Changes row is drawn as.
+const BANNER_MARK: f32 = 18.;
+const BANNER_SYMBOL: f32 = 14.;
+const BANNER_SPACING: f32 = 10.;
+const BANNER_LEADING: f32 = 9.;
+const BANNER_HEIGHT: f32 = 40.;
+const BANNER_TINT: (f32, f32) = (0.12, 0.2);
+const BANNER_HOVER_TINT: (f32, f32) = (0.18, 0.28);
+
+/// A sheet over the window.
+pub enum Sheet {
+    /// "Switch Branch": what to do with uncommitted changes.
+    SwitchBranch { target: String, current: String, choice: ChangesStrategy },
+    /// "New Branch": its name, and why the last try was refused.
+    NewBranch { name: Entity<TextField>, error: Option<String> },
+    /// "Restore Stashed Changes?"
+    RestoreStash { sha: String, branch: String },
+}
+
+/// A message under the toolbar after something failed or needs a word.
+#[derive(Clone, Debug)]
+pub struct Notice {
+    pub message: String,
+    pub is_error: bool,
+}
+
+impl MainWindow {
+    // MARK: Intents
+
+    /// Switches to the local branch `target`, asking first what to do with
+    /// uncommitted changes.
+    pub(crate) fn request_switch(&mut self, target: String, cx: &mut Context<Self>) {
+        let Ok(snapshot) = &self.snapshot else { return };
+        if self.busy.is_some() || snapshot.status.current_branch.as_deref() == Some(target.as_str()) {
+            return;
+        }
+        match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
+            (Some(current), false) => {
+                self.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
+                cx.notify();
+            }
+            _ => self.run_switch(target, ChangesStrategy::LeaveOnCurrent, cx),
+        }
+    }
+
+    fn run_switch(&mut self, target: String, strategy: ChangesStrategy, cx: &mut Context<Self>) {
+        let label = format!("Switching to {target}");
+        let target_for_notice = target.clone();
+        self.run(label, cx, move |rt, path, opts| switch_branch(rt, path, &target, strategy, opts), move |this, result| match result {
+            Ok(SwitchOutcome::Switched) => {
+                this.changes.inclusion.clear();
+            }
+            Ok(SwitchOutcome::SwitchedWithConflicts) => {
+                this.notice = Some(Notice {
+                    message: format!(
+                        "Your changes conflicted with {target_for_notice}. They're in the files with conflict markers, and still stashed."
+                    ),
+                    is_error: true,
+                });
+            }
+            Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+        });
+    }
+
+    /// Opens the New Branch sheet.
+    pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy.is_some() || self.snapshot.is_err() {
+            return;
+        }
+        let t = self.theme;
+        let d = &t.definition;
+        let look = FieldLook {
+            font: gpui::Font { family: d.fonts.text_family.into(), weight: gpui::FontWeight(400.), ..gpui::font(d.fonts.text_family) },
+            size: px(13.0 * d.fonts.text_scale),
+            line_height: px(18.),
+            color: t.col(d.text),
+            placeholder: t.col(d.text3),
+            caret: t.col(d.palette.accent),
+            selection: t.col(d.palette.accent.at_alpha(d.text_selection_alpha.0, d.text_selection_alpha.1)),
+        };
+        let name = cx.new(|cx| TextField::new(cx, "Branch name", false, look));
+        cx.subscribe(&name, |this, _, event, cx| match event {
+            FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
+            FieldEvent::Changed => {
+                if let Some(Sheet::NewBranch { error, .. }) = &mut this.sheet {
+                    *error = None;
+                }
+                cx.notify();
+            }
+        })
+        .detach();
+        let handle = name.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        self.sheet = Some(Sheet::NewBranch { name, error: None });
+        cx.notify();
+    }
+
+    /// Asks to restore the changes stashed on the current branch.
+    pub(crate) fn request_restore_stash(&mut self, cx: &mut Context<Self>) {
+        let Ok(snapshot) = &self.snapshot else { return };
+        let (Some(entry), Some(branch)) = (snapshot.current_stash.clone(), snapshot.status.current_branch.clone()) else { return };
+        if self.busy.is_none() {
+            self.sheet = Some(Sheet::RestoreStash { sha: entry.sha, branch });
+            cx.notify();
+        }
+    }
+
+    /// The sheet's default button.
+    pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
+        match self.sheet.take() {
+            Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
+            Some(Sheet::NewBranch { name, error }) => {
+                let text = name.read(cx).text().trim().to_string();
+                let Some(runtime) = self.runtime.clone() else { return };
+                // Checked here first, so a refused name keeps the sheet open.
+                if let Err(message) = espalier_git::check_branch_name(&runtime, &self.path, &text, &ExecOptions::default()) {
+                    let _ = error;
+                    self.sheet = Some(Sheet::NewBranch { name, error: Some(message) });
+                    cx.notify();
+                    return;
+                }
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| create_branch(rt, path, &text, opts), |this, result| {
+                    if let Err(error) = result {
+                        this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                    }
+                });
+            }
+            Some(Sheet::RestoreStash { sha, branch }) => {
+                self.run(format!("Restoring changes on {branch}"), cx, move |rt, path, opts| pop_stash(rt, path, &sha, opts), |this, result| {
+                    match result {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            this.notice = Some(Notice {
+                                message: "The stashed changes conflicted. They're in the files with conflict markers, and still stashed.".into(),
+                                is_error: true,
+                            })
+                        }
+                        Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+                    }
+                });
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
+        self.sheet = None;
+        cx.notify();
+    }
+
+    /// What the sync button does now.
+    pub(crate) fn sync_action(&self) -> Option<SyncAction> {
+        let snapshot = self.snapshot.as_ref().ok()?;
+        Some(SyncAction::for_status(&snapshot.status, &snapshot.remotes))
+    }
+
+    /// Runs the sync button's action.
+    pub(crate) fn run_sync(&mut self, cx: &mut Context<Self>) {
+        let (Some(action), Ok(snapshot)) = (self.sync_action(), &self.snapshot) else { return };
+        let branch = snapshot.status.current_branch.clone().unwrap_or_default();
+        let upstream = snapshot.status.current_upstream_branch.clone();
+        let remotes = snapshot.remotes.clone();
+        let split = move || upstream.as_deref().map(|u| split_upstream(u, &remotes));
+        let (label, job): (String, Box<dyn FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<(), GitError> + Send>) =
+            match action {
+                SyncAction::NoRemote | SyncAction::DetachedHead => return,
+                SyncAction::PublishBranch { remote } => {
+                    (format!("Publishing {branch}"), Box::new(move |rt, path, opts| push(rt, path, &remote, &branch, None, opts)))
+                }
+                SyncAction::Push { remote, .. } => {
+                    let (name, remote_branch) = split().unwrap_or((remote.clone(), branch.clone()));
+                    (format!("Pushing {remote}"), Box::new(move |rt, path, opts| push(rt, path, &name, &branch, Some(&remote_branch), opts)))
+                }
+                SyncAction::Pull { remote, .. } => {
+                    let name = split().map(|(r, _)| r).unwrap_or(remote.clone());
+                    (format!("Pulling {remote}"), Box::new(move |rt, path, opts| pull(rt, path, &name, opts)))
+                }
+                SyncAction::Fetch { remote } => {
+                    let name = split().map(|(r, _)| r).unwrap_or(remote.clone());
+                    (format!("Fetching {remote}"), Box::new(move |rt, path, opts| fetch(rt, path, &name, opts)))
+                }
+            };
+        self.run(label, cx, job, |this, result| {
+            if let Err(error) = result {
+                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+            }
+        });
+    }
+
+    /// Runs `job` with git off the main thread, showing `label` meanwhile,
+    /// then hands its result to `done` and reads the repository again.
+    fn run<T: Send + 'static>(
+        &mut self,
+        label: String,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<T, GitError> + Send + 'static,
+        done: impl FnOnce(&mut Self, Result<T, GitError>) + 'static,
+    ) {
+        let Some(runtime) = self.runtime.clone() else { return };
+        if self.busy.is_some() {
+            return;
+        }
+        let path = self.path.clone();
+        self.busy = Some(label);
+        self.notice = None;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move { job(&runtime, &path, &ExecOptions::default()) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.busy = None;
+                done(this, result);
+                this.reload();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    // MARK: Drawing
+
+    /// The Stashed Changes row under the files (StashedChangesRow's card).
+    pub(crate) fn stashed_changes_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let snapshot = self.snapshot.as_ref().ok()?;
+        snapshot.current_stash.as_ref()?;
+        let t = self.theme;
+        let d = &t.definition;
+        // The Stashes place's grape (PlaceIdentity.stashes).
+        let color = espalier_theme::Dynamic::fixed(0x9061D6, 0x7D52C2);
+        let tint = |(l, dk): (f32, f32)| hsla(t.c(color.at_alpha(l, dk)));
+        let mut row = div()
+            .id("stashed-changes")
+            .mx(px(8.))
+            .mb(px(8.))
+            .h(px(BANNER_HEIGHT))
+            .pl(px(BANNER_LEADING))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(BANNER_SPACING))
+            .rounded(px(d.radii.card))
+            .bg(tint(BANNER_TINT))
+            .hover(move |s| s.bg(tint(BANNER_HOVER_TINT)))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, _, cx| this.request_restore_stash(cx)))
+            .child(
+                div()
+                    .w(px(BANNER_MARK))
+                    .flex()
+                    .justify_center()
+                    .child(crate::icons::icon(crate::icons::Icon::Stashes, BANNER_SYMBOL, t.col(d.text2))),
+            )
+            .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 600).child("Stashed Changes"));
+        row = row.child(crate::icons::icon(crate::icons::Icon::ChevronRight, 10., t.col(d.text3)));
+        Some(row.into_any_element())
+    }
+
+    /// The notice under the toolbar, or the running operation's label.
+    pub(crate) fn notice_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = self.theme;
+        let d = &t.definition;
+        let notice = self.notice.as_ref()?;
+        let color = if notice.is_error { d.delete } else { d.palette.accent };
+        Some(
+            div()
+                .id("notice")
+                .mx(px(crate::views::AFTER_SIDEBAR))
+                .mb(px(8.))
+                .min_h(px(BANNER_HEIGHT))
+                .px(px(14.))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(BANNER_SPACING))
+                .rounded(px(d.radii.card))
+                .bg(hsla(t.c(color.at_alpha(BANNER_TINT.0, BANNER_TINT.1))))
+                .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(notice.message.clone()))
+                .child(
+                    div()
+                        .id("dismiss-notice")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.notice = None;
+                            cx.notify();
+                        }))
+                        .child(crate::icons::icon(crate::icons::Icon::Close, 13., t.col(d.text2))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The open sheet, over a scrim that covers the window.
+    pub(crate) fn sheet_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let sheet = self.sheet.as_ref()?;
+        let t = self.theme;
+        let d = &t.definition;
+        let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
+            Sheet::SwitchBranch { target, current, choice } => {
+                let choices = [
+                    (ChangesStrategy::LeaveOnCurrent, format!("Leave my changes on {current}"), "Your changes are stashed on this branch, ready for when you come back."),
+                    (ChangesStrategy::Bring, format!("Bring my changes to {target}"), "Your changes come with you to the other branch."),
+                ];
+                let mut list = div().flex().flex_col().gap(px(CHOICE_SPACING));
+                for (strategy, title, description) in choices {
+                    list = list.child(self.choice_row(strategy, title, description, *choice == strategy, cx));
+                }
+                (
+                    "Switch Branch".into(),
+                    Some("You have changes on this branch. What would you like to do with them?".into()),
+                    SHEET_STANDARD_WIDTH,
+                    "Switch Branch".into(),
+                    Some(list),
+                )
+            }
+            Sheet::NewBranch { name, error } => {
+                let field = div()
+                    .h(px(28.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(d.radii.small))
+                    .bg(t.col(d.quiet))
+                    .border_1()
+                    .border_color(t.col(if error.is_some() { d.delete } else { d.line2 }))
+                    .child(div().flex_1().child(name.clone()));
+                let mut content = div().flex().flex_col().gap(px(6.)).child(field);
+                if let Some(error) = error {
+                    content = content.child(sans(div(), &t, 12.0, 500).text_color(t.col(d.delete)).child(error.clone()));
+                }
+                let base = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
+                ("New Branch".into(), Some(format!("The branch starts from {base}, and your changes come with you.")), SHEET_COMPACT_WIDTH, "Create Branch".into(), Some(content))
+            }
+            Sheet::RestoreStash { branch, .. } => (
+                "Restore Stashed Changes?".into(),
+                Some(format!("The changes stashed on {branch} come back to your working directory, and the stash is removed.")),
+                SHEET_COMPACT_WIDTH,
+                "Restore".into(),
+                None,
+            ),
+        };
+
+        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, 17.0, 600).text_color(t.col(d.text)).child(title));
+        if let Some(message) = message {
+            header = header.child(sans(div(), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(message));
+        }
+        let buttons = div()
+            .pt(px(4.))
+            .flex()
+            .justify_end()
+            .gap(px(8.))
+            .child(self.sheet_button("cancel-sheet", "Cancel".into(), false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx))))
+            .child(self.sheet_button("confirm-sheet", confirm, true, cx.listener(|this, _, _, cx| this.confirm_sheet(cx))));
+        let card = div()
+            .id("sheet")
+            .w(px(width))
+            .p(px(SHEET_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(SHEET_SPACING))
+            .rounded(px(d.radii.card))
+            .bg(t.col(d.background))
+            .shadow(crate::style::card_shadow(&t))
+            // Clicks on the card stay on it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(header)
+            .children(content)
+            .child(buttons);
+        Some(
+            div()
+                .id("scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px(72.))
+                .bg(t.col(d.scrim))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// A ChoiceList row: the radio mark, the title, and its description.
+    fn choice_row(&self, strategy: ChangesStrategy, title: String, description: &'static str, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let d = &t.definition;
+        let mark = if selected {
+            div()
+                .size(px(RADIO_SIZE))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(t.col(d.palette.accent))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(CHOICE_DOT)).rounded_full().bg(t.col(d.palette.prominent_text)))
+        } else {
+            div().size(px(RADIO_SIZE)).flex_shrink_0().rounded_full().bg(t.col(d.background)).border(px(1.5)).border_color(t.col(d.line2))
+        };
+        let accent_border = hsla(t.c(d.palette.accent).with_alpha(0.35));
+        div()
+            .id(if strategy == ChangesStrategy::Bring { "choice-bring" } else { "choice-leave" })
+            .px(px(CHOICE_H_PADDING))
+            .py(px(CHOICE_V_PADDING))
+            .flex()
+            .items_start()
+            .gap(px(CHOICE_MARK_SPACING))
+            .rounded(px(d.radii.row))
+            .border_1()
+            .when(selected, |row| row.bg(t.col(d.selection)).border_color(accent_border))
+            .when(!selected, |row| row.border_color(t.col(d.line)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.sheet {
+                    *choice = strategy;
+                }
+                cx.notify();
+            }))
+            .child(mark)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(div(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(title))
+                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description)),
+            )
+    }
+
+    /// A sheet's button: the default one in the prominent fill on its lip.
+    fn sheet_button(
+        &self,
+        id: &'static str,
+        label: String,
+        default: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let d = &t.definition;
+        let button = div().id(id).h(px(28.)).px(px(14.)).flex().items_center().rounded_full().cursor_pointer().on_click(on_click);
+        if default {
+            let lip = t.c(d.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
+            sans(button, &t, espalier_theme::text_style::BODY, d.prominent_button_weight)
+                .bg(t.col(d.palette.prominent))
+                .border_b(px(d.control_lip))
+                .border_color(hsla(lip))
+                .text_color(t.col(d.palette.prominent_text))
+                .child(label)
+        } else {
+            sans(button, &t, espalier_theme::text_style::BODY, 500)
+                .bg(t.col(d.quiet_control))
+                .shadow(crate::style::card_shadow(&t))
+                .text_color(t.col(d.text))
+                .child(label)
+        }
+    }
+}
+
+/// What the user is told when switching or creating a branch fails.
+fn describe_branch_error(error: &GitError) -> String {
+    match error {
+        GitError::Failed { stderr, .. } if stderr.contains("would be overwritten") => {
+            "Your changes would be overwritten. Commit them, or leave them on this branch.".into()
+        }
+        GitError::Failed { stderr, .. } => {
+            let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Git failed.");
+            last.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string()
+        }
+        GitError::Parse(message) => message.clone(),
+        other => other.to_string(),
+    }
+}

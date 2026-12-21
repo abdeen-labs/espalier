@@ -1,0 +1,312 @@
+// Switches branches, stashes, fetches, pulls and pushes in throwaway
+// repositories with the bundled git: a bare repository stands in for the
+// remote, reached by its path.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use espalier_git::{
+    check_branch_name, create_branch, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, push, switch_branch,
+    ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
+};
+
+/// A hermetic environment: no inherited global config, a fixed author.
+struct Env {
+    rt: GitRuntime,
+    opts: ExecOptions,
+    _home: tempfile::TempDir,
+}
+
+impl Env {
+    fn new() -> Self {
+        let rt = GitRuntime::locate().expect("run windows/scripts/fetch-git.ps1 first");
+        let home = tempfile::tempdir().unwrap();
+        let mut opts = ExecOptions::default();
+        for (k, v) in [
+            ("HOME", home.path().to_str().unwrap()),
+            ("GIT_CONFIG_GLOBAL", home.path().join(".gitconfig").to_str().unwrap()),
+            ("GIT_AUTHOR_NAME", "Joe Bloggs"),
+            ("GIT_AUTHOR_EMAIL", "joe.bloggs@somewhere.com"),
+            ("GIT_COMMITTER_NAME", "Joe Bloggs"),
+            ("GIT_COMMITTER_EMAIL", "joe.bloggs@somewhere.com"),
+        ] {
+            opts.env.insert(k.into(), Some(v.into()));
+        }
+        Self { rt, opts, _home: home }
+    }
+
+    fn git(&self, cwd: &Path, args: &[&str]) -> String {
+        self.rt.git(args, cwd, "test", &self.opts).unwrap().stdout_text()
+    }
+}
+
+struct Repo<'a> {
+    env: &'a Env,
+    dir: tempfile::TempDir,
+}
+
+impl<'a> Repo<'a> {
+    /// A repository on `main` with one commit of `a.txt`.
+    fn new(env: &'a Env) -> Self {
+        let repo = Self { env, dir: tempfile::tempdir().unwrap() };
+        repo.git(&["init", "-b", "main"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
+        repo.write("a.txt", "one\ntwo\nthree\n");
+        repo.commit_all("First");
+        repo
+    }
+
+    /// A clone of `remote`.
+    fn clone_of(env: &'a Env, remote: &Path) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // Without the bundled git's autocrlf, so files check out as committed.
+        env.git(dir.path(), &["clone", "-q", "-c", "core.autocrlf=false", remote.to_str().unwrap(), "."]);
+        Self { env, dir }
+    }
+
+    fn path(&self) -> &Path {
+        self.dir.path()
+    }
+    fn git(&self, args: &[&str]) -> String {
+        self.env.git(self.path(), args)
+    }
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.path().join(name), text).unwrap();
+    }
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.path().join(name)).unwrap()
+    }
+    fn commit_all(&self, message: &str) {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-q", "-m", message]);
+    }
+    fn status(&self) -> StatusResult {
+        get_status(&self.env.rt, self.path(), true).unwrap().unwrap()
+    }
+    fn branch(&self) -> Option<String> {
+        self.status().current_branch
+    }
+    fn changed(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.status().files.into_iter().map(|f| f.path).collect();
+        paths.sort();
+        paths
+    }
+    fn head(&self, reference: &str) -> String {
+        self.git(&["rev-parse", reference]).trim().to_string()
+    }
+    fn switch(&self, target: &str, strategy: ChangesStrategy) -> SwitchOutcome {
+        switch_branch(&self.env.rt, self.path(), target, strategy, &self.env.opts).unwrap()
+    }
+}
+
+/// A bare repository holding `source`'s `main`.
+fn remote_from(source: &Repo) -> tempfile::TempDir {
+    let bare = tempfile::tempdir().unwrap();
+    source.env.git(bare.path(), &["init", "-q", "--bare", "-b", "main"]);
+    source.git(&["push", "-q", bare.path().to_str().unwrap(), "main"]);
+    bare
+}
+
+fn path_of(dir: &tempfile::TempDir) -> PathBuf {
+    dir.path().to_path_buf()
+}
+
+#[test]
+fn switches_with_no_changes() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["branch", "other"]);
+    assert_eq!(repo.switch("other", ChangesStrategy::LeaveOnCurrent), SwitchOutcome::Switched);
+    assert_eq!(repo.branch().as_deref(), Some("other"));
+    assert!(get_stashes(&env.rt, repo.path(), &env.opts).unwrap().is_empty());
+}
+
+#[test]
+fn leaves_changes_on_the_branch_and_restores_them() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["branch", "other"]);
+    repo.write("a.txt", "one\nTWO\nthree\n");
+    repo.write("new.txt", "brand new\n");
+
+    repo.switch("other", ChangesStrategy::LeaveOnCurrent);
+    assert_eq!(repo.branch().as_deref(), Some("other"));
+    assert!(repo.changed().is_empty(), "the changes stay behind");
+    assert!(!repo.path().join("new.txt").exists(), "the untracked file is stashed too");
+
+    // Back on main, the entry is there to restore.
+    repo.switch("main", ChangesStrategy::LeaveOnCurrent);
+    let entry = last_stash_for_branch(&env.rt, repo.path(), "main", &env.opts).unwrap().expect("a stash for main");
+    assert!(pop_stash(&env.rt, repo.path(), &entry.sha, &env.opts).unwrap());
+    assert_eq!(repo.read("a.txt"), "one\nTWO\nthree\n");
+    assert_eq!(repo.read("new.txt"), "brand new\n");
+    assert!(get_stashes(&env.rt, repo.path(), &env.opts).unwrap().is_empty(), "restoring drops the entry");
+}
+
+#[test]
+fn brings_changes_git_can_carry() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["branch", "other"]);
+    repo.write("a.txt", "one\nTWO\nthree\n");
+    repo.write("new.txt", "brand new\n");
+
+    assert_eq!(repo.switch("other", ChangesStrategy::Bring), SwitchOutcome::Switched);
+    assert_eq!(repo.branch().as_deref(), Some("other"));
+    assert_eq!(repo.changed(), vec!["a.txt", "new.txt"]);
+    assert!(get_stashes(&env.rt, repo.path(), &env.opts).unwrap().is_empty());
+}
+
+#[test]
+fn brings_changes_through_a_stash_when_the_branch_changed_the_file() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["checkout", "-q", "-b", "other"]);
+    repo.write("a.txt", "one\ntwo\nthree\nfour\n");
+    repo.commit_all("Add four");
+    repo.git(&["checkout", "-q", "main"]);
+    // A change git won't carry over as is (the file differs on other), but
+    // one that applies cleanly on other's version.
+    repo.write("a.txt", "ONE\ntwo\nthree\n");
+
+    assert_eq!(repo.switch("other", ChangesStrategy::Bring), SwitchOutcome::Switched);
+    assert_eq!(repo.branch().as_deref(), Some("other"));
+    assert_eq!(repo.read("a.txt"), "ONE\ntwo\nthree\nfour\n");
+    assert!(get_stashes(&env.rt, repo.path(), &env.opts).unwrap().is_empty(), "the stash is dropped once applied");
+}
+
+#[test]
+fn keeps_the_stash_when_brought_changes_conflict() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["checkout", "-q", "-b", "other"]);
+    repo.write("a.txt", "one\nOTHER\nthree\n");
+    repo.commit_all("Change two on other");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("a.txt", "one\nMINE\nthree\n");
+
+    assert_eq!(repo.switch("other", ChangesStrategy::Bring), SwitchOutcome::SwitchedWithConflicts);
+    assert_eq!(repo.branch().as_deref(), Some("other"));
+    assert!(repo.read("a.txt").contains("MINE"), "the change is in the file, with conflict markers");
+    let entry = last_stash_for_branch(&env.rt, repo.path(), "other", &env.opts).unwrap();
+    assert!(entry.is_some(), "the entry holding the change is kept, so nothing is lost");
+}
+
+#[test]
+fn leaves_changes_on_an_unborn_branch_alone_when_bringing() {
+    let env = Env::new();
+    let dir = tempfile::tempdir().unwrap();
+    env.git(dir.path(), &["init", "-q", "-b", "main"]);
+    fs::write(dir.path().join("x.txt"), "x\n").unwrap();
+    let error = switch_branch(&env.rt, dir.path(), "nowhere", ChangesStrategy::Bring, &env.opts);
+    assert!(error.is_err(), "there's no branch to switch to");
+    assert!(dir.path().join("x.txt").exists(), "and the file is untouched");
+}
+
+#[test]
+fn creates_branches_and_checks_names() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.write("a.txt", "changed\n");
+    create_branch(&env.rt, repo.path(), "feature/one", &env.opts).unwrap();
+    assert_eq!(repo.branch().as_deref(), Some("feature/one"));
+    assert_eq!(repo.changed(), vec!["a.txt"], "changes stay on the new branch");
+
+    for bad in ["", "  ", "-x", "a..b", "has space", "x[1]", "ends.lock", "feature/one"] {
+        assert!(check_branch_name(&env.rt, repo.path(), bad, &env.opts).is_err(), "{bad:?} is refused");
+    }
+    assert!(check_branch_name(&env.rt, repo.path(), "café/ünïcode", &env.opts).is_ok());
+    assert!(create_branch(&env.rt, repo.path(), "-x", &env.opts).is_err());
+}
+
+#[test]
+fn creates_a_branch_on_an_unborn_repository() {
+    let env = Env::new();
+    let dir = tempfile::tempdir().unwrap();
+    env.git(dir.path(), &["init", "-q", "-b", "main"]);
+    create_branch(&env.rt, dir.path(), "start", &env.opts).unwrap();
+    let status = get_status(&env.rt, dir.path(), true).unwrap().unwrap();
+    assert_eq!(status.current_branch.as_deref(), Some("start"));
+}
+
+#[test]
+fn publishes_pushes_fetches_and_pulls() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let remote = remote_from(&source);
+    let mine = Repo::clone_of(&env, &path_of(&remote));
+    let theirs = Repo::clone_of(&env, &path_of(&remote));
+    let remotes = get_remotes(&env.rt, mine.path(), &env.opts).unwrap();
+    assert_eq!(remotes, vec!["origin"]);
+
+    // Publishing a new branch makes it track the remote's.
+    mine.git(&["checkout", "-q", "-b", "topic"]);
+    assert_eq!(SyncAction::for_status(&mine.status(), &remotes), SyncAction::PublishBranch { remote: "origin".into() });
+    push(&env.rt, mine.path(), "origin", "topic", None, &env.opts).unwrap();
+    assert_eq!(mine.status().current_upstream_branch.as_deref(), Some("origin/topic"));
+
+    // A commit to push.
+    mine.git(&["checkout", "-q", "main"]);
+    mine.write("b.txt", "b\n");
+    mine.commit_all("Add b");
+    assert_eq!(SyncAction::for_status(&mine.status(), &remotes), SyncAction::Push { remote: "origin".into(), ahead: 1 });
+    push(&env.rt, mine.path(), "origin", "main", Some("main"), &env.opts).unwrap();
+    assert_eq!(SyncAction::for_status(&mine.status(), &remotes), SyncAction::Fetch { remote: "origin".into() });
+
+    // Their clone fetches it, and pulls fast-forward.
+    fetch(&env.rt, theirs.path(), "origin", &env.opts).unwrap();
+    assert_eq!(
+        SyncAction::for_status(&theirs.status(), &remotes),
+        SyncAction::Pull { remote: "origin".into(), ahead: 0, behind: 1 }
+    );
+    pull(&env.rt, theirs.path(), "origin", &env.opts).unwrap();
+    assert_eq!(theirs.head("HEAD"), mine.head("HEAD"));
+
+    // Diverged: a pull merges.
+    theirs.write("c.txt", "c\n");
+    theirs.commit_all("Add c");
+    push(&env.rt, theirs.path(), "origin", "main", Some("main"), &env.opts).unwrap();
+    mine.write("d.txt", "d\n");
+    mine.commit_all("Add d");
+    let rejected = push(&env.rt, mine.path(), "origin", "main", Some("main"), &env.opts).unwrap_err();
+    assert_eq!(espalier_git::describe_sync_error(&rejected), "The remote has commits you don't have. Pull first, then push.");
+    pull(&env.rt, mine.path(), "origin", &env.opts).unwrap();
+    assert!(mine.path().join("c.txt").exists() && mine.path().join("d.txt").exists());
+    assert_eq!(mine.git(&["rev-list", "--parents", "-n", "1", "HEAD"]).split_whitespace().count(), 3, "a merge commit");
+    push(&env.rt, mine.path(), "origin", "main", Some("main"), &env.opts).unwrap();
+
+    // Fetching prunes a branch the remote no longer has.
+    theirs.git(&["push", "-q", "origin", "--delete", "topic"]);
+    fetch(&env.rt, mine.path(), "origin", &env.opts).unwrap();
+    assert!(mine.git(&["branch", "-r"]).lines().all(|l| !l.contains("origin/topic")));
+}
+
+#[test]
+fn a_pull_that_conflicts_says_so_and_loses_nothing() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let remote = remote_from(&source);
+    let mine = Repo::clone_of(&env, &path_of(&remote));
+    let theirs = Repo::clone_of(&env, &path_of(&remote));
+    theirs.write("a.txt", "one\nTHEIRS\nthree\n");
+    theirs.commit_all("Theirs");
+    push(&env.rt, theirs.path(), "origin", "main", Some("main"), &env.opts).unwrap();
+    mine.write("a.txt", "one\nMINE\nthree\n");
+    mine.commit_all("Mine");
+    let mine_head = mine.head("HEAD");
+
+    let error = pull(&env.rt, mine.path(), "origin", &env.opts).unwrap_err();
+    assert_eq!(espalier_git::describe_sync_error(&error), "The pull stopped on conflicts. Resolve them in the files, then commit.");
+    assert_eq!(mine.head("HEAD"), mine_head, "the commit is untouched");
+    assert!(mine.read("a.txt").contains("MINE") && mine.read("a.txt").contains("THEIRS"));
+}
+
+#[test]
+fn a_bad_remote_is_described() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    let missing = repo.path().join("no-such-remote");
+    repo.git(&["remote", "add", "origin", missing.to_str().unwrap()]);
+    let error = fetch(&env.rt, repo.path(), "origin", &env.opts).unwrap_err();
+    assert_eq!(espalier_git::describe_sync_error(&error), "The remote repository wasn't found.");
+}

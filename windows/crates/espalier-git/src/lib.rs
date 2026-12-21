@@ -1,16 +1,20 @@
 //! Espalier's git layer for Windows: runs the bundled git (dugite-native)
 //! and parses its output. Ported from the Mac app's GitKit.
 
+pub mod branching;
 pub mod changes;
 pub mod log;
 pub mod runner;
 pub mod status;
+pub mod sync;
 pub mod working;
 
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, WorkingDirectoryFile};
+pub use branching::{check_branch_name, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
+pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
 pub use working::{create_commit, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
 /// Why a git call failed.

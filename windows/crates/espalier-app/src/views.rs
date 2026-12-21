@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use espalier_git::{get_changed_files, get_commit_diff, Changeset, Commit, FileDiff, GitRuntime};
+use espalier_git::{get_changed_files, SyncAction, get_commit_diff, Changeset, Commit, FileDiff, GitRuntime};
 use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Div, FocusHandle, SharedString, Window,
@@ -63,6 +63,11 @@ pub struct MainWindow {
     pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
     pub(crate) selected_file: Option<usize>,
     pub(crate) diff: Option<Result<Rc<FileDiff>, String>>,
+    /// The branch or sync operation running, as the toolbar names it.
+    pub(crate) busy: Option<String>,
+    /// What the last operation needs to tell.
+    pub(crate) notice: Option<crate::branches::Notice>,
+    pub(crate) sheet: Option<crate::branches::Sheet>,
 }
 
 impl MainWindow {
@@ -97,6 +102,9 @@ impl MainWindow {
             changeset: None,
             selected_file: None,
             diff: None,
+            busy: None,
+            notice: None,
+            sheet: None,
         };
         if window.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
             window.select_commit(0);
@@ -178,7 +186,7 @@ impl Render for MainWindow {
             Ok(s) => s.clone(),
             Err(message) => {
                 return root
-                    .child(self.toolbar(None))
+                    .child(self.toolbar(None, cx))
                     .child(div().flex_1().flex().items_center().justify_center().child(message.clone()));
             }
         };
@@ -196,8 +204,13 @@ impl Render for MainWindow {
                         .child(self.history_card(&snapshot, cx))
                         .child(self.detail_card(&snapshot, cx)),
         };
-        root.child(self.toolbar(Some(&snapshot)))
+        let notice = self.notice_bar(cx);
+        let sheet = self.sheet_layer(cx);
+        root.relative()
+            .child(self.toolbar(Some(&snapshot), cx))
+            .children(notice)
             .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
+            .children(sheet)
     }
 }
 
@@ -302,7 +315,7 @@ impl MainWindow {
         sans(el, t, size * scale / t.definition.fonts.text_scale, 500)
     }
 
-    fn toolbar(&self, snapshot: Option<&RepoSnapshot>) -> Div {
+    fn toolbar(&self, snapshot: Option<&RepoSnapshot>, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let mut bar = div()
             .h(px(metrics::toolbar::HEIGHT))
@@ -346,7 +359,7 @@ impl MainWindow {
 
         bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
 
-        if let Some(s) = snapshot {
+        if snapshot.is_some() {
             let search = div()
                 .w(px(metrics::toolbar::SEARCH_WIDTH))
                 .h(px(metrics::control::TOOLBAR))
@@ -360,17 +373,22 @@ impl MainWindow {
                 .text_color(t.col(t.definition.text3))
                 .child(icon(Icon::Search, 14., t.col(t.definition.text3)))
                 .child("Search Commits");
-            let ahead = s.status.ahead_behind.map(|(a, _)| a).unwrap_or(0);
-            let (glyph, label, count) = match (&s.status.current_upstream_branch, ahead) {
-                (None, _) => (Icon::ArrowUp, "Publish Branch".to_string(), None),
-                (Some(up), n) if n > 0 => {
-                    (Icon::ArrowUp, format!("Push {}", up.split('/').next().unwrap_or("origin")), Some(n))
+            // The sync button (SyncAction): what it does now, or what's running.
+            let action = self.sync_action();
+            let (glyph, label, counts) = match (&self.busy, &action) {
+                (Some(busy), _) => (Icon::Fetch, format!("{busy}…"), (0, 0)),
+                (None, Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead | SyncAction::NoRemote) | None) => {
+                    (Icon::ArrowUp, "Publish Branch".to_string(), (0, 0))
                 }
-                (Some(up), _) => (Icon::Fetch, format!("Fetch {}", up.split('/').next().unwrap_or("origin")), None),
+                (None, Some(SyncAction::Push { remote, ahead })) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
+                (None, Some(SyncAction::Pull { remote, ahead, behind })) => (Icon::ArrowDown, format!("Pull {remote}"), (*ahead, *behind)),
+                (None, Some(SyncAction::Fetch { remote })) => (Icon::Fetch, format!("Fetch {remote}"), (0, 0)),
             };
+            let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead | SyncAction::NoRemote) | None);
             // The prominent capsule standing on its lip.
             let lip = t.c(t.definition.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
             let mut push = div()
+                .id("sync")
                 .h(px(metrics::control::TOOLBAR))
                 .px(px(16.))
                 .flex()
@@ -381,16 +399,22 @@ impl MainWindow {
                 .border_b(px(t.definition.control_lip))
                 .border_color(hsla(lip))
                 .text_color(t.col(t.definition.palette.prominent_text))
+                .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
+                .when(!enabled && self.busy.is_none(), |b| b.opacity(0.45))
                 .child(icon(glyph, 15., t.col(t.definition.palette.prominent_text)))
                 .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
-            if let Some(n) = count {
-                push = push.child(
-                    mono(div(), t, 11.0, 600)
-                        .px(px(6.))
-                        .rounded_full()
-                        .bg(hsla(t.c(t.definition.palette.prominent_text).with_alpha(0.22)))
-                        .child(format!("↑{n}")),
-                );
+            let count_pill = |text: String| {
+                mono(div(), t, 11.0, 600)
+                    .px(px(6.))
+                    .rounded_full()
+                    .bg(hsla(t.c(t.definition.palette.prominent_text).with_alpha(0.22)))
+                    .child(text)
+            };
+            if counts.0 > 0 {
+                push = push.child(count_pill(format!("↑{}", counts.0)));
+            }
+            if counts.1 > 0 {
+                push = push.child(count_pill(format!("↓{}", counts.1)));
             }
             bar = bar
                 .child(search)
@@ -483,12 +507,23 @@ impl MainWindow {
                 this.place = Place::History;
                 cx.notify();
             })))
-            .child(section("Branches", None, true, true));
+            .child(section("Branches", None, true, false).child(div().flex_1()).child(
+                div()
+                    .id("new-branch")
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_branch(window, cx)))
+                    .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
+            ));
 
         for branch in &s.branches {
             let dot_color = s.branch_color(&branch.name).unwrap_or(t.definition.trunk());
+            let target = branch.name.clone();
             let mut row = div()
+                .id(SharedString::from(format!("branch:{}", branch.name)))
                 .mx(px(WINDOW_EDGE - 2.))
+                .rounded(px(t.definition.radii.row))
+                .when(!branch.is_current, |row| row.cursor_pointer().hover(|s| s.bg(t.col(t.definition.hover))))
+                .on_click(cx.listener(move |this, _, _, cx| this.request_switch(target.clone(), cx)))
                 .h(px(32.))
                 .px(px(metrics::sidebar::ROW_INSET))
                 .flex()

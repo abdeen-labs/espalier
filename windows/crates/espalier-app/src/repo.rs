@@ -65,6 +65,10 @@ pub struct RepoSnapshot {
     pub line_counts: HashMap<String, (u32, u32)>,
     /// Who commits here: git's author name and email.
     pub author: Option<(String, String)>,
+    /// The remotes, `origin` first.
+    pub remotes: Vec<String>,
+    /// The newest changes the app stashed on the current branch.
+    pub current_stash: Option<espalier_git::StashEntry>,
 }
 
 /// How many commits History loads at first.
@@ -208,11 +212,17 @@ impl RepoSnapshot {
         let tags = runtime.git(&["tag", "--list"], path, "getTags", &ExecOptions::default())?;
         let tag_count = tags.stdout_text().lines().filter(|l| !l.is_empty()).count();
 
+        let remotes = espalier_git::get_remotes(runtime, path, &ExecOptions::default())?;
+        let current_stash = match &status.current_branch {
+            Some(branch) => espalier_git::last_stash_for_branch(runtime, path, branch, &ExecOptions::default())?,
+            None => None,
+        };
+
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits, line_counts, author })
+        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits, line_counts, author, remotes, current_stash })
     }
 
     /// A local branch's color.

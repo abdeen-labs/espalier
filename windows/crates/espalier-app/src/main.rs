@@ -5,6 +5,7 @@
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod branches;
 mod changes;
 mod detail;
 mod graph_view;

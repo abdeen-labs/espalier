@@ -479,6 +479,7 @@ impl MainWindow {
                     .size_full()
                     .child(header)
                     .child(if files.is_empty() { self.no_changes().into_any_element() } else { list.into_any_element() })
+                    .children(self.stashed_changes_row(cx))
                     .child(self.composer(cx)),
             )
     }
@@ -647,10 +648,11 @@ impl MainWindow {
         let fill = t.c(d.palette.prominent);
         let lip = fill.blended(if t.appearance == espalier_theme::Appearance::Dark { 0.45 } else { 0.3 }, Color::hex(0x000000));
         let text = t.col(d.palette.prominent_text);
-        let mut label = div().flex().items_center().gap(px(6.)).child(lead.clone() + if working { "…" } else { "" });
+        let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(div().flex_shrink_0().child(lead.clone() + if working { "…" } else { "" }));
         if let (Some(branch), false) = (branch, working) {
-            label = label.child("to").child(
+            label = label.child(div().flex_shrink_0().child("to")).child(
                 div()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -659,7 +661,7 @@ impl MainWindow {
                     .rounded_full()
                     .bg(text.opacity(BRANCH_PILL_OPACITY))
                     .child(icon(Icon::Branch, 11., text))
-                    .child(branch),
+                    .child(div().min_w_0().truncate().child(branch)),
             );
         }
         let shortcut = || sans(div().flex_shrink_0(), &t, 10.0, 500).text_color(text.opacity(0.7));
@@ -672,7 +674,7 @@ impl MainWindow {
             .items_center()
             .gap(px(INSET_SMALL))
             .text_color(text)
-            .child(div().flex_1().min_w_0().flex().justify_center().child(label))
+            .child(div().flex_1().min_w_0().overflow_hidden().flex().justify_center().child(label))
             .child(shortcut().child("Ctrl+↩"));
         let face = sans(face, &t, 13.0, d.prominent_button_weight);
         let lip_height = d.control_lip * 1.5;
