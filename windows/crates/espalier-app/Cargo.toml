@@ -15,3 +15,4 @@ espalier-git = { path = "../espalier-git" }
 espalier-theme = { path = "../espalier-theme" }
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
 gpui_platform = "0.3.0"
+unicode-segmentation = "1"

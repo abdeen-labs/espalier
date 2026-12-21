@@ -121,7 +121,7 @@ pub fn parse_raw_log_with_numstat(stdout: &str) -> Result<Changeset, GitError> {
 // MARK: - Diffs
 
 /// What a diff line is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DiffLineKind {
     Context,
     Add,
@@ -138,6 +138,21 @@ pub struct DiffLine {
     pub text: String,
     pub old_number: Option<u32>,
     pub new_number: Option<u32>,
+    /// The line is its file's last and has no newline after it (git's
+    /// "\\ No newline at end of file").
+    pub no_trailing_newline: bool,
+}
+
+impl DiffLine {
+    /// The text as shown: without a carriage return before the newline.
+    pub fn display_text(&self) -> &str {
+        self.text.strip_suffix('\r').unwrap_or(&self.text)
+    }
+
+    /// An added or deleted line, which a commit can include or leave out.
+    pub fn is_change(&self) -> bool {
+        matches!(self.kind, DiffLineKind::Add | DiffLineKind::Delete)
+    }
 }
 
 /// A file's diff: its lines, or that it's binary.
@@ -164,7 +179,9 @@ pub fn get_commit_diff(runtime: &GitRuntime, path: &Path, sha: &str, file: &Comm
 }
 
 /// Reads a unified diff's hunks. Header lines before the first hunk are
-/// skipped; "\ No newline at end of file" markers are dropped.
+/// skipped; a "\\ No newline at end of file" marker marks the line before
+/// it. Lines keep their bytes, a carriage return included, so a patch made
+/// from them applies.
 pub fn parse_unified_diff(text: &str) -> FileDiff {
     let mut diff = FileDiff::default();
     let (mut old, mut new) = (0u32, 0u32);
@@ -179,7 +196,7 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
             old = start(nums.next(), '-').unwrap_or(0);
             new = start(nums.next(), '+').unwrap_or(0);
             in_hunk = true;
-            diff.lines.push(DiffLine { kind: DiffLineKind::Hunk, text: line.into(), old_number: None, new_number: None });
+            diff.lines.push(DiffLine { kind: DiffLineKind::Hunk, text: line.into(), old_number: None, new_number: None, no_trailing_newline: false });
             continue;
         }
         if !in_hunk {
@@ -192,7 +209,12 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
             Some('+') => (DiffLineKind::Add, &line[1..]),
             Some('-') => (DiffLineKind::Delete, &line[1..]),
             Some(' ') => (DiffLineKind::Context, &line[1..]),
-            Some('\\') => continue,
+            Some('\\') => {
+                if let Some(last) = diff.lines.last_mut().filter(|l| l.kind != DiffLineKind::Hunk) {
+                    last.no_trailing_newline = true;
+                }
+                continue;
+            }
             // A new file's header ends the hunk (several files in one output).
             _ => {
                 in_hunk = false;
@@ -210,7 +232,7 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
         if kind != DiffLineKind::Delete {
             new += 1;
         }
-        diff.lines.push(DiffLine { kind, text: rest.trim_end_matches('\r').into(), old_number, new_number });
+        diff.lines.push(DiffLine { kind, text: rest.into(), old_number, new_number, no_trailing_newline: false });
     }
     diff
 }
@@ -249,6 +271,8 @@ mod tests {
         assert_eq!(diff.lines[2].old_number, Some(2));
         assert_eq!(diff.lines[4].new_number, Some(3));
         assert_eq!((diff.lines[5].old_number, diff.lines[5].new_number), (Some(3), Some(4)));
+        assert!(diff.lines[5].no_trailing_newline);
+        assert!(!diff.lines[4].no_trailing_newline);
     }
 
     #[test]

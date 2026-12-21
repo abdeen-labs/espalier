@@ -10,19 +10,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use espalier_git::{get_changed_files, get_commit_diff, Changeset, Commit, FileDiff, GitRuntime};
 use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
 use gpui::{
-    div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString, Window,
+    div, prelude::*, px, uniform_list, AnyElement, Context, Div, FocusHandle, SharedString, Window,
     WindowControlArea,
 };
 
+use crate::changes::ChangesState;
 use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
 
 /// Card spacing (PaneCards).
-const CARD_GAP: f32 = 10.0;
-const WINDOW_EDGE: f32 = 12.0;
-const AFTER_SIDEBAR: f32 = 4.0;
+pub(crate) const CARD_GAP: f32 = 10.0;
+pub(crate) const WINDOW_EDGE: f32 = 12.0;
+pub(crate) const AFTER_SIDEBAR: f32 = 4.0;
+
+/// The Changes column's width: its ideal (Metrics.Column.changesFileList).
+pub(crate) fn changes_column_width() -> f32 {
+    metrics::columns::CHANGES_FILE_LIST.ideal
+}
 /// Default's pane header and History row heights (roomy rows).
 const PANE_HEADER_HEIGHT: f32 = 46.0;
 const HISTORY_ROW_HEIGHT: f32 = 42.0;
@@ -36,11 +42,22 @@ const REMOTE_TINT_SCALE: f32 = 0.6;
 /// The unpushed arrow after a commit's title (Metrics.CommitRow).
 const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
+/// The place the window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Changes,
+    History,
+}
+
 pub struct MainWindow {
     pub(crate) theme: Theme,
-    runtime: Option<GitRuntime>,
-    path: PathBuf,
-    snapshot: Result<Rc<RepoSnapshot>, String>,
+    pub(crate) runtime: Option<GitRuntime>,
+    pub(crate) path: PathBuf,
+    pub(crate) snapshot: Result<Rc<RepoSnapshot>, String>,
+    pub(crate) place: Place,
+    pub(crate) changes: ChangesState,
+    /// A field to focus at the next draw.
+    pub(crate) pending_focus: Option<FocusHandle>,
     pub(crate) selected_commit: Option<usize>,
     /// The selected commit's files, and the selected file's diff.
     pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
@@ -49,12 +66,33 @@ pub struct MainWindow {
 }
 
 impl MainWindow {
-    pub fn new(theme: Theme, runtime: Option<GitRuntime>, path: PathBuf, snapshot: Result<RepoSnapshot, String>) -> Self {
+    pub fn new(
+        theme: Theme,
+        runtime: Option<GitRuntime>,
+        path: PathBuf,
+        snapshot: Result<RepoSnapshot, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // Changes first when there are changes, as the Mac opens.
+        let place = if snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) { Place::Changes } else { Place::History };
+        let changes = ChangesState::new(&theme, cx);
+        // Coming back to the window picks up what changed meanwhile.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.reload();
+                cx.notify();
+            }
+        })
+        .detach();
         let mut window = Self {
             theme,
             runtime,
             path,
             snapshot: snapshot.map(Rc::new),
+            place,
+            changes,
+            pending_focus: None,
             selected_commit: None,
             changeset: None,
             selected_file: None,
@@ -63,7 +101,34 @@ impl MainWindow {
         if window.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
             window.select_commit(0);
         }
+        window.reconcile_changes();
         window
+    }
+
+    /// Reads the repository again: History keeps its selected commit where
+    /// it still exists, Changes its chosen files and lines.
+    pub(crate) fn reload(&mut self) {
+        let Some(runtime) = &self.runtime else { return };
+        let selected_sha = self
+            .snapshot
+            .as_ref()
+            .ok()
+            .and_then(|s| self.selected_commit.and_then(|i| s.commits.get(i)).map(|c| c.sha.clone()));
+        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition).map_err(|e| e.to_string());
+        let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.commits.first().map(|c| &c.sha) == old.commits.first().map(|c| &c.sha) && new.line_counts == old.line_counts);
+        self.snapshot = fresh.map(Rc::new);
+        if !unchanged {
+            let ix = self
+                .snapshot
+                .as_ref()
+                .ok()
+                .and_then(|s| selected_sha.and_then(|sha| s.commits.iter().position(|c| c.sha == sha)))
+                .unwrap_or(0);
+            if self.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
+                self.select_commit(ix);
+            }
+        }
+        self.reconcile_changes();
     }
 
     /// Selects a commit, loads its files, and selects its first.
@@ -96,7 +161,10 @@ impl MainWindow {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(handle) = self.pending_focus.take() {
+            window.focus(&handle, cx);
+        }
         let t = self.theme;
         let root = div()
             .size_full()
@@ -115,14 +183,9 @@ impl Render for MainWindow {
             }
         };
 
-        root.child(self.toolbar(Some(&snapshot))).child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .child(self.sidebar(&snapshot))
-                .child(
-                    div()
+        let content = match self.place {
+            Place::Changes => self.changes_place(window, cx),
+            Place::History => div()
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -132,8 +195,9 @@ impl Render for MainWindow {
                         .pb(px(WINDOW_EDGE))
                         .child(self.history_card(&snapshot, cx))
                         .child(self.detail_card(&snapshot, cx)),
-                ),
-        )
+        };
+        root.child(self.toolbar(Some(&snapshot)))
+            .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
     }
 }
 
@@ -358,10 +422,11 @@ impl MainWindow {
             .child(caption(Icon::Close, WindowControlArea::Close))
     }
 
-    fn sidebar(&self, s: &RepoSnapshot) -> Div {
+    fn sidebar(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let place = |glyph: Icon, label: &str, count: Option<usize>, selected: bool| {
             let mut row = div()
+                .id(SharedString::from(format!("place-{label}")))
                 .mx(px(WINDOW_EDGE - 2.))
                 .h(px(32.))
                 .px(px(metrics::sidebar::ROW_INSET))
@@ -410,8 +475,14 @@ impl MainWindow {
             .flex()
             .flex_col()
             .pt(px(4.))
-            .child(place(Icon::Changes, "Changes", Some(changes), false))
-            .child(place(Icon::History, "History", None, true))
+            .child(place(Icon::Changes, "Changes", (changes > 0).then_some(changes), self.place == Place::Changes).on_click(cx.listener(|this, _, _, cx| {
+                this.place = Place::Changes;
+                cx.notify();
+            })))
+            .child(place(Icon::History, "History", None, self.place == Place::History).on_click(cx.listener(|this, _, _, cx| {
+                this.place = Place::History;
+                cx.notify();
+            })))
             .child(section("Branches", None, true, true));
 
         for branch in &s.branches {

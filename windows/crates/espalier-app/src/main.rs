@@ -5,11 +5,13 @@
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod changes;
 mod detail;
 mod graph_view;
 mod icons;
 mod repo;
 mod style;
+mod text_field;
 mod views;
 
 use std::borrow::Cow;
@@ -49,6 +51,7 @@ fn main() {
 
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
+        text_field::bind_keys(cx);
         let bounds = Bounds::centered(
             None,
             size(px(metrics::window::DEFAULT_WIDTH), px(metrics::window::DEFAULT_HEIGHT)),
@@ -66,7 +69,7 @@ fn main() {
                 window_min_size: Some(size(px(metrics::window::MINIMUM_WIDTH), px(metrics::window::MINIMUM_HEIGHT))),
                 ..Default::default()
             },
-            move |_, cx| cx.new(|_| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), snapshot.clone())),
+            move |window, cx| cx.new(|cx| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), snapshot.clone(), window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

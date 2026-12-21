@@ -61,6 +61,10 @@ pub struct RepoSnapshot {
     /// Commits not pushed yet: the current branch's that its upstream
     /// lacks, or with no upstream, HEAD's on no remote (loadLocalCommitSHAs).
     pub local_commits: std::collections::HashSet<String>,
+    /// Each changed file's added and deleted lines.
+    pub line_counts: HashMap<String, (u32, u32)>,
+    /// Who commits here: git's author name and email.
+    pub author: Option<(String, String)>,
 }
 
 /// How many commits History loads at first.
@@ -188,6 +192,19 @@ impl RepoSnapshot {
         };
         let local_commits = local.into_iter().map(|c| c.sha).collect();
 
+        let line_counts = espalier_git::get_line_counts(runtime, path, &status.files, status.current_tip.is_some(), &ExecOptions::default())
+            .unwrap_or_default();
+        // "Name <email> 1700000000 +0000"
+        let ident = runtime
+            .git(&["var", "GIT_AUTHOR_IDENT"], path, "getAuthorIdentity", &ExecOptions::default())
+            .ok()
+            .map(|o| o.stdout_text());
+        let author = ident.as_deref().and_then(|line| {
+            let (name, rest) = line.split_once(" <")?;
+            let (email, _) = rest.split_once('>')?;
+            Some((name.trim().to_string(), email.to_string()))
+        });
+
         let tags = runtime.git(&["tag", "--list"], path, "getTags", &ExecOptions::default())?;
         let tag_count = tags.stdout_text().lines().filter(|l| !l.is_empty()).count();
 
@@ -195,7 +212,7 @@ impl RepoSnapshot {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits })
+        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits, line_counts, author })
     }
 
     /// A local branch's color.

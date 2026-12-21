@@ -15,40 +15,40 @@ use crate::style::{card_shadow, mono, sans, ThemeExt};
 use crate::views::{relative_time, MainWindow};
 
 /// Metrics.CommitDetail, for the card header.
-const CARD_PADDING: f32 = 16.0;
-const OUTER_PADDING: f32 = 12.0;
+pub(crate) const CARD_PADDING: f32 = 16.0;
+pub(crate) const OUTER_PADDING: f32 = 12.0;
 const AVATAR_SIZE: f32 = 44.0;
 const AVATAR_SPACING: f32 = 14.0;
 const TITLE_SPACING: f32 = 6.0;
 const BODY_SPACING: f32 = 12.0;
 const SHA_PILL_HEIGHT: f32 = 26.0;
 /// The pane headers over the files and the diff (Default's).
-const HEADER_HEIGHT: f32 = 46.0;
-const HEADER_PADDING: f32 = 14.0;
+pub(crate) const HEADER_HEIGHT: f32 = 46.0;
+pub(crate) const HEADER_PADDING: f32 = 14.0;
 /// File rows (Metrics.FileList: 34 at the default text size) and their tile.
 const FILE_ROW_HEIGHT: f32 = 34.0;
-const TILE_SIZE: f32 = 20.0;
+pub(crate) const TILE_SIZE: f32 = 20.0;
 const TILE_RADIUS: f32 = 6.5;
 const TILE_LETTER: f32 = 11.0;
 const TILE_TINT: (f32, f32) = (0.2, 0.28);
-const HEADER_TILE_SIZE: f32 = 24.0;
+pub(crate) const HEADER_TILE_SIZE: f32 = 24.0;
 /// The joined line count pills.
-const COUNT_PILL_HEIGHT: f32 = 22.0;
+pub(crate) const COUNT_PILL_HEIGHT: f32 = 22.0;
 const COUNT_PILL_PADDING: f32 = 8.0;
 const COUNT_PILL_SPACING: f32 = 2.0;
 /// Diffs: code at 11.5 in lines 20 high (Metrics.Diff), and the gutter.
-const DIFF_CODE_SIZE: f32 = 11.5;
-const DIFF_LINE_HEIGHT: f32 = 20.0;
-const GUTTER_NUMBER_PADDING: f32 = 8.0;
-const GUTTER_NUMBER_SCALE: f32 = 11.0 / 11.5;
-const GUTTER_TEXT_INSET: f32 = 4.0;
+pub(crate) const DIFF_CODE_SIZE: f32 = 11.5;
+pub(crate) const DIFF_LINE_HEIGHT: f32 = 20.0;
+pub(crate) const GUTTER_NUMBER_PADDING: f32 = 8.0;
+pub(crate) const GUTTER_NUMBER_SCALE: f32 = 11.0 / 11.5;
+pub(crate) const GUTTER_TEXT_INSET: f32 = 4.0;
 /// Diff line tints (DiffColors), before the theme's strength.
-const ADDED_LINE: (f32, f32) = (0.075, 0.08);
-const DELETED_LINE: (f32, f32) = (0.065, 0.08);
-const CHANGED_NUMBER: f32 = 0.7;
+pub(crate) const ADDED_LINE: (f32, f32) = (0.075, 0.08);
+pub(crate) const DELETED_LINE: (f32, f32) = (0.065, 0.08);
+pub(crate) const CHANGED_NUMBER: f32 = 0.7;
 
 /// The status tile's letter and color.
-fn status_look(t: &Theme, kind: AppFileStatusKind) -> (&'static str, Dynamic) {
+pub(crate) fn status_look(t: &Theme, kind: AppFileStatusKind) -> (&'static str, Dynamic) {
     let d = &t.definition;
     match kind {
         AppFileStatusKind::New | AppFileStatusKind::Untracked => ("A", d.add),
@@ -60,12 +60,12 @@ fn status_look(t: &Theme, kind: AppFileStatusKind) -> (&'static str, Dynamic) {
     }
 }
 
-fn tint(t: &Theme, color: Dynamic, (light, dark): (f32, f32)) -> Hsla {
+pub(crate) fn tint(t: &Theme, color: Dynamic, (light, dark): (f32, f32)) -> Hsla {
     t.col(color.at_alpha(light, dark))
 }
 
 /// The file name and the folder it's in.
-fn split_path(path: &str) -> (&str, &str) {
+pub(crate) fn split_path(path: &str) -> (&str, &str) {
     match path.rsplit_once('/') {
         Some((dir, name)) => (name, dir),
         None => (path, ""),
@@ -75,7 +75,7 @@ fn split_path(path: &str) -> (&str, &str) {
 impl MainWindow {
     /// A file's status tile: its letter, bold in the code face, on a tint
     /// of its color.
-    fn status_tile(&self, kind: AppFileStatusKind, size: f32) -> Div {
+    pub(crate) fn status_tile(&self, kind: AppFileStatusKind, size: f32) -> Div {
         let t = &self.theme;
         let (letter, color) = status_look(t, kind);
         let tile = div()
@@ -106,7 +106,7 @@ impl MainWindow {
 
     /// The joined pills over the diff: added on the leading end, deleted
     /// on the trailing.
-    fn count_pills(&self, added: u32, deleted: u32) -> Div {
+    pub(crate) fn count_pills(&self, added: u32, deleted: u32) -> Div {
         let t = &self.theme;
         let part = |text: String, color: Dynamic| {
             mono(div(), t, 11.0, 700)
@@ -356,7 +356,7 @@ impl MainWindow {
                             .bg(t.col(t.definition.hunk))
                             .text_color(t.col(t.definition.text2))
                             .whitespace_nowrap()
-                            .child(line.text.clone())
+                            .child(line.display_text().to_string())
                             .into_any_element();
                     }
                     let (band, number_color, marker) = match line.kind {
@@ -383,7 +383,7 @@ impl MainWindow {
                         .child(number(line.old_number))
                         .child(number(line.new_number))
                         .child(div().w(px(12.)).flex_shrink_0().text_color(number_color).child(marker))
-                        .child(div().pl(px(GUTTER_TEXT_INSET)).child(line.text.replace('\t', "    ")));
+                        .child(div().pl(px(GUTTER_TEXT_INSET)).child(line.display_text().replace('\t', "    ")));
                     if let Some(band) = band {
                         row = row.bg(band);
                     }

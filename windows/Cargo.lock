@@ -1040,6 +1040,7 @@ dependencies = [
  "espalier-theme",
  "gpui",
  "gpui_platform",
+ "unicode-segmentation",
 ]
 
 [[package]]

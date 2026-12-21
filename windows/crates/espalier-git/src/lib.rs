@@ -5,11 +5,13 @@ pub mod changes;
 pub mod log;
 pub mod runner;
 pub mod status;
+pub mod working;
 
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, WorkingDirectoryFile};
+pub use working::{create_commit, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
 /// Why a git call failed.
 #[derive(Debug, thiserror::Error)]
