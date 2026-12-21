@@ -42,7 +42,11 @@ pub enum Sheet {
     /// "Switch Branch": what to do with uncommitted changes.
     SwitchBranch { target: String, current: String, choice: ChangesStrategy },
     /// "New Branch": its name, and why the last try was refused.
-    NewBranch { name: Entity<TextField>, error: Option<String> },
+    NewBranch { name: Entity<TextField>, error: Option<String>, start: Option<(String, String)> },
+    /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
+    NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
+    /// "Cherry-pick": the commits, and the branch picked to put them on.
+    CherryPick { shas: Vec<String>, label: String, target: Option<String> },
     /// "Restore Stashed Changes?"
     RestoreStash { sha: String, branch: String },
     /// "Clone a Repository".
@@ -100,8 +104,16 @@ impl MainWindow {
 
     /// Opens the New Branch sheet.
     pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = self.name_field("Branch name", window, cx) {
+            self.sheet = Some(Sheet::NewBranch { name, error: None, start: None });
+            cx.notify();
+        }
+    }
+
+    /// A name field for a sheet, focused, that confirms the sheet on Return.
+    pub(crate) fn name_field(&mut self, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TextField>> {
         if self.busy.is_some() || self.snapshot.is_err() {
-            return;
+            return None;
         }
         let t = self.theme;
         let d = &t.definition;
@@ -114,11 +126,12 @@ impl MainWindow {
             caret: t.col(d.palette.accent),
             selection: t.col(d.palette.accent.at_alpha(d.text_selection_alpha.0, d.text_selection_alpha.1)),
         };
-        let name = cx.new(|cx| TextField::new(cx, "Branch name", false, look));
+        let placeholder = placeholder.to_string();
+        let name = cx.new(|cx| TextField::new(cx, placeholder, false, look));
         cx.subscribe(&name, |this, _, event, cx| match event {
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
-                if let Some(Sheet::NewBranch { error, .. }) = &mut this.sheet {
+                if let Some(Sheet::NewBranch { error, .. } | Sheet::NewTag { error, .. }) = &mut this.sheet {
                     *error = None;
                 }
                 cx.notify();
@@ -127,8 +140,7 @@ impl MainWindow {
         .detach();
         let handle = name.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.sheet = Some(Sheet::NewBranch { name, error: None });
-        cx.notify();
+        Some(name)
     }
 
     /// Asks to restore the changes stashed on the current branch.
@@ -148,17 +160,42 @@ impl MainWindow {
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
-            Some(Sheet::NewBranch { name, error }) => {
+            Some(Sheet::NewTag { name, sha, label, .. }) => {
+                let text = name.read(cx).text().trim().to_string();
+                let Some(runtime) = self.runtime.clone() else { return };
+                if let Err(message) = espalier_git::check_tag_name(&runtime, &self.path, &text, &ExecOptions::default()) {
+                    self.sheet = Some(Sheet::NewTag { name, error: Some(message), sha, label });
+                    cx.notify();
+                    return;
+                }
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts), |this, result| {
+                    if let Err(error) = result {
+                        this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                    }
+                });
+            }
+            Some(Sheet::CherryPick { shas, label, target }) => {
+                let Some(target) = target else {
+                    self.sheet = Some(Sheet::CherryPick { shas, label, target });
+                    return;
+                };
+                self.cherry_pick_onto(shas, target, cx);
+            }
+            Some(Sheet::NewBranch { name, error, start }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
                 // Checked here first, so a refused name keeps the sheet open.
                 if let Err(message) = espalier_git::check_branch_name(&runtime, &self.path, &text, &ExecOptions::default()) {
                     let _ = error;
-                    self.sheet = Some(Sheet::NewBranch { name, error: Some(message) });
+                    self.sheet = Some(Sheet::NewBranch { name, error: Some(message), start });
                     cx.notify();
                     return;
                 }
-                self.run(format!("Creating {text}"), cx, move |rt, path, opts| create_branch(rt, path, &text, opts), |this, result| {
+                let start = start.map(|(sha, _)| sha);
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| match &start {
+                    Some(sha) => espalier_git::create_branch_at(rt, path, &text, sha, opts),
+                    None => create_branch(rt, path, &text, opts),
+                }, |this, result| {
                     if let Err(error) = result {
                         this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
                     }
@@ -333,8 +370,6 @@ impl MainWindow {
     /// The open sheet, over a scrim that covers the window.
     pub(crate) fn sheet_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let sheet = self.sheet.as_ref()?;
-        let t = self.theme;
-        let d = &t.definition;
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
@@ -356,7 +391,42 @@ impl MainWindow {
                     Some(list),
                 )
             }
-            Sheet::NewBranch { name, error } => {
+            Sheet::NewTag { name, error, label, .. } => {
+                let content = self.name_sheet_content(name, error.as_deref());
+                ("New Tag".into(), Some(format!("The tag goes on commit {label}.")), SHEET_COMPACT_WIDTH, "Create Tag".into(), Some(content))
+            }
+            Sheet::CherryPick { label, target, .. } => {
+                let content = self.cherry_pick_targets(target.as_deref(), cx);
+                ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
+            }
+            Sheet::NewBranch { name, error, start } => {
+                let content = self.name_sheet_content(name, error.as_deref());
+                let message = match start {
+                    Some((_, label)) => format!("The branch starts from commit {label}, and your changes come with you."),
+                    None => {
+                        let base = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
+                        format!("The branch starts from {base}, and your changes come with you.")
+                    }
+                };
+                ("New Branch".into(), Some(message), SHEET_COMPACT_WIDTH, "Create Branch".into(), Some(content))
+            }
+            Sheet::RestoreStash { branch, .. } => (
+                "Restore Stashed Changes?".into(),
+                Some(format!("The changes stashed on {branch} come back to your working directory, and the stash is removed.")),
+                SHEET_COMPACT_WIDTH,
+                "Restore".into(),
+                None,
+            ),
+        };
+        self.sheet_card(title, message, width, confirm, content, cx)
+    }
+
+    /// A sheet's name field, and why the last name was refused.
+    fn name_sheet_content(&self, name: &Entity<TextField>, error: Option<&str>) -> Div {
+        let t = self.theme;
+        let d = &t.definition;
+        {
+            {
                 let field = div()
                     .h(px(28.))
                     .px(px(10.))
@@ -369,19 +439,16 @@ impl MainWindow {
                     .child(div().flex_1().child(name.clone()));
                 let mut content = div().flex().flex_col().gap(px(6.)).child(field);
                 if let Some(error) = error {
-                    content = content.child(sans(div(), &t, 12.0, 500).text_color(t.col(d.delete)).child(error.clone()));
+                    content = content.child(sans(div(), &t, 12.0, 500).text_color(t.col(d.delete)).child(error.to_string()));
                 }
-                let base = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
-                ("New Branch".into(), Some(format!("The branch starts from {base}, and your changes come with you.")), SHEET_COMPACT_WIDTH, "Create Branch".into(), Some(content))
+                content
             }
-            Sheet::RestoreStash { branch, .. } => (
-                "Restore Stashed Changes?".into(),
-                Some(format!("The changes stashed on {branch} come back to your working directory, and the stash is removed.")),
-                SHEET_COMPACT_WIDTH,
-                "Restore".into(),
-                None,
-            ),
-        };
+        }
+    }
+
+    fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let t = self.theme;
+        let d = &t.definition;
 
         let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, 17.0, 600).text_color(t.col(d.text)).child(title));
         if let Some(message) = message {

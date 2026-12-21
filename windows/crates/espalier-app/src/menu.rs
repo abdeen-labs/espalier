@@ -42,6 +42,13 @@ pub enum MenuAction {
     MarkResolved(String),
     /// Takes back the side chosen for a file.
     UndoSide(String),
+    ResetToCommit(String),
+    CheckoutCommit(String),
+    RevertCommit(String),
+    BranchFromCommit(String),
+    TagCommit(String),
+    DeleteTag(String),
+    CherryPick(String),
     /// Opens a file in its default app.
     OpenFile(PathBuf),
     /// Settles one conflict of the shown file.
@@ -181,6 +188,13 @@ impl MainWindow {
             MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
             MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),
             MenuAction::UndoSide(path) => self.undo_side(path, cx),
+            MenuAction::ResetToCommit(sha) => self.request_reset(sha, cx),
+            MenuAction::CheckoutCommit(sha) => self.checkout_commit_now(sha, cx),
+            MenuAction::RevertCommit(sha) => self.revert_now(sha, cx),
+            MenuAction::BranchFromCommit(sha) => self.open_branch_from_commit(sha, window, cx),
+            MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),
+            MenuAction::DeleteTag(name) => self.request_delete_tag(name, cx),
+            MenuAction::CherryPick(sha) => self.open_cherry_pick(sha, cx),
             MenuAction::OpenFile(path) => {
                 // Explorer opens a file in its default app; no shell reads the name.
                 let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();

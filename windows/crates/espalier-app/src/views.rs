@@ -825,26 +825,6 @@ impl MainWindow {
     }
 
     /// A History commit's right-click menu.
-    pub(crate) fn commit_menu(&self, ix: usize) -> Vec<crate::menu::MenuEntry> {
-        use crate::menu::{MenuAction, MenuEntry};
-        let Ok(snapshot) = &self.snapshot else { return Vec::new() };
-        let Some(commit) = snapshot.commits.get(ix) else { return Vec::new() };
-        let mut entries = Vec::new();
-        let is_head = snapshot.status.current_tip.as_deref() == Some(commit.sha.as_str());
-        if is_head {
-            if self.undoable_commit().is_some_and(|c| c.sha == commit.sha) {
-                entries.push(MenuEntry::item("Undo Commit…", MenuAction::UndoCommit(commit.sha.clone())));
-            } else {
-                entries.push(MenuEntry::disabled("Undo Commit…", MenuAction::UndoCommit(commit.sha.clone())));
-            }
-            entries.push(MenuEntry::item(if self.changes.amending.is_some() { "Stop Amending" } else { "Amend Commit…" }, MenuAction::ToggleAmend));
-            entries.push(MenuEntry::Separator);
-        }
-        entries.push(MenuEntry::item("Copy SHA", MenuAction::Copy(commit.sha.clone())));
-        entries.push(MenuEntry::item("Copy Summary", MenuAction::Copy(commit.summary.clone())));
-        entries
-    }
-
     fn commit_row(&self, c: &Commit, ix: usize, selected: bool, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let mut row = div()
@@ -904,8 +884,12 @@ impl MainWindow {
             .gap(px(4.))
             .child(summary.child(c.summary.clone()))
             .children(is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, t.col(t.definition.palette.accent)))));
-        row.child(title)
+        let drag = crate::commits::CommitDrag { sha: c.sha.clone(), summary: c.summary.clone().into() };
+        row.relative()
+            .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
+            .child(title)
             .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
+            .when(cx.has_active_drag(), |row| row.child(self.drop_zones(ix, HISTORY_ROW_HEIGHT, cx)))
             .into_any_element()
     }
 }

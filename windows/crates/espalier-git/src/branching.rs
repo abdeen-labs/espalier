@@ -100,6 +100,46 @@ pub fn create_branch(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecO
     Ok(())
 }
 
+/// Creates the branch `name` at `start` and checks it out.
+pub fn create_branch_at(runtime: &GitRuntime, path: &Path, name: &str, start: &str, base: &ExecOptions) -> Result<(), GitError> {
+    check_branch_name(runtime, path, name, base).map_err(GitError::Parse)?;
+    runtime.git(&["checkout", "-q", "-b", name, start, "--"], path, "createBranch", base)?;
+    Ok(())
+}
+
+/// Checks a tag name the way git will: refused names say why.
+pub fn check_tag_name(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<(), String> {
+    if name.trim().is_empty() {
+        return Err("Enter a name for the tag.".into());
+    }
+    if name.starts_with('-') {
+        return Err("A tag name can't start with a dash.".into());
+    }
+    let mut options = base.clone();
+    options.success_exit_codes = vec![0, 1, 128];
+    let refname = format!("refs/tags/{name}");
+    let output = runtime.git(&["check-ref-format", &refname], path, "checkTagName", &options).map_err(|e| e.to_string())?;
+    if output.exit_code != 0 {
+        return Err(format!("“{name}” isn't a valid tag name."));
+    }
+    let exists = runtime.git(&["show-ref", "--verify", "--quiet", &refname], path, "tagExists", &options).map_err(|e| e.to_string())?;
+    if exists.exit_code == 0 {
+        return Err(format!("A tag named “{name}” already exists."));
+    }
+    Ok(())
+}
+
+/// Tags `sha` with a lightweight tag.
+pub fn create_tag(runtime: &GitRuntime, path: &Path, name: &str, sha: &str, base: &ExecOptions) -> Result<(), GitError> {
+    check_tag_name(runtime, path, name, base).map_err(GitError::Parse)?;
+    runtime.git(&["tag", "--", name, sha], path, "createTag", base).map(|_| ())
+}
+
+/// Deletes the local tag `name`; a pushed copy stays on its remote.
+pub fn delete_tag(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<(), GitError> {
+    runtime.git(&["tag", "-d", "--", name], path, "deleteTag", base).map(|_| ())
+}
+
 /// Checks out the local branch `name`. Fails, changing nothing, when
 /// uncommitted changes would be overwritten.
 pub fn checkout_branch(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<GitOutput, GitError> {

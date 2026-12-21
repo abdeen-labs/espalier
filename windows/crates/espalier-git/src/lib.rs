@@ -7,6 +7,7 @@ pub mod discard;
 pub mod log;
 pub mod merging;
 pub mod repository;
+pub mod rewriting;
 pub mod runner;
 pub mod status;
 pub mod sync;
@@ -19,13 +20,14 @@ pub use merging::{
     is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase, resolve_block, resolve_block_in_file, resolve_with_side,
     undo_resolution, BlockChoice, ConflictBlock, InProgress, OperationResult, Side,
 };
+pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{
     clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, parse_repository_identifier, repository_root,
     sanitized_repository_name, validate_clone_path, CloneProgress, RemoteUrl,
 };
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, UnmergedEntrySummary, WorkingDirectoryFile};
-pub use branching::{check_branch_name, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
+pub use branching::{check_branch_name, check_tag_name, create_branch_at, create_tag, delete_tag, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
 pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]

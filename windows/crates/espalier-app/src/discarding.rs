@@ -24,6 +24,8 @@ pub enum Confirmed {
     DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
     UndoCommit { sha: String },
     Rebase { onto: String },
+    ResetTo { sha: String },
+    DeleteTag { name: String },
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -164,6 +166,8 @@ impl MainWindow {
                 );
             }
             Confirmed::Rebase { onto } => self.start_rebase(onto, cx),
+            Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
+            Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
             Confirmed::UndoCommit { sha } => {
                 let Some(runtime) = self.runtime.clone() else { return };
                 // The commit's message comes back to the composer.

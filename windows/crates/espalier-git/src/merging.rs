@@ -187,7 +187,7 @@ pub fn continue_rebase(runtime: &GitRuntime, path: &Path, base: &ExecOptions) ->
 /// refusing while a file still has conflicts: markers in its text, or a
 /// deletion conflict with no side taken. Staging such a file would tell
 /// git it's resolved.
-fn stage_tracked(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
+pub(crate) fn stage_tracked(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
     let status = get_status(runtime, path, true)?.unwrap_or_default();
     for file in status.files.iter().filter(|f| is_conflicted(f)) {
         let FileEntry::Conflicted { action, .. } = &file.status else { continue };

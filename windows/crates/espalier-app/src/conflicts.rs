@@ -256,7 +256,8 @@ impl MainWindow {
             cx,
             move |rt, path, opts| match operation {
                 InProgress::Rebase { .. } => abort_rebase(rt, path, opts),
-                _ => abort_merge(rt, path, opts),
+                InProgress::CherryPick | InProgress::Revert => espalier_git::abort_sequencer(rt, path, opts),
+                InProgress::Merge { .. } => abort_merge(rt, path, opts),
             },
             move |this, result| {
                 if let Err(error) = result {
@@ -277,6 +278,15 @@ impl MainWindow {
             return;
         }
         match operation {
+            InProgress::CherryPick | InProgress::Revert => {
+                let name = operation.name();
+                self.run(
+                    format!("Continuing {}", name.to_lowercase()),
+                    cx,
+                    move |rt, path, opts| espalier_git::continue_sequencer(rt, path, opts),
+                    move |this, result| this.finish_without_cx(result, format!("{name} finished."), String::new()),
+                );
+            }
             InProgress::Rebase { branch, onto, .. } => {
                 self.run(
                     "Continuing rebase".into(),

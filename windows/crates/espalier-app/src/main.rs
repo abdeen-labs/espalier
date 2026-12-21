@@ -8,6 +8,7 @@
 mod branches;
 mod changes;
 mod detail;
+mod commits;
 mod conflicts;
 mod discarding;
 mod graph_view;

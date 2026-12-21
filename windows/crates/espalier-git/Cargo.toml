@@ -6,6 +6,7 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+tempfile = "3"
 thiserror = "2"
 
 [target.'cfg(windows)'.dependencies]
