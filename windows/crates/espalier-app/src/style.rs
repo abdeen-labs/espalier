@@ -1,0 +1,59 @@
+// Bridges espalier-theme's tokens to GPUI: colors, the theme's faces at
+// their scale, and the floating card's ring and shadow.
+
+use espalier_theme::{Color, Dynamic, Theme, Weight};
+use gpui::{point, px, BoxShadow, FontWeight, Hsla, Rgba, Styled};
+
+/// A token color as GPUI's.
+pub fn hsla(color: Color) -> Hsla {
+    Rgba { r: color.r, g: color.g, b: color.b, a: color.a }.into()
+}
+
+/// Reads tokens for the current appearance.
+pub trait ThemeExt {
+    fn col(&self, color: Dynamic) -> Hsla;
+}
+
+impl ThemeExt for Theme {
+    fn col(&self, color: Dynamic) -> Hsla {
+        hsla(self.c(color))
+    }
+}
+
+/// The theme's text face at `size` (scaled as the Mac scales it) and
+/// `weight`.
+pub fn sans<E: Styled>(el: E, theme: &Theme, size: f32, weight: Weight) -> E {
+    let fonts = theme.definition.fonts;
+    el.font_family(fonts.text_family)
+        .text_size(px(size * fonts.text_scale))
+        .font_weight(FontWeight(weight as f32))
+}
+
+/// The theme's code face at `size` and `weight`.
+pub fn mono<E: Styled>(el: E, theme: &Theme, size: f32, weight: Weight) -> E {
+    let fonts = theme.definition.fonts;
+    el.font_family(fonts.code_family)
+        .text_size(px(size * fonts.code_scale))
+        .font_weight(FontWeight(weight as f32))
+}
+
+/// A floating card's ring and soft shadow: the raised shadow 1 down,
+/// blurred 3, and the raised ring as a hairline around it.
+pub fn card_shadow(theme: &Theme) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: theme.col(theme.definition.raised_shadow),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: theme.col(theme.definition.raised_ring),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(1.),
+            inset: false,
+        },
+    ]
+}

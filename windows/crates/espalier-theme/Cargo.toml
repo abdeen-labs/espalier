@@ -1,0 +1,6 @@
+[package]
+name = "espalier-theme"
+description = "Espalier's design tokens: the themes' colors, metrics, and type, as the Mac app's DesignSystem sets them."
+edition.workspace = true
+license.workspace = true
+version.workspace = true

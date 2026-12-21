@@ -1,7 +1,7 @@
 # The Windows build of Espalier: a Rust workspace beside the Mac app.
 [workspace]
 resolver = "2"
-members = ["crates/espalier-git"]
+members = ["crates/espalier-git", "crates/espalier-theme", "crates/espalier-app"]
 
 [workspace.package]
 edition = "2024"

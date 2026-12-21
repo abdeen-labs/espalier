@@ -1,0 +1,575 @@
+// The main window in the floating cards layout (Default's): the toolbar
+// and sidebar on the oat backdrop, and History's two panes as cream cards
+// floating on it, 10 apart, 4 after the sidebar and 12 from the window's
+// edges (Shell/FloatingPanes.swift).
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use espalier_git::Commit;
+use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
+use gpui::{
+    div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString, Window,
+    WindowControlArea,
+};
+
+use crate::repo::RepoSnapshot;
+use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
+
+/// Card spacing (PaneCards).
+const CARD_GAP: f32 = 10.0;
+const WINDOW_EDGE: f32 = 12.0;
+const AFTER_SIDEBAR: f32 = 4.0;
+/// Default's pane header and History row heights (roomy rows).
+const PANE_HEADER_HEIGHT: f32 = 46.0;
+const HISTORY_ROW_HEIGHT: f32 = 42.0;
+const HISTORY_AVATAR: f32 = 22.0;
+const REF_CAPSULE_HEIGHT: f32 = 18.0;
+
+pub struct MainWindow {
+    theme: Theme,
+    snapshot: Result<RepoSnapshot, String>,
+    selected_commit: Option<usize>,
+}
+
+impl MainWindow {
+    pub fn new(theme: Theme, snapshot: Result<RepoSnapshot, String>) -> Self {
+        let selected_commit = snapshot.as_ref().ok().filter(|s| !s.commits.is_empty()).map(|_| 0);
+        Self { theme, snapshot, selected_commit }
+    }
+}
+
+impl Render for MainWindow {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let root = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(t.col(t.definition.backdrop))
+            .text_color(t.col(t.definition.text));
+        let root = sans(root, &t, text_style::BODY, 400);
+
+        let snapshot = match &self.snapshot {
+            Ok(s) => s.clone(),
+            Err(message) => {
+                return root
+                    .child(self.toolbar(None))
+                    .child(div().flex_1().flex().items_center().justify_center().child(message.clone()));
+            }
+        };
+
+        root.child(self.toolbar(Some(&snapshot))).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(self.sidebar(&snapshot))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .gap(px(CARD_GAP))
+                        .pl(px(AFTER_SIDEBAR))
+                        .pr(px(WINDOW_EDGE))
+                        .pb(px(WINDOW_EDGE))
+                        .child(self.history_card(&snapshot, cx))
+                        .child(self.detail_card(&snapshot)),
+                ),
+        )
+    }
+}
+
+// MARK: - Pieces
+
+impl MainWindow {
+    /// A cream card floating on the backdrop.
+    fn card(&self) -> Div {
+        let t = &self.theme;
+        div()
+            .bg(t.col(t.definition.background))
+            .rounded(px(t.definition.radii.card))
+            .shadow(card_shadow(t))
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+    }
+
+    /// A candy pill: a fully rounded tint of `color` with its name.
+    fn candy_pill(&self, label: impl Into<SharedString>, color: Dynamic, filled: bool) -> Div {
+        let t = &self.theme;
+        let (fill, text) = if filled {
+            (t.col(t.definition.palette.prominent), t.col(t.definition.palette.prominent_text))
+        } else {
+            (hsla(t.ref_tag_fill(color)), hsla(t.ref_tag_text(color)))
+        };
+        let pill = div()
+            .flex_shrink_0()
+            .h(px(REF_CAPSULE_HEIGHT))
+            .px(px(7.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .bg(fill)
+            .text_color(text)
+            .child(label.into());
+        mono(pill, t, 10.0, 600)
+    }
+
+    /// The round monogram standing in for an author's avatar, in a tone
+    /// chosen by their email.
+    fn avatar(&self, name: &str, email: &str, size: f32) -> Div {
+        let t = &self.theme;
+        let tones = t.definition.tones;
+        let palette = [tones.cyan, tones.orange, tones.pink, tones.violet, tones.blue, tones.green];
+        let hash = email.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+        let tone = palette[hash as usize % palette.len()];
+        let initials: String = name
+            .split_whitespace()
+            .filter_map(|w| w.chars().next())
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect();
+        let el = div()
+            .flex_shrink_0()
+            .size(px(size))
+            .rounded_full()
+            .bg(t.col(tone))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(t.col(t.definition.palette.prominent_text))
+            .child(initials);
+        sans(el, t, size * 0.4, 700)
+    }
+
+    fn toolbar(&self, snapshot: Option<&RepoSnapshot>) -> Div {
+        let t = &self.theme;
+        let mut bar = div()
+            .h(px(metrics::toolbar::HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .pl(px(WINDOW_EDGE))
+            .child(
+                // The sidebar's width, where the Mac's window buttons sit.
+                div()
+                    .w(px(metrics::columns::SIDEBAR.ideal - WINDOW_EDGE))
+                    .h_full()
+                    .window_control_area(WindowControlArea::Drag),
+            );
+
+        if let Some(s) = snapshot {
+            let branch = s.status.current_branch.clone().unwrap_or_else(|| "Detached HEAD".into());
+            // The location control: the repository, then its branch.
+            let location = div()
+                .h(px(metrics::control::TOOLBAR))
+                .px(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .bg(t.col(t.definition.quiet_control))
+                .shadow(card_shadow(t))
+                .child(sans(div(), t, text_style::BODY, 700).child(s.name.clone()))
+                .child(div().text_color(t.col(t.definition.text3)).child("›"))
+                .child(sans(div(), t, text_style::BODY, 700).child(branch));
+            bar = bar.child(location);
+        }
+
+        bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
+
+        if let Some(s) = snapshot {
+            let search = div()
+                .w(px(metrics::toolbar::SEARCH_WIDTH))
+                .h(px(metrics::control::TOOLBAR))
+                .px(px(12.))
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(t.col(t.definition.quiet_control))
+                .shadow(card_shadow(t))
+                .text_color(t.col(t.definition.text3))
+                .child("Search Commits");
+            let ahead = s.status.ahead_behind.map(|(a, _)| a).unwrap_or(0);
+            let (label, count) = match (&s.status.current_upstream_branch, ahead) {
+                (None, _) => ("Publish Branch".to_string(), None),
+                (Some(up), n) if n > 0 => {
+                    (format!("Push {}", up.split('/').next().unwrap_or("origin")), Some(n))
+                }
+                (Some(up), _) => (format!("Fetch {}", up.split('/').next().unwrap_or("origin")), None),
+            };
+            // The prominent capsule standing on its lip.
+            let lip = t.c(t.definition.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
+            let mut push = div()
+                .h(px(metrics::control::TOOLBAR))
+                .px(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded_full()
+                .bg(t.col(t.definition.palette.prominent))
+                .border_b(px(t.definition.control_lip))
+                .border_color(hsla(lip))
+                .text_color(t.col(t.definition.palette.prominent_text))
+                .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
+            if let Some(n) = count {
+                push = push.child(
+                    mono(div(), t, 11.0, 600)
+                        .px(px(6.))
+                        .rounded_full()
+                        .bg(hsla(t.c(t.definition.palette.prominent_text).with_alpha(0.22)))
+                        .child(format!("↑{n}")),
+                );
+            }
+            bar = bar
+                .child(search)
+                .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
+                .child(push)
+                .child(div().w(px(WINDOW_EDGE)));
+        }
+
+        // Windows' caption buttons, quiet glyphs at the toolbar's end.
+        let caption = |glyph: &'static str, area: WindowControlArea| {
+            div()
+                .id(glyph)
+                .w(px(46.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(t.col(t.definition.text2))
+                .hover(|s| s.bg(t.col(t.definition.hover)))
+                .window_control_area(area)
+                .child(glyph)
+        };
+        bar.child(caption("—", WindowControlArea::Min))
+            .child(caption("☐", WindowControlArea::Max))
+            .child(caption("✕", WindowControlArea::Close))
+    }
+
+    fn sidebar(&self, s: &RepoSnapshot) -> Div {
+        let t = &self.theme;
+        let place = |label: &str, count: Option<usize>, selected: bool| {
+            let mut row = div()
+                .mx(px(WINDOW_EDGE - 2.))
+                .h(px(32.))
+                .px(px(metrics::sidebar::ROW_INSET))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(t.definition.radii.row));
+            if selected {
+                row = row
+                    .bg(t.col(t.definition.sidebar_selection))
+                    .text_color(t.col(t.definition.sidebar_selection_text));
+            }
+            let weight = if selected && t.definition.sidebar_selection_is_bold { 700 } else { 500 };
+            row = row.child(sans(div().flex_1(), t, text_style::BODY, weight).child(label.to_string()));
+            if let Some(n) = count {
+                row = row.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
+            }
+            row
+        };
+        let section = |label: &str, count: Option<usize>| {
+            let mut head = div()
+                .mx(px(WINDOW_EDGE - 2.))
+                .mt(px(14.))
+                .h(px(28.))
+                .px(px(metrics::sidebar::ROW_INSET - 6.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().text_color(t.col(t.definition.text3)).child("⌄"))
+                .child(sans(div(), t, t.definition.section_label_size + 2.0, t.definition.section_label_weight).child(label.to_string()));
+            if let Some(n) = count {
+                head = head.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
+            }
+            head
+        };
+
+        let changes = s.status.files.len();
+        let mut column = div()
+            .w(px(metrics::columns::SIDEBAR.ideal))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .pt(px(4.))
+            .child(place("Changes", Some(changes), false))
+            .child(place("History", None, true))
+            .child(section("Branches", None));
+
+        for branch in &s.branches {
+            let dot_color = if branch.is_current { t.definition.palette.accent } else { orchard::LEAF };
+            let mut row = div()
+                .mx(px(WINDOW_EDGE - 2.))
+                .h(px(32.))
+                .px(px(metrics::sidebar::ROW_INSET))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(dot_color)));
+            row = if branch.is_current {
+                row.child(self.candy_pill(branch.name.clone(), t.definition.palette.accent, false))
+            } else {
+                row.child(sans(div().flex_1().truncate(), t, text_style::BODY, 500).child(branch.name.clone()))
+            };
+            if let Some(n) = branch.ahead.filter(|n| *n > 0) {
+                row = row.child(div().flex_1()).child(self.candy_pill(format!("↑{n}"), t.definition.palette.accent, false));
+            }
+            column = column.child(row);
+        }
+        column.child(section("Tags", Some(s.tag_count)))
+    }
+
+    fn history_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let header = div()
+            .h(px(PANE_HEADER_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .px(px(14.))
+            .gap(px(10.))
+            .child(
+                // The Simple and Graph segments, Graph chosen.
+                div()
+                    .h(px(metrics::control::REGULAR))
+                    .p(px(2.))
+                    .flex()
+                    .rounded_full()
+                    .bg(t.col(t.definition.field))
+                    .child(sans(div(), &t, text_style::BODY, 600).px(px(12.)).flex().items_center().text_color(t.col(t.definition.text2)).child("Simple"))
+                    .child(
+                        sans(div(), &t, text_style::BODY, 600)
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(t.col(t.definition.segment_selection))
+                            .shadow(card_shadow(&t))
+                            .child("Graph"),
+                    ),
+            )
+            .child(
+                sans(div(), &t, text_style::BODY, 600)
+                    .h(px(metrics::control::REGULAR))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(t.col(t.definition.field))
+                    .child("Local Branches"),
+            )
+            .child(div().flex_1())
+            .child(div().text_color(t.col(t.definition.text3)).child(format!("{} commits", s.commits.len())));
+
+        let commits = s.commits.clone();
+        let changed = s.status.files.len();
+        let selected = self.selected_commit;
+        let list = uniform_list(
+            "history",
+            commits.len() + usize::from(changed > 0),
+            cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                range
+                    .map(|ix| {
+                        let row = if changed > 0 && ix == 0 {
+                            this.uncommitted_row(changed)
+                        } else {
+                            let commit_ix = ix - usize::from(changed > 0);
+                            this.commit_row(&commits[commit_ix], commit_ix, selected == Some(commit_ix), cx)
+                        };
+                        div().w_full().px(px(8.)).child(row).into_any_element()
+                    })
+                    .collect()
+            }),
+        )
+        .flex_1();
+
+        self.card()
+            .w(px(metrics::columns::GRAPH_LIST.ideal + 60.))
+            .flex_shrink_0()
+            .child(header)
+            .child(list)
+    }
+
+    /// The graph's lane: a line through a node, the trunk's color.
+    fn graph_cell(&self, hollow: bool) -> Div {
+        let t = &self.theme;
+        let lane = t.col(t.definition.palette.accent);
+        let width = t.definition.graph.line_width;
+        let node = div().size(px(12.)).rounded_full().border(px(width)).border_color(lane);
+        let node = if hollow { node.bg(t.col(t.definition.background)) } else { node.bg(lane) };
+        div()
+            .w(px(metrics::graph::LEADING_INSET + t.definition.graph.lane_pitch + metrics::graph::TRAILING_INSET))
+            .h_full()
+            .flex_shrink_0()
+            .relative()
+            .child(
+                div()
+                    .absolute()
+                    .left(px(metrics::graph::LEADING_INSET + 6. - width / 2.))
+                    .top_0()
+                    .bottom_0()
+                    .w(px(width))
+                    .bg(lane),
+            )
+            .child(div().absolute().left(px(metrics::graph::LEADING_INSET)).top(px(HISTORY_ROW_HEIGHT / 2. - 6.)).child(node))
+    }
+
+    fn uncommitted_row(&self, changed: usize) -> AnyElement {
+        let t = &self.theme;
+        div()
+            .id("uncommitted")
+            .h(px(HISTORY_ROW_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(metrics::graph::SPACING))
+            .child(self.graph_cell(true))
+            .child(sans(div(), t, text_style::BODY, 600).child("Uncommitted Changes"))
+            .child(self.candy_pill(
+                format!("{changed} changed file{}", if changed == 1 { "" } else { "s" }),
+                t.definition.palette.accent,
+                false,
+            ))
+            .into_any_element()
+    }
+
+    fn commit_row(&self, c: &Commit, ix: usize, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let mut row = div()
+            .id(("commit", ix))
+            .h(px(HISTORY_ROW_HEIGHT))
+            .w_full()
+            .pr(px(metrics::graph::TRAILING_PADDING))
+            .flex()
+            .items_center()
+            .gap(px(metrics::graph::SPACING))
+            .rounded(px(t.definition.radii.row))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected_commit = Some(ix);
+                cx.notify();
+            }))
+            .child(self.graph_cell(false))
+            .child(self.avatar(&c.author.name, &c.author.email, HISTORY_AVATAR));
+        if selected {
+            row = row.bg(t.col(t.definition.selection));
+        } else {
+            row = row.hover(|s| s.bg(t.col(t.definition.hover)));
+        }
+        for tag in c.tags.iter().take(1) {
+            row = row.child(self.candy_pill(tag.clone(), orchard::HONEY, false));
+        }
+        let summary = sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 600);
+        let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
+        row.child(summary.child(c.summary.clone()))
+            .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
+            .into_any_element()
+    }
+
+    fn detail_card(&self, s: &RepoSnapshot) -> Div {
+        let t = &self.theme;
+        let card = self.card().flex_1().min_w_0();
+        let Some(c) = self.selected_commit.and_then(|ix| s.commits.get(ix)) else {
+            return card.items_center().justify_center().text_color(t.col(t.definition.text2)).child("No commit selected");
+        };
+        // The commit's header card: avatar, title, author, and its SHA pill.
+        let header = div()
+            .w_full()
+            .p(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .rounded(px(t.definition.radii.card))
+            .bg(t.col(t.definition.background))
+            .shadow(card_shadow(t))
+            .child(self.avatar(&c.author.name, &c.author.email, 44.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(sans(div().truncate(), t, t.definition.commit_title_size, t.definition.commit_title_weight).child(c.summary.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(4.))
+                            .child(sans(div(), t, text_style::CALLOUT, 600).child(c.author.name.clone()))
+                            .child(
+                                sans(div(), t, text_style::CALLOUT, 400)
+                                    .text_color(t.col(t.definition.text2))
+                                    .child(format!("authored this {}", relative_time(c.author.seconds))),
+                            ),
+                    ),
+            )
+            .child(
+                mono(div(), t, 11.0, 500)
+                    .h(px(24.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(t.col(t.definition.soft))
+                    .text_color(t.col(t.definition.text2))
+                    .child(c.short_sha.clone()),
+            );
+        let mut body = div().w_full().px(px(16.)).flex().flex_col().gap(px(6.)).text_color(t.col(t.definition.text2));
+        for line in c.body.lines() {
+            body = body.child(line.to_string());
+        }
+        card.child(div().size_full().p(px(14.)).flex().flex_col().gap(px(14.)).child(header).child(body))
+    }
+}
+
+// MARK: - Times
+
+fn now_seconds() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// A month and day from Unix seconds (UTC).
+fn month_day(seconds: i64) -> (usize, i64) {
+    // Howard Hinnant's civil-from-days.
+    let z = seconds.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (month as usize, day)
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// History's time column: "2h" today, then "Nov 23".
+fn short_time(seconds: i64) -> String {
+    let elapsed = now_seconds() - seconds;
+    match elapsed {
+        e if e < 60 => "now".into(),
+        e if e < 3600 => format!("{}m", e / 60),
+        e if e < 86_400 => format!("{}h", e / 3600),
+        _ => {
+            let (m, d) = month_day(seconds);
+            format!("{} {d}", MONTHS[m - 1])
+        }
+    }
+}
+
+/// "2 hours ago", as the commit header says it.
+fn relative_time(seconds: i64) -> String {
+    let elapsed = (now_seconds() - seconds).max(0);
+    let (n, unit) = match elapsed {
+        e if e < 60 => return "just now".into(),
+        e if e < 3600 => (e / 60, "minute"),
+        e if e < 86_400 => (e / 3600, "hour"),
+        e if e < 30 * 86_400 => (e / 86_400, "day"),
+        e if e < 365 * 86_400 => (e / (30 * 86_400), "month"),
+        e => (e / (365 * 86_400), "year"),
+    };
+    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
