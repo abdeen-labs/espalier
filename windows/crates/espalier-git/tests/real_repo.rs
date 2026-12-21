@@ -1,0 +1,81 @@
+// Runs the bundled git against throwaway repositories, with a hermetic
+// environment: no inherited global config and a fixed author.
+
+use std::fs;
+use std::path::Path;
+
+use espalier_git::{get_commits, get_status, AppFileStatusKind, ExecOptions, GitRuntime};
+
+fn hermetic(home: &Path) -> ExecOptions {
+    let mut options = ExecOptions::default();
+    for (k, v) in [
+        ("HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", home.join(".gitconfig").to_str().unwrap()),
+        ("GIT_AUTHOR_NAME", "Joe Bloggs"),
+        ("GIT_AUTHOR_EMAIL", "joe.bloggs@somewhere.com"),
+        ("GIT_COMMITTER_NAME", "Joe Bloggs"),
+        ("GIT_COMMITTER_EMAIL", "joe.bloggs@somewhere.com"),
+    ] {
+        options.env.insert(k.into(), Some(v.into()));
+    }
+    options
+}
+
+fn run(rt: &GitRuntime, dir: &Path, opts: &ExecOptions, args: &[&str]) {
+    rt.git(args, dir, "test", opts).unwrap();
+}
+
+#[test]
+fn reads_status_and_history_of_a_repository() {
+    let rt = GitRuntime::locate().expect("run windows/scripts/fetch-git.ps1 first");
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    let opts = hermetic(home.path());
+
+    run(&rt, dir, &opts, &["init", "-b", "main"]);
+    // Unborn: a branch, no tip, no history.
+    let status = get_status(&rt, dir, true).unwrap().unwrap();
+    assert_eq!(status.current_branch.as_deref(), Some("main"));
+    assert_eq!(status.current_tip, None);
+    assert!(get_commits(&rt, dir, None, Some(10), None, &[]).unwrap().is_empty());
+
+    fs::write(dir.join("a.txt"), "one\n").unwrap();
+    fs::write(dir.join("café é.txt"), "x\n").unwrap();
+    run(&rt, dir, &opts, &["add", "."]);
+    run(&rt, dir, &opts, &["commit", "-m", "First\n\nBody\n\nCo-authored-by: Ann <ann@x.org>"]);
+    run(&rt, dir, &opts, &["tag", "v1"]);
+
+    fs::write(dir.join("a.txt"), "two\n").unwrap();
+    fs::write(dir.join("new.txt"), "n\n").unwrap();
+    run(&rt, dir, &opts, &["mv", "café é.txt", "renamed.txt"]);
+
+    let status = get_status(&rt, dir, true).unwrap().unwrap();
+    let kind = |p: &str| status.files.iter().find(|f| f.path == p).map(|f| f.status.kind());
+    assert_eq!(kind("a.txt"), Some(AppFileStatusKind::Modified));
+    assert_eq!(kind("new.txt"), Some(AppFileStatusKind::Untracked));
+    assert_eq!(kind("renamed.txt"), Some(AppFileStatusKind::Renamed));
+    let renamed = status.files.iter().find(|f| f.path == "renamed.txt").unwrap();
+    assert_eq!(renamed.old_path.as_deref(), Some("café é.txt"));
+
+    let commits = get_commits(&rt, dir, None, Some(10), None, &[]).unwrap();
+    assert_eq!(commits.len(), 1);
+    let c = &commits[0];
+    assert_eq!(c.summary, "First");
+    assert_eq!(c.author.name, "Joe Bloggs");
+    assert_eq!(c.tags, ["v1"]);
+    assert_eq!(c.trailers[0].token, "Co-authored-by");
+    assert!(c.parent_shas.is_empty());
+}
+
+#[test]
+fn a_folder_that_isnt_a_repository_has_no_status() {
+    let rt = GitRuntime::locate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    // GIT_CEILING_DIRECTORIES stops git from finding a repository above.
+    let mut opts = hermetic(home.path());
+    opts.env.insert("GIT_CEILING_DIRECTORIES".into(), Some(dir.path().parent().unwrap().to_str().unwrap().into()));
+    let out = rt.git(&["status"], dir.path(), "test", &ExecOptions { success_exit_codes: vec![128], ..opts }).unwrap();
+    assert_eq!(out.exit_code, 128);
+}

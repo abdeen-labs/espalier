@@ -1,0 +1,10 @@
+# The Windows build of Espalier: a Rust workspace beside the Mac app.
+[workspace]
+resolver = "2"
+members = ["crates/espalier-git"]
+
+[workspace.package]
+edition = "2024"
+license = "MPL-2.0"
+version = "0.1.0"
+

@@ -1,0 +1,12 @@
+[package]
+name = "espalier-git"
+description = "Espalier's git layer: runs the bundled git and parses its output."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

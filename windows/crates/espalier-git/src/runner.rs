@@ -1,0 +1,184 @@
+// Ported from GitKit/Core/Dugite.swift and Core/Core.swift: finds the bundled
+// git, builds its environment, and runs it.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::GitError;
+
+/// Overrides the bundled git's folder, as `ESPALIER_GIT_DIR` does on the Mac.
+pub const OVERRIDE_VARIABLE: &str = "ESPALIER_GIT_DIR";
+
+/// The bundled git: a dugite-native folder holding `cmd/git.exe`.
+#[derive(Clone, Debug)]
+pub struct GitRuntime {
+    git_dir: PathBuf,
+}
+
+impl GitRuntime {
+    /// A runtime for the dugite-native folder at `git_dir`.
+    pub fn new(git_dir: impl Into<PathBuf>) -> Self {
+        Self { git_dir: git_dir.into() }
+    }
+
+    /// Finds the bundled git: `ESPALIER_GIT_DIR` when set, then `git`
+    /// beside the executable, then the checkout's `Vendor/git-windows`.
+    pub fn locate() -> Result<Self, GitError> {
+        if let Some(dir) = std::env::var_os(OVERRIDE_VARIABLE).filter(|v| !v.is_empty()) {
+            return Ok(Self::new(dir));
+        }
+        let mut candidates = Vec::new();
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("git"));
+            }
+        }
+        // A development build: windows/ sits beside Vendor/ in the checkout.
+        candidates.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Vendor/git-windows"));
+        candidates
+            .into_iter()
+            .map(Self::new)
+            .find(|runtime| runtime.git_executable().is_file())
+            .ok_or(GitError::GitNotFound)
+    }
+
+    /// The folder git was installed in.
+    pub fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    /// `cmd/git.exe`, Git for Windows' launcher.
+    pub fn git_executable(&self) -> PathBuf {
+        self.git_dir.join("cmd").join("git.exe")
+    }
+
+    /// The MSYS2 environment folder the build uses: `ucrt64` in current
+    /// builds, `mingw64` in older ones.
+    fn msys_env_dir(&self) -> PathBuf {
+        let ucrt = self.git_dir.join("ucrt64");
+        if ucrt.is_dir() { ucrt } else { self.git_dir.join("mingw64") }
+    }
+
+    /// The environment dugite sets for the bundled git, over the process's.
+    fn environment(&self, extra: &HashMap<String, Option<String>>) -> Vec<(OsString, Option<OsString>)> {
+        let env_dir = self.msys_env_dir();
+        let mut vars: Vec<(OsString, Option<OsString>)> = Vec::new();
+
+        let mut path = vec![env_dir.join("bin"), self.git_dir.join("usr").join("bin")];
+        if let Some(existing) = std::env::var_os("PATH") {
+            path.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(path) {
+            vars.push(("PATH".into(), Some(joined)));
+        }
+
+        let exec_path = std::env::var_os("GIT_EXEC_PATH")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| env_dir.join("libexec").join("git-core").into_os_string());
+        vars.push(("GIT_EXEC_PATH".into(), Some(exec_path)));
+        if std::env::var_os("GIT_CONFIG_SYSTEM").filter(|v| !v.is_empty()).is_none() {
+            vars.push(("GIT_CONFIG_SYSTEM".into(), Some(self.git_dir.join("etc").join("gitconfig").into())));
+        }
+        vars.push((
+            "GIT_TEMPLATE_DIR".into(),
+            Some(env_dir.join("share").join("git-core").join("templates").into()),
+        ));
+        // Git never asks on a terminal the app doesn't have.
+        vars.push(("GIT_TERMINAL_PROMPT".into(), Some("0".into())));
+
+        for (key, value) in extra {
+            vars.push((key.into(), value.as_ref().map(Into::into)));
+        }
+        vars
+    }
+}
+
+/// Options for one run of git.
+#[derive(Clone, Debug, Default)]
+pub struct ExecOptions {
+    /// Variables to set; `None` removes one.
+    pub env: HashMap<String, Option<String>>,
+    /// Written to git's standard input.
+    pub stdin: Option<Vec<u8>>,
+    /// Exit codes that count as success. Empty means only 0.
+    pub success_exit_codes: Vec<i32>,
+}
+
+/// What a run of git returned.
+#[derive(Clone, Debug)]
+pub struct GitOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exit_code: i32,
+}
+
+impl GitOutput {
+    /// Standard output decoded as UTF-8 with replacement characters.
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// Standard error decoded as UTF-8 with replacement characters.
+    pub fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
+
+impl GitRuntime {
+    /// Runs git with `args` in `cwd`, failing when its exit code isn't one
+    /// of `options.success_exit_codes`. `name` names the call in errors.
+    pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
+        let mut command = Command::new(self.git_executable());
+        command
+            .args(args)
+            .current_dir(cwd)
+            .stdin(if options.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        for (key, value) in self.environment(&options.env) {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // No console window flashes up for each run.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
+        if let Some(input) = &options.stdin {
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            let input = input.clone();
+            // Written on its own thread so a large input can't deadlock
+            // against git filling its output pipes.
+            std::thread::spawn(move || {
+                let _ = stdin.write_all(&input);
+            });
+        }
+        let output = child.wait_with_output().map_err(|source| GitError::Spawn { name: name.into(), source })?;
+        let exit_code = output.status.code().unwrap_or(-1);
+        let result = GitOutput { stdout: output.stdout, stderr: output.stderr, exit_code };
+
+        let accepted = if options.success_exit_codes.is_empty() {
+            exit_code == 0
+        } else {
+            options.success_exit_codes.contains(&exit_code)
+        };
+        if accepted {
+            Ok(result)
+        } else {
+            Err(GitError::Failed {
+                name: name.into(),
+                exit_code,
+                stderr: result.stderr_text(),
+            })
+        }
+    }
+}
