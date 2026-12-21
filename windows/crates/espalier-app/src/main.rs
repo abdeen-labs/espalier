@@ -22,12 +22,7 @@ use crate::views::MainWindow;
 
 /// The bundled faces (Resources/Fonts in EspalierUI).
 fn load_fonts(cx: &App) {
-    let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/allo/AlloVariable-Round.ttf"))),
-        Cow::Borrowed(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/maple-mono/MapleMonoNL[wght].ttf"))),
-        Cow::Borrowed(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/geist/Geist[wght].ttf"))),
-        Cow::Borrowed(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/geist-mono/GeistMono[wght].ttf"))),
-    ];
+    let fonts = espalier_theme::fonts::BUNDLED.iter().map(|f| Cow::Borrowed(f.bytes)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         eprintln!("Couldn't load the bundled fonts: {error:#}");
     }

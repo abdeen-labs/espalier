@@ -3,6 +3,8 @@
 //! `Themes/DefaultTheme.swift`, Blueberry's in `Themes/Palettes.swift`, and
 //! the metrics in `Metrics.swift`. `docs/DESIGN.md` is the look.
 
+pub mod fonts;
+
 /// An sRGB color with straight alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Color {
@@ -313,7 +315,8 @@ impl ThemeDefinition {
             control_lip: 3.0,
             scroll_edge_fade: 24.0,
             fonts: Fonts {
-                text_family: "Allo Variable",
+                // Allo, as DirectWrite names its weights (fonts.rs).
+                text_family: fonts::ALLO_FAMILY_ON_WINDOWS,
                 text_scale: 1.02,
                 code_family: "Maple Mono NL",
                 code_scale: 1.04,
