@@ -4,7 +4,7 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_sync_error, fetch, pop_stash, pull, push, split_upstream, switch_branch, ChangesStrategy, ExecOptions, GitError,
+    create_branch, describe_sync_error, fetch, pull, push, split_upstream, switch_branch, ChangesStrategy, ExecOptions, GitError,
     SwitchOutcome, SyncAction,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
@@ -47,8 +47,6 @@ pub enum Sheet {
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
     CherryPick { shas: Vec<String>, label: String, target: Option<String> },
-    /// "Restore Stashed Changes?"
-    RestoreStash { sha: String, branch: String },
     /// "Clone a Repository".
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
@@ -143,16 +141,6 @@ impl MainWindow {
         Some(name)
     }
 
-    /// Asks to restore the changes stashed on the current branch.
-    pub(crate) fn request_restore_stash(&mut self, cx: &mut Context<Self>) {
-        let Ok(snapshot) = &self.snapshot else { return };
-        let (Some(entry), Some(branch)) = (snapshot.current_stash.clone(), snapshot.status.current_branch.clone()) else { return };
-        if self.busy.is_none() {
-            self.sheet = Some(Sheet::RestoreStash { sha: entry.sha, branch });
-            cx.notify();
-        }
-    }
-
     /// The sheet's default button.
     pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
         match self.sheet.take() {
@@ -198,20 +186,6 @@ impl MainWindow {
                 }, |this, result| {
                     if let Err(error) = result {
                         this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
-                    }
-                });
-            }
-            Some(Sheet::RestoreStash { sha, branch }) => {
-                self.run(format!("Restoring changes on {branch}"), cx, move |rt, path, opts| pop_stash(rt, path, &sha, opts), |this, result| {
-                    match result {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            this.notice = Some(Notice {
-                                message: "The stashed changes conflicted. They're in the files with conflict markers, and still stashed.".into(),
-                                is_error: true,
-                            })
-                        }
-                        Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
                     }
                 });
             }
@@ -300,11 +274,11 @@ impl MainWindow {
     /// The Stashed Changes row under the files (StashedChangesRow's card).
     pub(crate) fn stashed_changes_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let snapshot = self.snapshot.as_ref().ok()?;
-        snapshot.current_stash.as_ref()?;
+        let newest = snapshot.current_stashes().next()?.sha.clone();
+        let count = snapshot.current_stashes().count();
         let t = self.theme;
         let d = &t.definition;
-        // The Stashes place's grape (PlaceIdentity.stashes).
-        let color = espalier_theme::Dynamic::fixed(0x9061D6, 0x7D52C2);
+        let color = crate::sidebar::STASHES;
         let tint = |(l, dk): (f32, f32)| hsla(t.c(color.at_alpha(l, dk)));
         let mut row = div()
             .id("stashed-changes")
@@ -320,7 +294,7 @@ impl MainWindow {
             .bg(tint(BANNER_TINT))
             .hover(move |s| s.bg(tint(BANNER_HOVER_TINT)))
             .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| this.request_restore_stash(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.show_place(crate::views::Place::Stash(newest.clone()), cx)))
             .child(
                 div()
                     .w(px(BANNER_MARK))
@@ -328,7 +302,8 @@ impl MainWindow {
                     .justify_center()
                     .child(crate::icons::icon(crate::icons::Icon::Stashes, BANNER_SYMBOL, t.col(d.text2))),
             )
-            .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 600).child("Stashed Changes"));
+            .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 600).child("Stashed Changes"))
+            .children((count > 1).then(|| crate::changes::tinted_pill(&t, &count.to_string(), color)));
         row = row.child(crate::icons::icon(crate::icons::Icon::ChevronRight, 10., t.col(d.text3)));
         Some(row.into_any_element())
     }
@@ -483,13 +458,6 @@ impl MainWindow {
                 };
                 ("New Branch".into(), Some(message), SHEET_COMPACT_WIDTH, "Create Branch".into(), Some(content))
             }
-            Sheet::RestoreStash { branch, .. } => (
-                "Restore Stashed Changes?".into(),
-                Some(format!("The changes stashed on {branch} come back to your working directory, and the stash is removed.")),
-                SHEET_COMPACT_WIDTH,
-                "Restore".into(),
-                None,
-            ),
         };
         self.sheet_card(title, message, width, confirm, content, cx)
     }
@@ -636,7 +604,7 @@ impl MainWindow {
     }
 
     /// A sheet's button: the default one in the prominent fill on its lip.
-    fn sheet_button(
+    pub(crate) fn sheet_button(
         &self,
         id: &'static str,
         label: String,
@@ -667,8 +635,24 @@ impl MainWindow {
 /// What the user is told when switching or creating a branch fails.
 pub(crate) fn describe_branch_error(error: &GitError) -> String {
     match error {
-        GitError::Failed { stderr, .. } if stderr.contains("would be overwritten") => {
-            "Your changes would be overwritten. Commit them, or leave them on this branch.".into()
+        GitError::Failed { stderr, name, .. } if stderr.contains("would be overwritten") => {
+            let action = match name.as_str() {
+                "popStashEntry" => "restore stashed changes",
+                "applyStashEntry" => "apply stashed changes",
+                n if n.starts_with("checkout") => "check out",
+                n if n.starts_with("merge") => "merge",
+                n if n.starts_with("rebase") => "rebase",
+                n if n.starts_with("cherryPick") => "cherry-pick",
+                n if n.starts_with("pull") => "pull",
+                _ => "continue",
+            };
+            // Git lists the files, each after a tab.
+            let files: Vec<String> = stderr.lines().filter_map(|l| l.strip_prefix('\t')).map(|f| format!("• {}", f.trim_end())).collect();
+            let mut message = format!("Can't {action} while your branch has uncommitted changes.");
+            if !files.is_empty() {
+                message += &format!(" These files would be overwritten:\n\n{}", files.join("\n"));
+            }
+            message
         }
         GitError::Failed { stderr, .. } => {
             let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Git failed.");

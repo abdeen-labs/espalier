@@ -9,6 +9,7 @@ pub mod merging;
 pub mod repository;
 pub mod rewriting;
 pub mod runner;
+mod stashing;
 pub mod status;
 pub mod sync;
 pub mod working;
@@ -27,7 +28,8 @@ pub use repository::{
 };
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, UnmergedEntrySummary, WorkingDirectoryFile};
-pub use branching::{check_branch_name, check_tag_name, create_branch_at, create_tag, delete_tag, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
+pub use branching::{check_branch_name, check_tag_name, create_branch_at, create_tag, delete_tag, create_branch, get_stashes, last_stash_for_branch, create_stash_entry, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
+pub use stashing::{apply_stash, drop_stash, pop_stash};
 pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]

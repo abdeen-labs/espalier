@@ -92,6 +92,8 @@ impl MainWindow {
         self.selected_file = None;
         self.diff = None;
         self.changes.reset(cx);
+        self.stash = Default::default();
+        self.sidebar_filter.update(cx, |f, cx| f.set_text("", cx));
         self.snapshot = Err(String::new());
         self.reload();
         self.place = if self.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) {

@@ -49,7 +49,10 @@ pub struct RepoSnapshot {
     pub status: StatusResult,
     pub commits: Vec<Commit>,
     pub branches: Vec<Branch>,
-    pub tag_count: usize,
+    /// The tags and their commits, newest version first.
+    pub tags: Vec<(String, String)>,
+    /// The stash's entries, newest first.
+    pub stashes: Vec<espalier_git::StashEntry>,
     /// History's graph: the uncommitted-work row, then a row per commit.
     pub graph: GraphLayout,
     /// The branches' colors, and the graph's tracks'.
@@ -67,8 +70,6 @@ pub struct RepoSnapshot {
     pub author: Option<(String, String)>,
     /// The remotes, `origin` first.
     pub remotes: Vec<String>,
-    /// The newest changes the app stashed on the current branch.
-    pub current_stash: Option<espalier_git::StashEntry>,
     /// A merge, rebase, cherry-pick or revert git is in the middle of.
     pub in_progress: Option<espalier_git::InProgress>,
     /// The git folder.
@@ -83,6 +84,12 @@ const HISTORY_PAGE: usize = 200;
 const LOCAL_COMMIT_LIMIT: usize = 100;
 
 impl RepoSnapshot {
+    /// The entries the app stashed on the current branch, newest first.
+    pub fn current_stashes(&self) -> impl Iterator<Item = &espalier_git::StashEntry> {
+        let current = self.status.current_branch.as_deref();
+        self.stashes.iter().filter(move |e| e.branch.is_some() && e.branch.as_deref() == current)
+    }
+
     pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition) -> Result<Self, GitError> {
         let status = get_status(runtime, path, true)?
             .ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
@@ -215,14 +222,26 @@ impl RepoSnapshot {
             Some((name.trim().to_string(), email.to_string()))
         });
 
-        let tags = runtime.git(&["tag", "--list"], path, "getTags", &ExecOptions::default())?;
-        let tag_count = tags.stdout_text().lines().filter(|l| !l.is_empty()).count();
+        // An annotated tag's commit is what it points at.
+        let output = runtime.git(
+            &["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)", "refs/tags"],
+            path,
+            "getTags",
+            &ExecOptions::default(),
+        )?;
+        let mut tags: Vec<(String, String)> = output
+            .stdout_text()
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\0');
+                let (name, object, peeled) = (parts.next()?, parts.next()?, parts.next().unwrap_or(""));
+                Some((name.to_string(), if peeled.is_empty() { object } else { peeled }.to_string()))
+            })
+            .collect();
+        tags.sort_by(|a, b| crate::sidebar::natural_cmp(&b.0, &a.0));
 
         let remotes = espalier_git::get_remotes(runtime, path, &ExecOptions::default())?;
-        let current_stash = match &status.current_branch {
-            Some(branch) => espalier_git::last_stash_for_branch(runtime, path, branch, &ExecOptions::default())?,
-            None => None,
-        };
+        let stashes = espalier_git::get_stashes(runtime, path, &ExecOptions::default())?;
 
         let name = path
             .file_name()
@@ -244,7 +263,8 @@ impl RepoSnapshot {
             status,
             commits,
             branches,
-            tag_count,
+            tags,
+            stashes,
             graph,
             branch_colors,
             tracks,
@@ -253,7 +273,6 @@ impl RepoSnapshot {
             line_counts,
             author,
             remotes,
-            current_stash,
             in_progress,
             git_dir,
             conflict_markers,

@@ -26,6 +26,7 @@ pub enum Confirmed {
     Rebase { onto: String },
     ResetTo { sha: String },
     DeleteTag { name: String },
+    DiscardStash { sha: String },
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -168,6 +169,7 @@ impl MainWindow {
             Confirmed::Rebase { onto } => self.start_rebase(onto, cx),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
+            Confirmed::DiscardStash { sha } => self.discard_stash_now(sha, cx),
             Confirmed::UndoCommit { sha } => {
                 let Some(runtime) = self.runtime.clone() else { return };
                 // The commit's message comes back to the composer.

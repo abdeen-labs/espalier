@@ -16,6 +16,8 @@ mod home;
 mod icons;
 mod menu;
 mod repo;
+mod sidebar;
+mod stashes;
 mod store;
 mod style;
 mod text_field;

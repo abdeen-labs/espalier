@@ -34,9 +34,9 @@ const HEADER_PILL_SPACING: f32 = 3.0;
 const HEADER_MIN_HEIGHT: f32 = 46.0;
 /// Roomy file rows (FileRowMetrics): 38 high, inset 8, padded 8, the
 /// checkbox, badge, and name 10 apart.
-const ROW_HEIGHT: f32 = 38.0;
-const ROW_INSET: f32 = 8.0;
-const ROW_PADDING: f32 = 8.0;
+pub(crate) const ROW_HEIGHT: f32 = 38.0;
+pub(crate) const ROW_INSET: f32 = 8.0;
+pub(crate) const ROW_PADDING: f32 = 8.0;
 const ROW_SPACING: f32 = 10.0;
 const LABEL_SPACING: f32 = 6.0;
 const COUNTS_SPACING: f32 = 8.0;
@@ -618,7 +618,7 @@ impl MainWindow {
     }
 
     /// The row's "+12" and "−4" pills, removed lines last.
-    fn row_count_pills(&self, added: u32, deleted: u32) -> Div {
+    pub(crate) fn row_count_pills(&self, added: u32, deleted: u32) -> Div {
         let t = self.theme;
         let pill = |text: String, color: Dynamic| {
             mono(div(), &t, 11.0, 600)
@@ -1071,7 +1071,7 @@ fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) -> Div {
 
 /// A tinted pill (TintedPill): the color at 16% (26% in dark) with its
 /// text mixed toward the ink.
-fn tinted_pill(t: &Theme, text: &str, color: Dynamic) -> Div {
+pub(crate) fn tinted_pill(t: &Theme, text: &str, color: Dynamic) -> Div {
     let fill = t.col(color.at_alpha(0.16, 0.26));
     let ink = match t.appearance {
         espalier_theme::Appearance::Light => t.c(color).blended(0.3, t.c(t.definition.text)),

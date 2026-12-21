@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use crate::stashing::pop_stash;
 use crate::{get_status, AppFileStatusKind, ExecOptions, GitError, GitOutput, GitRuntime};
 
 /// The marker in the message of a stash entry the app made, before the
@@ -41,6 +42,11 @@ pub struct StashEntry {
     pub sha: String,
     /// The branch the app stashed it for, when the app made it.
     pub branch: Option<String>,
+    /// Git's message, such as "On main: fix login".
+    pub message: String,
+    /// The stash commit's parents: the commit it was made on, its index,
+    /// and its untracked files when it was made with them.
+    pub parents: Vec<String>,
 }
 
 /// The message of a stash entry for `branch`.
@@ -212,16 +218,17 @@ pub fn get_stashes(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Res
     if !ref_exists(runtime, path, "refs/stash", base) {
         return Ok(Vec::new());
     }
-    let output = runtime.git(&["log", "-g", "-z", "--format=%gd%x1f%H%x1f%gs", "refs/stash", "--"], path, "getStashes", base)?;
+    let output = runtime.git(&["log", "-g", "-z", "--format=%gd%x1f%H%x1f%P%x1f%gs", "refs/stash", "--"], path, "getStashes", base)?;
     Ok(output
         .stdout_text()
         .split('\0')
         .filter_map(|record| {
-            let mut parts = record.trim_start_matches('\n').splitn(3, '\u{1f}');
+            let mut parts = record.trim_start_matches('\n').splitn(4, '\u{1f}');
             let name = parts.next()?.to_string();
             let sha = parts.next()?.to_string();
-            let message = parts.next().unwrap_or("");
-            (!name.is_empty()).then(|| StashEntry { name, sha, branch: branch_from_message(message) })
+            let parents = parts.next().unwrap_or("").split_whitespace().map(Into::into).collect();
+            let message = parts.next().unwrap_or("").to_string();
+            (!name.is_empty()).then(|| StashEntry { name, sha, branch: branch_from_message(&message), message, parents })
         })
         .collect())
 }
@@ -282,32 +289,6 @@ pub fn create_stash_entry(runtime: &GitRuntime, path: &Path, branch: &str, base:
         Err(error) => return Err(error),
     };
     Ok(output.stdout_text() != "No local changes to save\n")
-}
-
-/// Applies the entry whose commit is `sha` and drops it. Returns false when
-/// its changes conflicted: they're applied with conflict markers and the
-/// entry is kept, as `git stash pop` does, so nothing is lost.
-pub fn pop_stash(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOptions) -> Result<bool, GitError> {
-    let find = || -> Result<Option<StashEntry>, GitError> {
-        Ok(get_stashes(runtime, path, base)?.into_iter().find(|e| e.sha == sha))
-    };
-    if find()?.is_none() {
-        return Err(GitError::Parse("The stashed changes weren't found.".into()));
-    }
-    let mut options = base.clone();
-    options.success_exit_codes = vec![0, 1];
-    let output = runtime.git(&["stash", "apply", "--quiet", sha], path, "popStashEntry", &options)?;
-    if output.exit_code == 1 {
-        if output.stderr.iter().all(|b| b.is_ascii_whitespace()) || output.stdout_text().contains("CONFLICT") || output.stderr_text().contains("CONFLICT") {
-            return Ok(false);
-        }
-        return Err(GitError::Failed { name: "popStashEntry".into(), exit_code: 1, stderr: output.stderr_text() });
-    }
-    // Found again: its index may have changed since.
-    if let Some(entry) = find()? {
-        runtime.git(&["stash", "drop", "--quiet", &entry.name], path, "dropStashEntry", base)?;
-    }
-    Ok(true)
 }
 
 #[cfg(test)]

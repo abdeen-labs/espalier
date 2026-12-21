@@ -25,6 +25,9 @@ pub struct Store {
     pub last_clone_location: Option<PathBuf>,
     #[serde(default)]
     pub last_create_location: Option<PathBuf>,
+    /// The sidebar's sections opened or closed by hand.
+    #[serde(default)]
+    pub sidebar_expanded: std::collections::BTreeMap<String, bool>,
 }
 
 fn data_dir() -> Option<PathBuf> {

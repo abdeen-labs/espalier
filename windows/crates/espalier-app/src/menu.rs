@@ -49,6 +49,12 @@ pub enum MenuAction {
     TagCommit(String),
     DeleteTag(String),
     CherryPick(String),
+    /// Stashes every change for the current branch.
+    StashAll,
+    RestoreStash(String),
+    ApplyStash(String),
+    /// Asks, then drops a stash.
+    DiscardStash(String),
     /// Opens a file in its default app.
     OpenFile(PathBuf),
     /// Settles one conflict of the shown file.
@@ -195,6 +201,10 @@ impl MainWindow {
             MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),
             MenuAction::DeleteTag(name) => self.request_delete_tag(name, cx),
             MenuAction::CherryPick(sha) => self.open_cherry_pick(sha, cx),
+            MenuAction::StashAll => self.stash_all(cx),
+            MenuAction::RestoreStash(sha) => self.restore_stash(sha, cx),
+            MenuAction::ApplyStash(sha) => self.apply_stash_now(sha, cx),
+            MenuAction::DiscardStash(sha) => self.request_discard_stash(sha, cx),
             MenuAction::OpenFile(path) => {
                 // Explorer opens a file in its default app; no shell reads the name.
                 let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();

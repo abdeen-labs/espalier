@@ -310,15 +310,19 @@ impl MainWindow {
             .child(self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)))
             .child(icon(Icon::OpenExternally, 15., t.col(t.definition.text2)))
             .child(icon(Icon::More, 15., t.col(t.definition.text2)));
-        let body: AnyElement = match &self.diff {
-            Some(Ok(diff)) if diff.is_binary => {
+        column.child(header).children(self.diff.as_ref().map(|diff| self.read_only_diff(diff)))
+    }
+
+    /// A diff that can't be staged from: its lines, or why there are none.
+    pub(crate) fn read_only_diff(&self, diff: &Result<Rc<FileDiff>, String>) -> AnyElement {
+        let t = self.theme;
+        match diff {
+            Ok(diff) if diff.is_binary => {
                 div().flex_1().flex().items_center().justify_center().text_color(t.col(t.definition.text2)).child("Binary File").into_any_element()
             }
-            Some(Ok(diff)) => self.diff_lines(diff.clone()).into_any_element(),
-            Some(Err(e)) => div().p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()).into_any_element(),
-            None => div().into_any_element(),
-        };
-        column.child(header).child(body)
+            Ok(diff) => self.diff_lines(diff.clone()).into_any_element(),
+            Err(e) => div().p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()).into_any_element(),
+        }
     }
 
     /// The diff's lines: full-width bands for changes, numbers in the

@@ -43,10 +43,14 @@ const REMOTE_TINT_SCALE: f32 = 0.6;
 const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
 /// The place the window shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
     Changes,
     History,
+    /// A tag: the history, focused on its commit.
+    Tag(String),
+    /// A stash entry, by its commit.
+    Stash(String),
 }
 
 pub struct MainWindow {
@@ -70,6 +74,10 @@ pub struct MainWindow {
     /// The toast showing: its message, once its timer is running.
     pub(crate) toast_shown: Option<String>,
     pub(crate) conflicts: crate::conflicts::ConflictState,
+    pub(crate) stash: crate::stashes::StashView,
+    /// The sidebar's filter field.
+    pub(crate) sidebar_filter: gpui::Entity<crate::text_field::TextField>,
+    pub(crate) history_scroll: gpui::UniformListScrollHandle,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
     pub(crate) menu: Option<crate::menu::ContextMenu>,
@@ -106,6 +114,8 @@ impl MainWindow {
             }
         })
         .detach();
+        let sidebar_filter = cx.new(|cx| crate::text_field::TextField::new(cx, "Filter", false, crate::text_field::FieldLook::body(&theme)));
+        cx.subscribe(&sidebar_filter, |_, _, _, cx| cx.notify()).detach();
         let missing_git = runtime.is_none();
         let mut this = Self {
             theme,
@@ -126,6 +136,9 @@ impl MainWindow {
             popover: None,
             menu: None,
             conflicts: Default::default(),
+            stash: Default::default(),
+            sidebar_filter,
+            history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
             store: crate::store::Store::load(),
         };
@@ -168,6 +181,7 @@ impl MainWindow {
         }
         self.reconcile_conflicts();
         self.reconcile_changes();
+        self.reconcile_stash();
     }
 
     /// Selects a commit, loads its files, and selects its first.
@@ -250,9 +264,10 @@ impl Render for MainWindow {
             }
         };
 
-        let content = match self.place {
+        let content = match &self.place {
+            Place::Stash(sha) => self.stash_place(&snapshot, sha, cx),
             Place::Changes => self.changes_place(window, cx),
-            Place::History => div()
+            Place::History | Place::Tag(_) => div()
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -295,7 +310,7 @@ impl MainWindow {
     }
 
     /// A candy pill: a fully rounded tint of `color` with its name.
-    fn candy_pill(&self, label: impl Into<SharedString>, color: Dynamic, filled: bool) -> Div {
+    pub(crate) fn candy_pill(&self, label: impl Into<SharedString>, color: Dynamic, filled: bool) -> Div {
         self.candy_pill_with(None, label, color, filled)
     }
 
@@ -531,141 +546,6 @@ impl MainWindow {
             .child(caption(Icon::Close, WindowControlArea::Close))
     }
 
-    fn sidebar(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
-        let t = &self.theme;
-        let place = |glyph: Icon, label: &str, count: Option<usize>, selected: bool| {
-            let mut row = div()
-                .id(SharedString::from(format!("place-{label}")))
-                .mx(px(WINDOW_EDGE - 2.))
-                .h(px(32.))
-                .px(px(metrics::sidebar::ROW_INSET))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(t.definition.radii.row));
-            if selected {
-                row = row
-                    .bg(t.col(t.definition.sidebar_selection))
-                    .text_color(t.col(t.definition.sidebar_selection_text));
-            }
-            let weight = if selected && t.definition.sidebar_selection_is_bold { 700 } else { 500 };
-            let tint = if selected { t.definition.palette.accent } else { t.definition.text2 };
-            row = row.child(icon(glyph, metrics::sidebar::GLYPH_SIZE - 2., t.col(tint)));
-            row = row.child(sans(div().flex_1(), t, text_style::BODY, weight).child(label.to_string()));
-            if let Some(n) = count {
-                row = row.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
-            }
-            row
-        };
-        let section = |label: &str, count: Option<usize>, open: bool, add: bool| {
-            let mut head = div()
-                .mx(px(WINDOW_EDGE - 2.))
-                .mt(px(14.))
-                .h(px(28.))
-                .px(px(metrics::sidebar::ROW_INSET - 6.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(t.definition.text3)))
-                .child(sans(div(), t, t.definition.section_label_size + 2.0, t.definition.section_label_weight).child(label.to_string()));
-            if let Some(n) = count {
-                head = head.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
-            }
-            if add {
-                head = head.child(div().flex_1()).child(icon(Icon::Plus, 14., t.col(t.definition.text3)));
-            }
-            head
-        };
-
-        let changes = s.status.files.len();
-        let mut column = div()
-            .w(px(metrics::columns::SIDEBAR.ideal))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .pt(px(4.))
-            .child(place(Icon::Changes, "Changes", (changes > 0).then_some(changes), self.place == Place::Changes).on_click(cx.listener(|this, _, _, cx| {
-                this.place = Place::Changes;
-                cx.notify();
-            })))
-            .child(place(Icon::History, "History", None, self.place == Place::History).on_click(cx.listener(|this, _, _, cx| {
-                this.place = Place::History;
-                cx.notify();
-            })))
-            .child(section("Branches", None, true, false).child(div().flex_1()).child(
-                div()
-                    .id("new-branch")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| this.open_new_branch(window, cx)))
-                    .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
-            ));
-
-        for branch in &s.branches {
-            let dot_color = s.branch_color(&branch.name).unwrap_or(t.definition.trunk());
-            let target = branch.name.clone();
-            let mut row = div()
-                .id(SharedString::from(format!("branch:{}", branch.name)))
-                .mx(px(WINDOW_EDGE - 2.))
-                .rounded(px(t.definition.radii.row))
-                .when(!branch.is_current, |row| row.cursor_pointer().hover(|s| s.bg(t.col(t.definition.hover))))
-                .on_click(cx.listener(move |this, _, _, cx| this.request_switch(target.clone(), cx)))
-                .on_mouse_down(gpui::MouseButton::Right, {
-                    let name = branch.name.clone();
-                    let is_current = branch.is_current;
-                    let current = s.status.current_branch.clone();
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        use crate::menu::{MenuAction, MenuEntry};
-                        let mut entries = Vec::new();
-                        match (&current, is_current) {
-                            (Some(current), false) => {
-                                entries.push(MenuEntry::item(format!("Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: false }));
-                                entries.push(MenuEntry::item(format!("Squash and Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: true }));
-                                entries.push(MenuEntry::item(format!("Rebase {current} onto {name}"), MenuAction::Rebase { branch: name.clone() }));
-                                entries.push(MenuEntry::Separator);
-                                entries.push(MenuEntry::item("Switch to Branch", MenuAction::SwitchBranch(name.clone())));
-                            }
-                            _ => {}
-                        }
-                        entries.push(MenuEntry::item("Copy Branch Name", MenuAction::Copy(name.clone())));
-                        this.open_menu(event.position, entries, cx);
-                    })
-                })
-                .h(px(32.))
-                .px(px(metrics::sidebar::ROW_INSET))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(dot_color)));
-            row = if branch.is_current {
-                row.child(self.candy_pill(branch.name.clone(), t.definition.palette.accent, false))
-            } else {
-                row.child(sans(div().flex_1().truncate(), t, text_style::BODY, 500).child(branch.name.clone()))
-            };
-            if let Some(n) = branch.ahead.filter(|n| *n > 0) {
-                row = row.child(div().flex_1()).child(self.candy_pill(format!("↑{n}"), t.definition.palette.accent, false));
-            }
-            column = column.child(row);
-        }
-        // The sidebar's filter field, at its foot.
-        let filter = div()
-            .mx(px(WINDOW_EDGE - 2.))
-            .mb(px(WINDOW_EDGE))
-            .h(px(metrics::control::REGULAR))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded_full()
-            .bg(t.col(t.definition.quiet_control))
-            .text_color(t.col(t.definition.text3))
-            .child(icon(Icon::Filter, 14., t.col(t.definition.text3)))
-            .child("Filter");
-        column
-            .child(section("Tags", Some(s.tag_count), false, false))
-            .child(div().flex_1())
-            .child(filter)
-    }
-
     fn history_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let header = div()
@@ -770,6 +650,7 @@ impl MainWindow {
                     .collect()
             }),
         )
+        .track_scroll(&self.history_scroll)
         .flex_1();
 
         self.card()
