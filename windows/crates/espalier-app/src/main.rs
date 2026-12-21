@@ -5,6 +5,7 @@
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod detail;
 mod icons;
 mod repo;
 mod style;
@@ -64,7 +65,7 @@ fn main() {
                 window_min_size: Some(size(px(metrics::window::MINIMUM_WIDTH), px(metrics::window::MINIMUM_HEIGHT))),
                 ..Default::default()
             },
-            move |_, cx| cx.new(|_| MainWindow::new(theme, snapshot.clone())),
+            move |_, cx| cx.new(|_| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), snapshot.clone())),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

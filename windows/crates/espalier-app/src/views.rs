@@ -3,9 +3,11 @@
 // floating on it, 10 apart, 4 after the sidebar and 12 from the window's
 // edges (Shell/FloatingPanes.swift).
 
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use espalier_git::Commit;
+use espalier_git::{get_changed_files, get_commit_diff, Changeset, Commit, FileDiff, GitRuntime};
 use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString, Window,
@@ -24,18 +26,67 @@ const AFTER_SIDEBAR: f32 = 4.0;
 const PANE_HEADER_HEIGHT: f32 = 46.0;
 const HISTORY_ROW_HEIGHT: f32 = 42.0;
 const HISTORY_AVATAR: f32 = 22.0;
-const REF_CAPSULE_HEIGHT: f32 = 18.0;
+/// Default's ref tags are pills (Metrics.Pill when not mono).
+const REF_CAPSULE_HEIGHT: f32 = 20.0;
+const REF_CAPSULE_PADDING: f32 = 8.0;
+const REF_CAPSULE_SYMBOL: f32 = 9.0;
 
 pub struct MainWindow {
-    theme: Theme,
-    snapshot: Result<RepoSnapshot, String>,
-    selected_commit: Option<usize>,
+    pub(crate) theme: Theme,
+    runtime: Option<GitRuntime>,
+    path: PathBuf,
+    snapshot: Result<Rc<RepoSnapshot>, String>,
+    pub(crate) selected_commit: Option<usize>,
+    /// The selected commit's files, and the selected file's diff.
+    pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
+    pub(crate) selected_file: Option<usize>,
+    pub(crate) diff: Option<Result<Rc<FileDiff>, String>>,
 }
 
 impl MainWindow {
-    pub fn new(theme: Theme, snapshot: Result<RepoSnapshot, String>) -> Self {
-        let selected_commit = snapshot.as_ref().ok().filter(|s| !s.commits.is_empty()).map(|_| 0);
-        Self { theme, snapshot, selected_commit }
+    pub fn new(theme: Theme, runtime: Option<GitRuntime>, path: PathBuf, snapshot: Result<RepoSnapshot, String>) -> Self {
+        let mut window = Self {
+            theme,
+            runtime,
+            path,
+            snapshot: snapshot.map(Rc::new),
+            selected_commit: None,
+            changeset: None,
+            selected_file: None,
+            diff: None,
+        };
+        if window.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
+            window.select_commit(0);
+        }
+        window
+    }
+
+    /// Selects a commit, loads its files, and selects its first.
+    fn select_commit(&mut self, ix: usize) {
+        self.selected_commit = Some(ix);
+        self.changeset = None;
+        self.selected_file = None;
+        self.diff = None;
+        let (Ok(snapshot), Some(runtime)) = (&self.snapshot, &self.runtime) else { return };
+        let Some(commit) = snapshot.commits.get(ix) else { return };
+        let changeset = get_changed_files(runtime, &self.path, &commit.sha).map(Rc::new).map_err(|e| e.to_string());
+        let has_files = changeset.as_ref().is_ok_and(|c| !c.files.is_empty());
+        self.changeset = Some(changeset);
+        if has_files {
+            self.select_file(0);
+        }
+    }
+
+    /// Selects a file of the selected commit and loads its diff.
+    pub(crate) fn select_file(&mut self, ix: usize) {
+        self.selected_file = Some(ix);
+        let (Ok(snapshot), Some(runtime), Some(Ok(changeset)), Some(commit_ix)) =
+            (&self.snapshot, &self.runtime, &self.changeset, self.selected_commit)
+        else {
+            return;
+        };
+        let (Some(commit), Some(file)) = (snapshot.commits.get(commit_ix), changeset.files.get(ix)) else { return };
+        self.diff = Some(get_commit_diff(runtime, &self.path, &commit.sha, file).map(Rc::new).map_err(|e| e.to_string()));
     }
 }
 
@@ -75,7 +126,7 @@ impl Render for MainWindow {
                         .pr(px(WINDOW_EDGE))
                         .pb(px(WINDOW_EDGE))
                         .child(self.history_card(&snapshot, cx))
-                        .child(self.detail_card(&snapshot)),
+                        .child(self.detail_card(&snapshot, cx)),
                 ),
         )
     }
@@ -85,7 +136,7 @@ impl Render for MainWindow {
 
 impl MainWindow {
     /// A cream card floating on the backdrop.
-    fn card(&self) -> Div {
+    pub(crate) fn card(&self) -> Div {
         let t = &self.theme;
         div()
             .bg(t.col(t.definition.background))
@@ -112,21 +163,22 @@ impl MainWindow {
         let pill = div()
             .flex_shrink_0()
             .h(px(REF_CAPSULE_HEIGHT))
-            .px(px(7.))
+            .px(px(REF_CAPSULE_PADDING))
             .flex()
             .items_center()
             .rounded_full()
             .gap(px(3.))
             .bg(fill)
             .text_color(text)
-            .children(glyph.map(|g| icon(g, 10., text)))
+            .children(glyph.map(|g| icon(g, REF_CAPSULE_SYMBOL, text)))
             .child(label.into());
-        mono(pill, t, 10.0, 600)
+        // Typography.namePill: the sans at the subheadline size, bold.
+        sans(pill, t, 11.0, 700)
     }
 
     /// The round monogram standing in for an author's avatar, in a tone
     /// chosen by their email.
-    fn avatar(&self, name: &str, email: &str, size: f32) -> Div {
+    pub(crate) fn avatar(&self, name: &str, email: &str, size: f32) -> Div {
         let t = &self.theme;
         let tones = t.definition.tones;
         let palette = [tones.cyan, tones.orange, tones.pink, tones.violet, tones.blue, tones.green];
@@ -408,19 +460,45 @@ impl MainWindow {
                     ),
             )
             .child(
-                sans(div(), &t, text_style::BODY, 600)
-                    .h(px(metrics::control::REGULAR))
+                // A small quiet capsule (12 in the quiet weight, 26 high)
+                // with its chevron at 9 in tertiary text, 6 after the title.
+                sans(div(), &t, 12.0, t.definition.quiet_button_weight)
+                    .flex_shrink_0()
+                    .h(px(metrics::control::SMALL))
                     .px(px(12.))
                     .flex()
                     .items_center()
                     .rounded_full()
                     .gap(px(6.))
+                    // Default's quiet capsules are flat: the field fill.
                     .bg(t.col(t.definition.field))
                     .child("Local Branches")
-                    .child(icon(Icon::ChevronUpDown, 12., t.col(t.definition.text2))),
+                    .child(icon(Icon::ChevronUpDown, 9., t.col(t.definition.text3))),
             )
-            .child(div().flex_1())
-            .child(div().text_color(t.col(t.definition.text3)).child(format!("{} commits", s.commits.len())));
+            // Shown whole or not at all: after an empty first item, a count
+            // without room wraps to a second line, which the one-line box
+            // clips.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(20.))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .child(div().w(px(0.)).h(px(20.)))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .h(px(20.))
+                            .flex()
+                            .items_center()
+                            .text_size(px(12.0 * t.definition.fonts.text_scale))
+                            .text_color(t.col(t.definition.text3))
+                            .child(format!("{} commits", s.commits.len())),
+                    ),
+            );
 
         let commits = s.commits.clone();
         let changed = s.status.files.len();
@@ -445,8 +523,9 @@ impl MainWindow {
         .flex_1();
 
         self.card()
-            .w(px(metrics::columns::GRAPH_LIST.ideal + 60.))
-            .flex_shrink_0()
+            .flex_basis(px(metrics::columns::GRAPH_LIST.ideal))
+            .flex_shrink(1.)
+            .min_w(px(metrics::columns::GRAPH_LIST.min))
             .child(header)
             .child(list)
     }
@@ -485,7 +564,7 @@ impl MainWindow {
             .items_center()
             .gap(px(metrics::graph::SPACING))
             .child(self.graph_cell(true))
-            .child(sans(div(), t, text_style::BODY, 600).child("Uncommitted Changes"))
+            .child(sans(div(), t, text_style::BODY, 500).child("Uncommitted Changes"))
             .child(self.candy_pill(
                 format!("{changed} changed file{}", if changed == 1 { "" } else { "s" }),
                 t.definition.palette.accent,
@@ -506,7 +585,9 @@ impl MainWindow {
             .gap(px(metrics::graph::SPACING))
             .rounded(px(t.definition.radii.row))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected_commit = Some(ix);
+                if this.selected_commit != Some(ix) {
+                    this.select_commit(ix);
+                }
                 cx.notify();
             }))
             .child(self.graph_cell(false))
@@ -519,68 +600,13 @@ impl MainWindow {
         for tag in c.tags.iter().take(1) {
             row = row.child(self.candy_pill_with(Some(Icon::Tag), tag.clone(), orchard::HONEY, false));
         }
-        let summary = sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 600);
+        // Medium titles; bold for HEAD's commit, the first in the log.
+        let weight = if ix == 0 { 700 } else { 500 };
+        let summary = sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
         row.child(summary.child(c.summary.clone()))
             .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
             .into_any_element()
-    }
-
-    fn detail_card(&self, s: &RepoSnapshot) -> Div {
-        let t = &self.theme;
-        let card = self.card().flex_1().min_w_0();
-        let Some(c) = self.selected_commit.and_then(|ix| s.commits.get(ix)) else {
-            return card.items_center().justify_center().text_color(t.col(t.definition.text2)).child("No commit selected");
-        };
-        // The commit's header card: avatar, title, author, and its SHA pill.
-        let header = div()
-            .w_full()
-            .p(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(14.))
-            .rounded(px(t.definition.radii.card))
-            .bg(t.col(t.definition.background))
-            .shadow(card_shadow(t))
-            .child(self.avatar(&c.author.name, &c.author.email, 44.))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(sans(div().truncate(), t, t.definition.commit_title_size, t.definition.commit_title_weight).child(c.summary.clone()))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(4.))
-                            .child(sans(div(), t, text_style::CALLOUT, 600).child(c.author.name.clone()))
-                            .child(
-                                sans(div(), t, text_style::CALLOUT, 400)
-                                    .text_color(t.col(t.definition.text2))
-                                    .child(format!("authored this {}", relative_time(c.author.seconds))),
-                            ),
-                    ),
-            )
-            .child(
-                mono(div(), t, 11.0, 500)
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .bg(t.col(t.definition.soft))
-                    .gap(px(6.))
-                    .text_color(t.col(t.definition.text2))
-                    .child(c.short_sha.clone())
-                    .child(icon(Icon::Copy, 12., t.col(t.definition.text2))),
-            );
-        let mut body = div().w_full().px(px(16.)).flex().flex_col().gap(px(6.)).text_color(t.col(t.definition.text2));
-        for line in c.body.lines() {
-            body = body.child(line.to_string());
-        }
-        card.child(div().size_full().p(px(14.)).flex().flex_col().gap(px(14.)).child(header).child(body))
     }
 }
 
@@ -607,7 +633,7 @@ fn month_day(seconds: i64) -> (usize, i64) {
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// History's time column: "2h" today, then "Nov 23".
-fn short_time(seconds: i64) -> String {
+pub(crate) fn short_time(seconds: i64) -> String {
     let elapsed = now_seconds() - seconds;
     match elapsed {
         e if e < 60 => "now".into(),
@@ -621,7 +647,7 @@ fn short_time(seconds: i64) -> String {
 }
 
 /// "2 hours ago", as the commit header says it.
-fn relative_time(seconds: i64) -> String {
+pub(crate) fn relative_time(seconds: i64) -> String {
     let elapsed = (now_seconds() - seconds).max(0);
     let (n, unit) = match elapsed {
         e if e < 60 => return "just now".into(),

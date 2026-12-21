@@ -1,10 +1,12 @@
 //! Espalier's git layer for Windows: runs the bundled git (dugite-native)
 //! and parses its output. Ported from the Mac app's GitKit.
 
+pub mod changes;
 pub mod log;
 pub mod runner;
 pub mod status;
 
+pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, WorkingDirectoryFile};

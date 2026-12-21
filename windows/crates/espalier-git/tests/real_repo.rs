@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use espalier_git::{get_commits, get_status, AppFileStatusKind, ExecOptions, GitRuntime};
+use espalier_git::{get_changed_files, get_commit_diff, get_commits, get_status, AppFileStatusKind, DiffLineKind, ExecOptions, GitRuntime};
 
 fn hermetic(home: &Path) -> ExecOptions {
     let mut options = ExecOptions::default();
@@ -78,4 +78,37 @@ fn a_folder_that_isnt_a_repository_has_no_status() {
     opts.env.insert("GIT_CEILING_DIRECTORIES".into(), Some(dir.path().parent().unwrap().to_str().unwrap().into()));
     let out = rt.git(&["status"], dir.path(), "test", &ExecOptions { success_exit_codes: vec![128], ..opts }).unwrap();
     assert_eq!(out.exit_code, 128);
+}
+
+#[test]
+fn reads_a_commits_files_and_a_files_diff() {
+    let rt = GitRuntime::locate().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    let opts = hermetic(home.path());
+    run(&rt, dir, &opts, &["init", "-b", "main"]);
+    fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+    fs::write(dir.join("[x].txt"), "literal\n").unwrap();
+    run(&rt, dir, &opts, &["add", "."]);
+    run(&rt, dir, &opts, &["commit", "-m", "First"]);
+    fs::write(dir.join("a.txt"), "one\nTWO\nthree\nfour\n").unwrap();
+    fs::write(dir.join("[x].txt"), "changed\n").unwrap();
+    run(&rt, dir, &opts, &["commit", "-am", "Second"]);
+
+    let sha = get_commits(&rt, dir, None, Some(1), None, &[]).unwrap()[0].sha.clone();
+    let set = get_changed_files(&rt, dir, &sha).unwrap();
+    assert_eq!(set.files.len(), 2);
+    assert_eq!((set.lines_added, set.lines_deleted), (3, 2));
+
+    let a = set.files.iter().find(|f| f.path == "a.txt").unwrap();
+    let diff = get_commit_diff(&rt, dir, &sha, a).unwrap();
+    let adds: Vec<_> = diff.lines.iter().filter(|l| l.kind == DiffLineKind::Add).map(|l| l.text.as_str()).collect();
+    assert_eq!(adds, ["TWO", "four"]);
+
+    // A name with pattern characters matches only itself.
+    let x = set.files.iter().find(|f| f.path == "[x].txt").unwrap();
+    let diff = get_commit_diff(&rt, dir, &sha, x).unwrap();
+    assert!(diff.lines.iter().any(|l| l.text == "changed"));
+    assert!(!diff.lines.iter().any(|l| l.text == "TWO"));
 }
