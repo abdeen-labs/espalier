@@ -67,6 +67,23 @@ pub struct FieldLook {
     pub selection: Hsla,
 }
 
+impl FieldLook {
+    /// A plain field's text: the body size in the text face.
+    pub fn body(theme: &espalier_theme::Theme) -> Self {
+        use crate::style::ThemeExt;
+        let d = &theme.definition;
+        FieldLook {
+            font: gpui::Font { family: d.fonts.text_family.into(), weight: gpui::FontWeight(400.), ..gpui::font(d.fonts.text_family) },
+            size: gpui::px(13.0 * d.fonts.text_scale),
+            line_height: gpui::px(18.),
+            color: theme.col(d.text),
+            placeholder: theme.col(d.text3),
+            caret: theme.col(d.palette.accent),
+            selection: theme.col(d.palette.accent.at_alpha(d.text_selection_alpha.0, d.text_selection_alpha.1)),
+        }
+    }
+}
+
 pub struct TextField {
     focus_handle: FocusHandle,
     content: String,

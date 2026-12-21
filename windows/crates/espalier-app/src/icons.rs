@@ -82,6 +82,14 @@ icons! {
     Fetch => "refresh-cw", "arrow.trianglehead.2.clockwise.rotate.90";
     NoUpstream => "circle-dashed", "circle.dashed";
     OpenExternally => "external-link", "arrow.up.forward.app";
+    // Get Started and the repository popover.
+    WatchFolder => "folder-plus", "folder.badge.plus";
+    CloneRepository => "circle-arrow-down", "arrow.down.circle";
+    CreateRepository => "circle-plus", "plus.circle";
+    DropFolder => "file-down", "arrow.down.doc";
+    Remove => "trash", "trash";
+    PullRequest => "git-pull-request", "arrow.triangle.pull";
+    Check => "check", "checkmark";
     // Windows' caption buttons.
     Minimize => "minus", "minus";
     Maximize => "square", "square";

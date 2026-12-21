@@ -9,8 +9,10 @@ mod branches;
 mod changes;
 mod detail;
 mod graph_view;
+mod home;
 mod icons;
 mod repo;
+mod store;
 mod style;
 mod text_field;
 mod views;
@@ -22,7 +24,6 @@ use espalier_git::GitRuntime;
 use espalier_theme::{metrics, Appearance, Theme};
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 
-use crate::repo::RepoSnapshot;
 use crate::views::MainWindow;
 
 /// The bundled faces (Resources/Fonts in EspalierUI).
@@ -34,10 +35,8 @@ fn load_fonts(cx: &App) {
 }
 
 fn main() {
-    let path = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().expect("a working directory"));
+    // A folder named on the command line opens; else the one open last.
+    let path = std::env::args_os().nth(1).map(PathBuf::from);
     let appearance = match std::env::var("ESPALIER_APPEARANCE").as_deref() {
         Ok("dark") => Appearance::Dark,
         _ => Appearance::Light,
@@ -45,14 +44,10 @@ fn main() {
 
     let theme = Theme::default_look(appearance);
     let runtime = GitRuntime::locate();
-    let snapshot = runtime
-        .as_ref()
-        .map_err(|e| e.to_string())
-        .and_then(|rt| RepoSnapshot::load(rt, &path, &theme.definition).map_err(|e| e.to_string()));
-
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
         text_field::bind_keys(cx);
+        views::bind_keys(cx);
         let bounds = Bounds::centered(
             None,
             size(px(metrics::window::DEFAULT_WIDTH), px(metrics::window::DEFAULT_HEIGHT)),
@@ -70,7 +65,7 @@ fn main() {
                 window_min_size: Some(size(px(metrics::window::MINIMUM_WIDTH), px(metrics::window::MINIMUM_HEIGHT))),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), snapshot.clone(), window, cx)),
+            move |window, cx| cx.new(|cx| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), window, cx)),
         )
         .detach_and_log_err(cx);
         cx.activate(true);

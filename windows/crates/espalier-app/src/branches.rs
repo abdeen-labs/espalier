@@ -45,6 +45,10 @@ pub enum Sheet {
     NewBranch { name: Entity<TextField>, error: Option<String> },
     /// "Restore Stashed Changes?"
     RestoreStash { sha: String, branch: String },
+    /// "Clone a Repository".
+    CloneRepository(crate::home::CloneSheet),
+    /// "Create a New Repository".
+    CreateRepository(crate::home::CreateSheet),
 }
 
 /// A message under the toolbar after something failed or needs a word.
@@ -139,6 +143,8 @@ impl MainWindow {
     pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
         match self.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
+            Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
+            Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::NewBranch { name, error }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -326,7 +332,9 @@ impl MainWindow {
         let sheet = self.sheet.as_ref()?;
         let t = self.theme;
         let d = &t.definition;
+        let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
+            Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
             Sheet::SwitchBranch { target, current, choice } => {
                 let choices = [
                     (ChangesStrategy::LeaveOnCurrent, format!("Leave my changes on {current}"), "Your changes are stashed on this branch, ready for when you come back."),

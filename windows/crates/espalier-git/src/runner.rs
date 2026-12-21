@@ -128,6 +128,74 @@ impl GitOutput {
 }
 
 impl GitRuntime {
+    /// Runs git like `git`, handing each line of its standard error to
+    /// `on_line` as it's written: progress lines end in a carriage return,
+    /// so each update is a line of its own.
+    pub fn git_with_progress(
+        &self,
+        args: &[&str],
+        cwd: &Path,
+        name: &str,
+        options: &ExecOptions,
+        on_line: &mut dyn FnMut(&str),
+    ) -> Result<GitOutput, GitError> {
+        use std::io::Read;
+        let mut command = Command::new(self.git_executable());
+        command.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        for (key, value) in self.environment(&options.env) {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
+        let mut stdout = child.stdout.take().expect("stdout is piped");
+        let reader = std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stdout.read_to_end(&mut bytes);
+            bytes
+        });
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let mut all = Vec::new();
+        let mut line = Vec::new();
+        let mut buffer = [0u8; 4096];
+        loop {
+            let n = stderr.read(&mut buffer).map_err(|source| GitError::Spawn { name: name.into(), source })?;
+            if n == 0 {
+                break;
+            }
+            all.extend_from_slice(&buffer[..n]);
+            for &byte in &buffer[..n] {
+                if byte == b'\r' || byte == b'\n' {
+                    if !line.is_empty() {
+                        on_line(&String::from_utf8_lossy(&line));
+                        line.clear();
+                    }
+                } else {
+                    line.push(byte);
+                }
+            }
+        }
+        if !line.is_empty() {
+            on_line(&String::from_utf8_lossy(&line));
+        }
+        let status = child.wait().map_err(|source| GitError::Spawn { name: name.into(), source })?;
+        let stdout = reader.join().unwrap_or_default();
+        let exit_code = status.code().unwrap_or(-1);
+        let result = GitOutput { stdout, stderr: all, exit_code };
+        let accepted = if options.success_exit_codes.is_empty() { exit_code == 0 } else { options.success_exit_codes.contains(&exit_code) };
+        if accepted {
+            Ok(result)
+        } else {
+            Err(GitError::Failed { name: name.into(), exit_code, stderr: result.stderr_text() })
+        }
+    }
+
     /// Runs git with `args` in `cwd`, failing when its exit code isn't one
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {

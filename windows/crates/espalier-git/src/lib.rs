@@ -4,6 +4,7 @@
 pub mod branching;
 pub mod changes;
 pub mod log;
+pub mod repository;
 pub mod runner;
 pub mod status;
 pub mod sync;
@@ -11,6 +12,10 @@ pub mod working;
 
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
+pub use repository::{
+    clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, parse_repository_identifier, repository_root,
+    sanitized_repository_name, validate_clone_path, CloneProgress, RemoteUrl,
+};
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, WorkingDirectoryFile};
 pub use branching::{check_branch_name, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};

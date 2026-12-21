@@ -68,19 +68,29 @@ pub struct MainWindow {
     /// What the last operation needs to tell.
     pub(crate) notice: Option<crate::branches::Notice>,
     pub(crate) sheet: Option<crate::branches::Sheet>,
+    pub(crate) popover: Option<crate::home::Popover>,
+    /// The repositories added and the app's other saved state.
+    pub(crate) store: crate::store::Store,
+}
+
+gpui::actions!(espalier, [CloneRepository, CreateRepository, AddRepository]);
+
+/// The app's own shortcuts, as its Get Started list shows them.
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys([
+        gpui::KeyBinding::new("ctrl-shift-o", CloneRepository, None),
+        gpui::KeyBinding::new("ctrl-n", CreateRepository, None),
+        gpui::KeyBinding::new("ctrl-o", AddRepository, None),
+    ]);
+}
+
+/// Where popovers under the location control start.
+pub(crate) fn popover_left() -> f32 {
+    metrics::columns::SIDEBAR.ideal
 }
 
 impl MainWindow {
-    pub fn new(
-        theme: Theme,
-        runtime: Option<GitRuntime>,
-        path: PathBuf,
-        snapshot: Result<RepoSnapshot, String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        // Changes first when there are changes, as the Mac opens.
-        let place = if snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) { Place::Changes } else { Place::History };
+    pub fn new(theme: Theme, runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let changes = ChangesState::new(&theme, cx);
         // Coming back to the window picks up what changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
@@ -90,12 +100,13 @@ impl MainWindow {
             }
         })
         .detach();
-        let mut window = Self {
+        let missing_git = runtime.is_none();
+        let mut this = Self {
             theme,
             runtime,
-            path,
-            snapshot: snapshot.map(Rc::new),
-            place,
+            path: PathBuf::new(),
+            snapshot: Err(String::new()),
+            place: Place::History,
             changes,
             pending_focus: None,
             selected_commit: None,
@@ -105,18 +116,27 @@ impl MainWindow {
             busy: None,
             notice: None,
             sheet: None,
+            popover: None,
+            store: crate::store::Store::load(),
         };
-        if window.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
-            window.select_commit(0);
+        if missing_git {
+            this.notice = Some(crate::branches::Notice { message: "Espalier couldn't find its copy of Git.".into(), is_error: true });
         }
-        window.reconcile_changes();
-        window
+        // The folder it was started with, else the repository open last.
+        let start = path.or_else(|| this.store.selected.clone().filter(|p| p.exists()));
+        if let Some(start) = start {
+            this.open_repository(&start, cx);
+        }
+        this
     }
 
     /// Reads the repository again: History keeps its selected commit where
     /// it still exists, Changes its chosen files and lines.
     pub(crate) fn reload(&mut self) {
         let Some(runtime) = &self.runtime else { return };
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
         let selected_sha = self
             .snapshot
             .as_ref()
@@ -140,7 +160,7 @@ impl MainWindow {
     }
 
     /// Selects a commit, loads its files, and selects its first.
-    fn select_commit(&mut self, ix: usize) {
+    pub(crate) fn select_commit(&mut self, ix: usize) {
         self.selected_commit = Some(ix);
         self.changeset = None;
         self.selected_file = None;
@@ -182,12 +202,33 @@ impl Render for MainWindow {
             .text_color(t.col(t.definition.text));
         let root = sans(root, &t, text_style::BODY, 400);
 
+        let root = root
+            .id("main")
+            .on_action(cx.listener(|this, _: &CloneRepository, window, cx| this.open_clone_sheet(None, window, cx)))
+            .on_action(cx.listener(|this, _: &CreateRepository, window, cx| this.open_create_sheet(window, cx)))
+            .on_action(cx.listener(|this, _: &AddRepository, _, cx| this.add_repository(cx)))
+            .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
+                let paths: Vec<PathBuf> = paths.paths().to_vec();
+                this.add_paths(&paths, cx);
+            }));
         let snapshot = match &self.snapshot {
             Ok(s) => s.clone(),
             Err(message) => {
+                let body = if self.has_repository() {
+                    div().flex_1().flex().items_center().justify_center().child(message.clone()).into_any_element()
+                } else {
+                    self.get_started(cx).into_any_element()
+                };
+                let notice = self.notice_bar(cx);
+                let popover = self.popover_layer(cx);
+                let sheet = self.sheet_layer(cx);
                 return root
+                    .relative()
                     .child(self.toolbar(None, cx))
-                    .child(div().flex_1().flex().items_center().justify_center().child(message.clone()));
+                    .children(notice)
+                    .child(body)
+                    .children(popover)
+                    .children(sheet);
             }
         };
 
@@ -205,11 +246,13 @@ impl Render for MainWindow {
                         .child(self.detail_card(&snapshot, cx)),
         };
         let notice = self.notice_bar(cx);
+        let popover = self.popover_layer(cx);
         let sheet = self.sheet_layer(cx);
         root.relative()
             .child(self.toolbar(Some(&snapshot), cx))
             .children(notice)
             .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
+            .children(popover)
             .children(sheet)
     }
 }
@@ -336,26 +379,41 @@ impl MainWindow {
                     .child(icon(Icon::Sidebar, 17., t.col(t.definition.text3))),
             );
 
-        if let Some(s) = snapshot {
-            let branch = s.status.current_branch.clone().unwrap_or_else(|| "Detached HEAD".into());
-            // The location control: the repository, then its branch.
-            let location = div()
-                .h(px(metrics::control::TOOLBAR))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded_full()
-                .bg(t.col(t.definition.quiet_control))
-                .shadow(card_shadow(t))
-                .child(icon(Icon::Folder, 15., t.col(t.definition.text2)))
-                .child(sans(div(), t, text_style::BODY, 700).child(s.name.clone()))
-                .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
-                .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
-                .child(sans(div(), t, text_style::BODY, 700).child(branch))
-                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)));
-            bar = bar.child(location);
-        }
+        let t2 = self.theme;
+        let open = self.popover.is_some();
+        let repository = div()
+            .id("location-repository")
+            .h_full()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
+            .child(icon(Icon::Folder, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
+        let location = div()
+            .h(px(metrics::control::TOOLBAR))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded_full()
+            .bg(t.col(t.definition.quiet_control))
+            .shadow(card_shadow(t));
+        let location = match snapshot {
+            Some(s) => {
+                let branch = s.status.current_branch.clone().unwrap_or_else(|| "Detached HEAD".into());
+                location
+                    .child(repository.child(sans(div(), t, text_style::BODY, 700).child(s.name.clone())))
+                    .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
+                    .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
+                    .child(sans(div(), t, text_style::BODY, 700).child(branch))
+                    .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
+            }
+            None => location
+                .child(repository.child(sans(div(), t, text_style::BODY, 700).text_color(t.col(t.definition.text2)).child("Repositories")))
+                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
+        };
+        bar = bar.child(location);
 
         bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
 
@@ -637,7 +695,7 @@ impl MainWindow {
                             .items_center()
                             .text_size(px(12.0 * t.definition.fonts.text_scale))
                             .text_color(t.col(t.definition.text3))
-                            .child(format!("{} commits", s.commits.len())),
+                            .child(if s.commits.len() == 1 { "1 commit".to_string() } else { format!("{} commits", s.commits.len()) }),
                     ),
             );
 

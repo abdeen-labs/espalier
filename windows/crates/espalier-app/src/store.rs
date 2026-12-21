@@ -1,0 +1,92 @@
+// What the app keeps between launches: the repositories added, the one
+// last open, and where clones and new repositories went last. A JSON file
+// in %APPDATA%\Espalier, or the folder ESPALIER_DATA_DIR names (tests run
+// with their own).
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct RepositoryRecord {
+    pub path: PathBuf,
+    /// The origin remote's URL when it was last read, for grouping.
+    #[serde(default)]
+    pub remote: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Store {
+    #[serde(default)]
+    pub repositories: Vec<RepositoryRecord>,
+    #[serde(default)]
+    pub selected: Option<PathBuf>,
+    #[serde(default)]
+    pub last_clone_location: Option<PathBuf>,
+    #[serde(default)]
+    pub last_create_location: Option<PathBuf>,
+}
+
+fn data_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("ESPALIER_DATA_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Espalier"))
+}
+
+fn file() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("repositories.json"))
+}
+
+/// Paths compare without regard to case or slashes, as Windows does.
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    norm(a) == norm(b)
+}
+
+impl Store {
+    pub fn load() -> Self {
+        file()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = file() else { return };
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(json) = serde_json::to_vec_pretty(self) {
+            // Written beside and renamed over, so a crash can't leave half a file.
+            let temp = path.with_extension("json.tmp");
+            if std::fs::write(&temp, json).is_ok() {
+                let _ = std::fs::rename(&temp, &path);
+            }
+        }
+    }
+
+    /// Adds a repository if it isn't there, and selects it.
+    pub fn add(&mut self, path: &Path, remote: Option<String>) {
+        match self.repositories.iter_mut().find(|r| same_path(&r.path, path)) {
+            Some(record) => record.remote = remote.or(record.remote.take()),
+            None => self.repositories.push(RepositoryRecord { path: path.to_path_buf(), remote }),
+        }
+        self.selected = Some(path.to_path_buf());
+        self.save();
+    }
+
+    pub fn remove(&mut self, path: &Path) {
+        self.repositories.retain(|r| !same_path(&r.path, path));
+        if self.selected.as_deref().is_some_and(|s| same_path(s, path)) {
+            self.selected = self.repositories.first().map(|r| r.path.clone());
+        }
+        self.save();
+    }
+}
+
+/// The folder clones and new repositories go in when none was used yet:
+/// Developer in the home folder, as on the Mac.
+pub fn default_location() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Developer")
+}

@@ -107,6 +107,17 @@ pub(crate) struct ChangesState {
 }
 
 impl ChangesState {
+    /// Starts afresh for another repository.
+    pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
+        self.inclusion.clear();
+        self.selected = None;
+        self.diff = None;
+        self.committing = false;
+        self.error = None;
+        self.summary.update(cx, |f, cx| f.set_text("", cx));
+        self.description.update(cx, |f, cx| f.set_text("", cx));
+    }
+
     pub fn new(theme: &Theme, cx: &mut Context<MainWindow>) -> Self {
         let d = &theme.definition;
         let fonts = d.fonts;
