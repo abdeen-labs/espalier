@@ -1,0 +1,95 @@
+// Icons: Lucide's (assets/icons, ISC), standing in for the SF Symbols the
+// Mac app draws, which Apple licenses only for its own platforms. Each
+// icon names the symbol it replaces. They're compiled into the app and
+// drawn in the current text color.
+
+use std::borrow::Cow;
+
+use gpui::{px, svg, AssetSource, Hsla, Result, SharedString, Styled, Svg};
+
+macro_rules! icons {
+    ($($variant:ident => $file:literal, $symbol:literal;)*) => {
+        /// An icon, by the SF Symbol it replaces. The list covers the Mac
+        /// app's symbols, some for views still to come.
+        #[allow(dead_code)]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Icon { $($variant,)* }
+
+        impl Icon {
+            /// The icon's asset path.
+            pub fn path(self) -> &'static str {
+                match self { $(Icon::$variant => concat!("icons/", $file, ".svg"),)* }
+            }
+
+            /// The SF Symbol this icon replaces.
+            #[allow(dead_code)]
+            pub fn sf_symbol(self) -> &'static str {
+                match self { $(Icon::$variant => $symbol,)* }
+            }
+        }
+
+        /// Serves the bundled icons to GPUI.
+        pub struct Assets;
+
+        impl AssetSource for Assets {
+            fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+                Ok(match path {
+                    $(concat!("icons/", $file, ".svg") => Some(Cow::Borrowed(
+                        include_bytes!(concat!("../assets/icons/", $file, ".svg")).as_slice(),
+                    )),)*
+                    _ => None,
+                })
+            }
+
+            fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+                Ok([$(concat!("icons/", $file, ".svg"),)*]
+                    .into_iter()
+                    .filter(|p| p.starts_with(path))
+                    .map(SharedString::from)
+                    .collect())
+            }
+        }
+    };
+}
+
+icons! {
+    // Places (PlaceIdentity).
+    Changes => "diff", "plus.forwardslash.minus";
+    History => "rotate-ccw-clock", "clock.arrow.circlepath";
+    Branch => "git-branch", "arrow.trianglehead.branch";
+    Tag => "tag", "tag";
+    Stashes => "inbox", "tray.full";
+    Remotes => "cloud", "cloud";
+    Worktrees => "layers", "square.stack.3d.up";
+    // Controls.
+    Folder => "folder", "folder";
+    ChevronRight => "chevron-right", "chevron.right";
+    ChevronDown => "chevron-down", "chevron.down";
+    ChevronUp => "chevron-up", "chevron.up";
+    ChevronUpDown => "chevrons-up-down", "chevron.up.chevron.down";
+    Search => "search", "magnifyingglass";
+    ArrowUp => "arrow-up", "arrow.up";
+    ArrowDown => "arrow-down", "arrow.down";
+    More => "circle-ellipsis", "ellipsis.circle";
+    Info => "info", "info.circle";
+    Filter => "list-filter", "line.3.horizontal.decrease";
+    SimpleList => "list", "list.bullet";
+    Graph => "waypoints", "point.3.connected.trianglepath.dotted";
+    Plus => "plus", "plus";
+    Sidebar => "panel-left", "sidebar.left";
+    Copy => "copy", "doc.on.doc";
+    Merge => "git-merge", "arrow.triangle.merge";
+    Fetch => "refresh-cw", "arrow.trianglehead.2.clockwise.rotate.90";
+    NoUpstream => "circle-dashed", "circle.dashed";
+    OpenExternally => "external-link", "arrow.up.forward.app";
+    // Windows' caption buttons.
+    Minimize => "minus", "minus";
+    Maximize => "square", "square";
+    Close => "x", "xmark";
+}
+
+/// `icon` at `size` points in `color`. Lucide draws 2-point strokes on a
+/// 24-point grid, scaled with the icon.
+pub fn icon(icon: Icon, size: f32, color: Hsla) -> Svg {
+    svg().path(icon.path()).size(px(size)).flex_shrink_0().text_color(color)
+}

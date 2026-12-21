@@ -12,6 +12,7 @@ use gpui::{
     WindowControlArea,
 };
 
+use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
 
@@ -97,6 +98,11 @@ impl MainWindow {
 
     /// A candy pill: a fully rounded tint of `color` with its name.
     fn candy_pill(&self, label: impl Into<SharedString>, color: Dynamic, filled: bool) -> Div {
+        self.candy_pill_with(None, label, color, filled)
+    }
+
+    /// A candy pill led by `glyph`, 3 before its name (RefCapsule).
+    fn candy_pill_with(&self, glyph: Option<Icon>, label: impl Into<SharedString>, color: Dynamic, filled: bool) -> Div {
         let t = &self.theme;
         let (fill, text) = if filled {
             (t.col(t.definition.palette.prominent), t.col(t.definition.palette.prominent_text))
@@ -110,8 +116,10 @@ impl MainWindow {
             .flex()
             .items_center()
             .rounded_full()
+            .gap(px(3.))
             .bg(fill)
             .text_color(text)
+            .children(glyph.map(|g| icon(g, 10., text)))
             .child(label.into());
         mono(pill, t, 10.0, 600)
     }
@@ -156,7 +164,12 @@ impl MainWindow {
                 div()
                     .w(px(metrics::columns::SIDEBAR.ideal - WINDOW_EDGE))
                     .h_full()
-                    .window_control_area(WindowControlArea::Drag),
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .pr(px(14.))
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(icon(Icon::Sidebar, 17., t.col(t.definition.text3))),
             );
 
         if let Some(s) = snapshot {
@@ -171,9 +184,12 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(t.definition.quiet_control))
                 .shadow(card_shadow(t))
+                .child(icon(Icon::Folder, 15., t.col(t.definition.text2)))
                 .child(sans(div(), t, text_style::BODY, 700).child(s.name.clone()))
-                .child(div().text_color(t.col(t.definition.text3)).child("›"))
-                .child(sans(div(), t, text_style::BODY, 700).child(branch));
+                .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
+                .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
+                .child(sans(div(), t, text_style::BODY, 700).child(branch))
+                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)));
             bar = bar.child(location);
         }
 
@@ -188,16 +204,18 @@ impl MainWindow {
                 .items_center()
                 .rounded_full()
                 .bg(t.col(t.definition.quiet_control))
+                .gap(px(8.))
                 .shadow(card_shadow(t))
                 .text_color(t.col(t.definition.text3))
+                .child(icon(Icon::Search, 14., t.col(t.definition.text3)))
                 .child("Search Commits");
             let ahead = s.status.ahead_behind.map(|(a, _)| a).unwrap_or(0);
-            let (label, count) = match (&s.status.current_upstream_branch, ahead) {
-                (None, _) => ("Publish Branch".to_string(), None),
+            let (glyph, label, count) = match (&s.status.current_upstream_branch, ahead) {
+                (None, _) => (Icon::ArrowUp, "Publish Branch".to_string(), None),
                 (Some(up), n) if n > 0 => {
-                    (format!("Push {}", up.split('/').next().unwrap_or("origin")), Some(n))
+                    (Icon::ArrowUp, format!("Push {}", up.split('/').next().unwrap_or("origin")), Some(n))
                 }
-                (Some(up), _) => (format!("Fetch {}", up.split('/').next().unwrap_or("origin")), None),
+                (Some(up), _) => (Icon::Fetch, format!("Fetch {}", up.split('/').next().unwrap_or("origin")), None),
             };
             // The prominent capsule standing on its lip.
             let lip = t.c(t.definition.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
@@ -212,6 +230,7 @@ impl MainWindow {
                 .border_b(px(t.definition.control_lip))
                 .border_color(hsla(lip))
                 .text_color(t.col(t.definition.palette.prominent_text))
+                .child(icon(glyph, 15., t.col(t.definition.palette.prominent_text)))
                 .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
             if let Some(n) = count {
                 push = push.child(
@@ -226,13 +245,17 @@ impl MainWindow {
                 .child(search)
                 .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
                 .child(push)
+                .child(div().w(px(14.)))
+                .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
+                .child(div().w(px(12.)))
+                .child(icon(Icon::More, 17., t.col(t.definition.text2)))
                 .child(div().w(px(WINDOW_EDGE)));
         }
 
         // Windows' caption buttons, quiet glyphs at the toolbar's end.
-        let caption = |glyph: &'static str, area: WindowControlArea| {
+        let caption = |glyph: Icon, area: WindowControlArea| {
             div()
-                .id(glyph)
+                .id(glyph.path())
                 .w(px(46.))
                 .h_full()
                 .flex()
@@ -241,16 +264,16 @@ impl MainWindow {
                 .text_color(t.col(t.definition.text2))
                 .hover(|s| s.bg(t.col(t.definition.hover)))
                 .window_control_area(area)
-                .child(glyph)
+                .child(icon(glyph, if glyph == Icon::Maximize { 12. } else { 15. }, t.col(t.definition.text2)))
         };
-        bar.child(caption("—", WindowControlArea::Min))
-            .child(caption("☐", WindowControlArea::Max))
-            .child(caption("✕", WindowControlArea::Close))
+        bar.child(caption(Icon::Minimize, WindowControlArea::Min))
+            .child(caption(Icon::Maximize, WindowControlArea::Max))
+            .child(caption(Icon::Close, WindowControlArea::Close))
     }
 
     fn sidebar(&self, s: &RepoSnapshot) -> Div {
         let t = &self.theme;
-        let place = |label: &str, count: Option<usize>, selected: bool| {
+        let place = |glyph: Icon, label: &str, count: Option<usize>, selected: bool| {
             let mut row = div()
                 .mx(px(WINDOW_EDGE - 2.))
                 .h(px(32.))
@@ -265,13 +288,15 @@ impl MainWindow {
                     .text_color(t.col(t.definition.sidebar_selection_text));
             }
             let weight = if selected && t.definition.sidebar_selection_is_bold { 700 } else { 500 };
+            let tint = if selected { t.definition.palette.accent } else { t.definition.text2 };
+            row = row.child(icon(glyph, metrics::sidebar::GLYPH_SIZE - 2., t.col(tint)));
             row = row.child(sans(div().flex_1(), t, text_style::BODY, weight).child(label.to_string()));
             if let Some(n) = count {
                 row = row.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
             }
             row
         };
-        let section = |label: &str, count: Option<usize>| {
+        let section = |label: &str, count: Option<usize>, open: bool, add: bool| {
             let mut head = div()
                 .mx(px(WINDOW_EDGE - 2.))
                 .mt(px(14.))
@@ -280,10 +305,13 @@ impl MainWindow {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .child(div().text_color(t.col(t.definition.text3)).child("⌄"))
+                .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(t.definition.text3)))
                 .child(sans(div(), t, t.definition.section_label_size + 2.0, t.definition.section_label_weight).child(label.to_string()));
             if let Some(n) = count {
                 head = head.child(mono(div(), t, 11.0, 500).text_color(t.col(t.definition.text3)).child(n.to_string()));
+            }
+            if add {
+                head = head.child(div().flex_1()).child(icon(Icon::Plus, 14., t.col(t.definition.text3)));
             }
             head
         };
@@ -295,9 +323,9 @@ impl MainWindow {
             .flex()
             .flex_col()
             .pt(px(4.))
-            .child(place("Changes", Some(changes), false))
-            .child(place("History", None, true))
-            .child(section("Branches", None));
+            .child(place(Icon::Changes, "Changes", Some(changes), false))
+            .child(place(Icon::History, "History", None, true))
+            .child(section("Branches", None, true, true));
 
         for branch in &s.branches {
             let dot_color = if branch.is_current { t.definition.palette.accent } else { orchard::LEAF };
@@ -319,7 +347,24 @@ impl MainWindow {
             }
             column = column.child(row);
         }
-        column.child(section("Tags", Some(s.tag_count)))
+        // The sidebar's filter field, at its foot.
+        let filter = div()
+            .mx(px(WINDOW_EDGE - 2.))
+            .mb(px(WINDOW_EDGE))
+            .h(px(metrics::control::REGULAR))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded_full()
+            .bg(t.col(t.definition.quiet_control))
+            .text_color(t.col(t.definition.text3))
+            .child(icon(Icon::Filter, 14., t.col(t.definition.text3)))
+            .child("Filter");
+        column
+            .child(section("Tags", Some(s.tag_count), false, false))
+            .child(div().flex_1())
+            .child(filter)
     }
 
     fn history_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
@@ -339,12 +384,23 @@ impl MainWindow {
                     .flex()
                     .rounded_full()
                     .bg(t.col(t.definition.field))
-                    .child(sans(div(), &t, text_style::BODY, 600).px(px(12.)).flex().items_center().text_color(t.col(t.definition.text2)).child("Simple"))
                     .child(
                         sans(div(), &t, text_style::BODY, 600)
                             .px(px(12.))
                             .flex()
                             .items_center()
+                            .gap(px(6.))
+                            .text_color(t.col(t.definition.text2))
+                            .child(icon(Icon::SimpleList, 13., t.col(t.definition.text2)))
+                            .child("Simple"),
+                    )
+                    .child(
+                        sans(div(), &t, text_style::BODY, 600)
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(icon(Icon::Graph, 13., t.col(t.definition.text)))
                             .rounded_full()
                             .bg(t.col(t.definition.segment_selection))
                             .shadow(card_shadow(&t))
@@ -358,8 +414,10 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .rounded_full()
+                    .gap(px(6.))
                     .bg(t.col(t.definition.field))
-                    .child("Local Branches"),
+                    .child("Local Branches")
+                    .child(icon(Icon::ChevronUpDown, 12., t.col(t.definition.text2))),
             )
             .child(div().flex_1())
             .child(div().text_color(t.col(t.definition.text3)).child(format!("{} commits", s.commits.len())));
@@ -459,7 +517,7 @@ impl MainWindow {
             row = row.hover(|s| s.bg(t.col(t.definition.hover)));
         }
         for tag in c.tags.iter().take(1) {
-            row = row.child(self.candy_pill(tag.clone(), orchard::HONEY, false));
+            row = row.child(self.candy_pill_with(Some(Icon::Tag), tag.clone(), orchard::HONEY, false));
         }
         let summary = sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 600);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
@@ -513,8 +571,10 @@ impl MainWindow {
                     .items_center()
                     .rounded_full()
                     .bg(t.col(t.definition.soft))
+                    .gap(px(6.))
                     .text_color(t.col(t.definition.text2))
-                    .child(c.short_sha.clone()),
+                    .child(c.short_sha.clone())
+                    .child(icon(Icon::Copy, 12., t.col(t.definition.text2))),
             );
         let mut body = div().w_full().px(px(16.)).flex().flex_col().gap(px(6.)).text_color(t.col(t.definition.text2));
         for line in c.body.lines() {
