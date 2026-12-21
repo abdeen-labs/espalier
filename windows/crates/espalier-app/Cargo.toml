@@ -10,6 +10,7 @@ name = "espalier"
 path = "src/main.rs"
 
 [dependencies]
+espalier-core = { path = "../espalier-core" }
 espalier-git = { path = "../espalier-git" }
 espalier-theme = { path = "../espalier-theme" }
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }

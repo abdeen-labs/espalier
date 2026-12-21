@@ -3,7 +3,11 @@
 //! `Themes/DefaultTheme.swift`, Blueberry's in `Themes/Palettes.swift`, and
 //! the metrics in `Metrics.swift`. `docs/DESIGN.md` is the look.
 
+pub mod branch_colors;
 pub mod fonts;
+pub mod monogram;
+
+pub use branch_colors::{BranchColors, BranchTones, Tone, TrackPalette};
 
 /// An sRGB color with straight alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -191,6 +195,9 @@ pub struct ThemeDefinition {
     pub diff_line_strength: (f32, f32),
     pub syntax: Syntax,
     pub tones: Tones,
+    /// The trunks the theme can draw, each with the tones beside it; the
+    /// first apart from the accent is used.
+    pub branch_tones: &'static [BranchTones],
     pub sidebar_selection: Dynamic,
     pub sidebar_selection_text: Dynamic,
     pub sidebar_selection_is_bold: bool,
@@ -298,6 +305,10 @@ impl ThemeDefinition {
                 operator_or_punctuation: Dynamic::fixed(0x8A7764, 0xA8978A),
             },
             tones: Tones { pink: PLUM, violet: GRAPE, orange: APRICOT, green: LEAF_TONE, blue: BLUE, cyan: TEAL },
+            branch_tones: &[
+                BranchTones { trunk: TEAL, tones: &[Tone::Orange, Tone::Pink, Tone::Violet, Tone::Blue, Tone::Green] },
+                BranchTones { trunk: LEAF_TONE, tones: &[Tone::Orange, Tone::Pink, Tone::Violet, Tone::Blue, Tone::Cyan] },
+            ],
             sidebar_selection: BUTTER,
             sidebar_selection_text: Dynamic::fixed(0x2B2119, 0xFFF2DA),
             sidebar_selection_is_bold: true,

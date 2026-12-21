@@ -1035,11 +1035,16 @@ dependencies = [
 name = "espalier-app"
 version = "0.1.0"
 dependencies = [
+ "espalier-core",
  "espalier-git",
  "espalier-theme",
  "gpui",
  "gpui_platform",
 ]
+
+[[package]]
+name = "espalier-core"
+version = "0.1.0"
 
 [[package]]
 name = "espalier-git"

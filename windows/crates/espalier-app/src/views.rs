@@ -14,6 +14,7 @@ use gpui::{
     WindowControlArea,
 };
 
+use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
@@ -30,6 +31,10 @@ const HISTORY_AVATAR: f32 = 22.0;
 const REF_CAPSULE_HEIGHT: f32 = 20.0;
 const REF_CAPSULE_PADDING: f32 = 8.0;
 const REF_CAPSULE_SYMBOL: f32 = 9.0;
+/// A remote branch's pill is a fainter tint (RefCapsuleStyle.remoteTintScale).
+const REMOTE_TINT_SCALE: f32 = 0.6;
+/// The unpushed arrow after a commit's title (Metrics.CommitRow).
+const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
 pub struct MainWindow {
     pub(crate) theme: Theme,
@@ -176,20 +181,50 @@ impl MainWindow {
         sans(pill, t, 11.0, 700)
     }
 
+    /// A branch's pill: the current branch solid, the others a candy tint
+    /// of their color (fainter, with a cloud, for a remote branch), and
+    /// "│ origin" after a branch whose upstream is on the same commit.
+    fn ref_pill(&self, r: &crate::repo::RowRef) -> Div {
+        use crate::repo::RefKind;
+        let t = &self.theme;
+        let (fill, text) = match r.kind {
+            RefKind::Current => (t.col(t.definition.palette.prominent), t.col(t.definition.palette.prominent_text)),
+            RefKind::Local => (hsla(t.ref_tag_fill(r.color)), hsla(t.ref_tag_text(r.color))),
+            RefKind::Remote => {
+                let (l, d) = t.definition.ref_tag_alpha;
+                (t.col(r.color.at_alpha(l * REMOTE_TINT_SCALE, d * REMOTE_TINT_SCALE)), hsla(t.ref_tag_text(r.color)))
+            }
+        };
+        let mut pill = div()
+            .flex_shrink_0()
+            .h(px(REF_CAPSULE_HEIGHT))
+            .px(px(REF_CAPSULE_PADDING))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .gap(px(3.))
+            .bg(fill)
+            .text_color(text);
+        if r.kind == RefKind::Remote {
+            pill = pill.child(icon(Icon::Remotes, REF_CAPSULE_SYMBOL, text));
+        }
+        pill = pill.child(r.name.clone());
+        if let Some(remote) = &r.remote {
+            let secondary = text.opacity(if r.kind == RefKind::Current { 0.75 } else { 0.7 });
+            pill = pill.child(div().text_color(secondary).child("│")).child(div().text_color(secondary).child(remote.clone()));
+        }
+        sans(pill, t, 11.0, 700)
+    }
+
     /// The round monogram standing in for an author's avatar, in a tone
     /// chosen by their email.
     pub(crate) fn avatar(&self, name: &str, email: &str, size: f32) -> Div {
         let t = &self.theme;
-        let tones = t.definition.tones;
-        let palette = [tones.cyan, tones.orange, tones.pink, tones.violet, tones.blue, tones.green];
-        let hash = email.bytes().fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
-        let tone = palette[hash as usize % palette.len()];
-        let initials: String = name
-            .split_whitespace()
-            .filter_map(|w| w.chars().next())
-            .take(2)
-            .flat_map(char::to_uppercase)
-            .collect();
+        // A monogram: the initials in white on the person's color, at 0.42 of
+        // the size for two letters and 0.5 for one, medium.
+        let tone = espalier_theme::monogram::color(name, email);
+        let initials = espalier_theme::monogram::initials(name, email);
+        let scale = if initials.chars().count() > 1 { 0.42 } else { 0.5 };
         let el = div()
             .flex_shrink_0()
             .size(px(size))
@@ -198,9 +233,9 @@ impl MainWindow {
             .flex()
             .items_center()
             .justify_center()
-            .text_color(t.col(t.definition.palette.prominent_text))
+            .text_color(gpui::white())
             .child(initials);
-        sans(el, t, size * 0.4, 700)
+        sans(el, t, size * scale / t.definition.fonts.text_scale, 500)
     }
 
     fn toolbar(&self, snapshot: Option<&RepoSnapshot>) -> Div {
@@ -380,7 +415,7 @@ impl MainWindow {
             .child(section("Branches", None, true, true));
 
         for branch in &s.branches {
-            let dot_color = if branch.is_current { t.definition.palette.accent } else { orchard::LEAF };
+            let dot_color = s.branch_color(&branch.name).unwrap_or(t.definition.trunk());
             let mut row = div()
                 .mx(px(WINDOW_EDGE - 2.))
                 .h(px(32.))
@@ -503,17 +538,20 @@ impl MainWindow {
         let commits = s.commits.clone();
         let changed = s.status.files.len();
         let selected = self.selected_commit;
+        let graph = Rc::new(self.graph_context(s));
+        // The uncommitted-work row, then a row per commit, as the graph lays
+        // them out.
         let list = uniform_list(
             "history",
-            commits.len() + usize::from(changed > 0),
+            commits.len() + 1,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
                     .map(|ix| {
-                        let row = if changed > 0 && ix == 0 {
-                            this.uncommitted_row(changed)
+                        let row = if ix == 0 {
+                            this.uncommitted_row(changed, &graph)
                         } else {
-                            let commit_ix = ix - usize::from(changed > 0);
-                            this.commit_row(&commits[commit_ix], commit_ix, selected == Some(commit_ix), cx)
+                            let commit_ix = ix - 1;
+                            this.commit_row(&commits[commit_ix], commit_ix, selected == Some(commit_ix), &graph, cx)
                         };
                         div().w_full().px(px(8.)).child(row).into_any_element()
                     })
@@ -530,50 +568,58 @@ impl MainWindow {
             .child(list)
     }
 
-    /// The graph's lane: a line through a node, the trunk's color.
-    fn graph_cell(&self, hollow: bool) -> Div {
-        let t = &self.theme;
-        let lane = t.col(t.definition.palette.accent);
-        let width = t.definition.graph.line_width;
-        let node = div().size(px(12.)).rounded_full().border(px(width)).border_color(lane);
-        let node = if hollow { node.bg(t.col(t.definition.background)) } else { node.bg(lane) };
-        div()
-            .w(px(metrics::graph::LEADING_INSET + t.definition.graph.lane_pitch + metrics::graph::TRAILING_INSET))
-            .h_full()
-            .flex_shrink_0()
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .left(px(metrics::graph::LEADING_INSET + 6. - width / 2.))
-                    .top_0()
-                    .bottom_0()
-                    .w(px(width))
-                    .bg(lane),
-            )
-            .child(div().absolute().left(px(metrics::graph::LEADING_INSET)).top(px(HISTORY_ROW_HEIGHT / 2. - 6.)).child(node))
+    /// What every row's graph cell shares.
+    fn graph_context(&self, s: &RepoSnapshot) -> graph_view::RowContext {
+        let head = s.status.current_tip.as_deref();
+        let head_row = head
+            .and_then(|h| s.commits.iter().position(|c| c.sha == h))
+            .map(|i| s.graph.row_for_commit(i));
+        graph_view::RowContext {
+            layout: Rc::new(s.graph.clone()),
+            tracks: Rc::new(s.tracks.clone()),
+            geometry: graph_view::Geometry::new(&self.theme, s.graph.lane_count, HISTORY_ROW_HEIGHT),
+            head_row,
+            has_head: head.is_some(),
+            working_copy_is_dirty: !s.status.files.is_empty(),
+        }
     }
 
-    fn uncommitted_row(&self, changed: usize) -> AnyElement {
+    /// A row's graph cell, from the card's edge: it starts under the row's
+    /// inset, as the Mac's table draws it.
+    fn graph_cell(&self, graph: &graph_view::RowContext, index: usize, is_merge: bool, selected: bool) -> Div {
         let t = &self.theme;
-        div()
+        let base = t.c(t.definition.background);
+        // The nodes' gaps and holes take the row's own fill.
+        let background = if selected { t.c(t.definition.selection).over(base) } else { base };
+        div().ml(px(-8.)).flex_shrink_0().child(graph_view::graph_cell(t, graph, index, is_merge, background))
+    }
+
+    /// The working copy's row: "Uncommitted Changes" and how many files
+    /// changed, or "No Uncommitted Changes".
+    fn uncommitted_row(&self, changed: usize, graph: &graph_view::RowContext) -> AnyElement {
+        let t = &self.theme;
+        let title = if changed > 0 { "Uncommitted Changes" } else { "No Uncommitted Changes" };
+        let row = div()
             .id("uncommitted")
             .h(px(HISTORY_ROW_HEIGHT))
             .w_full()
             .flex()
             .items_center()
             .gap(px(metrics::graph::SPACING))
-            .child(self.graph_cell(true))
-            .child(sans(div(), t, text_style::BODY, 500).child("Uncommitted Changes"))
-            .child(self.candy_pill(
-                format!("{changed} changed file{}", if changed == 1 { "" } else { "s" }),
-                t.definition.palette.accent,
-                false,
-            ))
-            .into_any_element()
+            .child(self.graph_cell(graph, 0, false, false))
+            .child(sans(div(), t, text_style::BODY, 500).child(title));
+        if changed == 0 {
+            return row.into_any_element();
+        }
+        row.child(self.candy_pill(
+            format!("{changed} changed file{}", if changed == 1 { "" } else { "s" }),
+            t.definition.palette.accent,
+            false,
+        ))
+        .into_any_element()
     }
 
-    fn commit_row(&self, c: &Commit, ix: usize, selected: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn commit_row(&self, c: &Commit, ix: usize, selected: bool, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let mut row = div()
             .id(("commit", ix))
@@ -590,21 +636,39 @@ impl MainWindow {
                 }
                 cx.notify();
             }))
-            .child(self.graph_cell(false))
+            .child(self.graph_cell(graph, ix + 1, c.is_merge_commit(), selected))
             .child(self.avatar(&c.author.name, &c.author.email, HISTORY_AVATAR));
         if selected {
             row = row.bg(t.col(t.definition.selection));
         } else {
             row = row.hover(|s| s.bg(t.col(t.definition.hover)));
         }
-        for tag in c.tags.iter().take(1) {
-            row = row.child(self.candy_pill_with(Some(Icon::Tag), tag.clone(), orchard::HONEY, false));
+        // Branch pills, then tags: three at most.
+        let mut pills: Vec<Div> = Vec::new();
+        for r in self.snapshot.as_ref().ok().and_then(|s| s.refs.get(&c.sha)).into_iter().flatten() {
+            pills.push(self.ref_pill(r));
         }
-        // Medium titles; bold for HEAD's commit, the first in the log.
-        let weight = if ix == 0 { 700 } else { 500 };
-        let summary = sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, weight);
+        for tag in &c.tags {
+            pills.push(self.candy_pill_with(Some(Icon::Tag), tag.clone(), orchard::HONEY, false));
+        }
+        for pill in pills.into_iter().take(3) {
+            row = row.child(pill);
+        }
+        // Medium titles; bold for HEAD's commit.
+        let weight = if Some(ix + 1) == graph.head_row { 700 } else { 500 };
+        let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
-        row.child(summary.child(c.summary.clone()))
+        // The unpushed arrow: an accent arrow right after the title.
+        let is_unpushed = self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha));
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .child(summary.child(c.summary.clone()))
+            .children(is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, t.col(t.definition.palette.accent)))));
+        row.child(title)
             .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
             .into_any_element()
     }

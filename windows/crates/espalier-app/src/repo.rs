@@ -1,8 +1,11 @@
 // What the window shows of a repository, loaded with the bundled git.
 
+use std::collections::HashMap;
 use std::path::Path;
 
+use espalier_core::graph::{is_first_node_of_track, GraphCommit, GraphLayout, GraphOptions};
 use espalier_git::{get_commits, get_status, Commit, ExecOptions, GitError, GitRuntime, StatusResult};
+use espalier_theme::{BranchColors, ThemeDefinition, TrackPalette};
 
 /// A local branch, as the sidebar lists it.
 #[derive(Clone, Debug)]
@@ -11,6 +14,32 @@ pub struct Branch {
     pub is_current: bool,
     /// Commits ahead of the upstream, when there is one.
     pub ahead: Option<u32>,
+    /// The branch's commit.
+    pub tip: String,
+    /// The upstream's full name, such as `refs/remotes/origin/main`.
+    pub upstream: Option<String>,
+}
+
+/// What a branch pill in a History row is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RefKind {
+    /// The current branch: a solid pill in the prominent color.
+    Current,
+    /// Another local branch: a candy pill in its color.
+    Local,
+    /// A remote branch no local branch here tracks: a fainter candy pill
+    /// with a cloud.
+    Remote,
+}
+
+/// A branch pill in a History row (`RefCapsuleContent`): its name, and the
+/// remote it's up to date with when its upstream is on the same commit.
+#[derive(Clone, Debug)]
+pub struct RowRef {
+    pub name: String,
+    pub kind: RefKind,
+    pub remote: Option<String>,
+    pub color: espalier_theme::Dynamic,
 }
 
 /// One repository's state for the window.
@@ -21,28 +50,40 @@ pub struct RepoSnapshot {
     pub commits: Vec<Commit>,
     pub branches: Vec<Branch>,
     pub tag_count: usize,
+    /// History's graph: the uncommitted-work row, then a row per commit.
+    pub graph: GraphLayout,
+    /// The branches' colors, and the graph's tracks'.
+    pub branch_colors: BranchColors,
+    pub tracks: TrackPalette,
+    /// Each shown commit's branch pills, by SHA: the current branch, the
+    /// other local branches, then remote branches (refCapsules).
+    pub refs: HashMap<String, Vec<RowRef>>,
+    /// Commits not pushed yet: the current branch's that its upstream
+    /// lacks, or with no upstream, HEAD's on no remote (loadLocalCommitSHAs).
+    pub local_commits: std::collections::HashSet<String>,
 }
 
 /// How many commits History loads at first.
 const HISTORY_PAGE: usize = 200;
+/// How many unpushed commits are looked for.
+const LOCAL_COMMIT_LIMIT: usize = 100;
 
 impl RepoSnapshot {
-    pub fn load(runtime: &GitRuntime, path: &Path) -> Result<Self, GitError> {
+    pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition) -> Result<Self, GitError> {
         let status = get_status(runtime, path, true)?
             .ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
-        let commits = get_commits(runtime, path, None, Some(HISTORY_PAGE), None, &[])?;
 
         let refs = runtime.git(
             &[
                 "for-each-ref",
-                "--format=%(refname:short)%00%(HEAD)%00%(upstream:track,nobracket)",
+                "--format=%(refname:short)%00%(HEAD)%00%(upstream:track,nobracket)%00%(objectname)%00%(upstream)",
                 "refs/heads",
             ],
             path,
             "getBranches",
             &ExecOptions::default(),
         )?;
-        let branches = refs
+        let branches: Vec<Branch> = refs
             .stdout_text()
             .lines()
             .filter_map(|line| {
@@ -54,9 +95,98 @@ impl RepoSnapshot {
                         .find_map(|p| p.strip_prefix("ahead "))
                         .and_then(|n| n.parse().ok())
                 });
-                Some(Branch { name, is_current, ahead })
+                let tip = parts.next()?.to_string();
+                let upstream = parts.next().filter(|u| !u.is_empty()).map(Into::into);
+                Some(Branch { name, is_current, ahead, tip, upstream })
             })
             .collect();
+
+        // Local Branches: HEAD, every local branch, and their upstreams
+        // (HistorySource.revisions), in topological order.
+        let remote_tips = ref_tips(runtime, path, "refs/remotes")?;
+        let head = status.current_tip.clone();
+        let mut revisions: Vec<String> = Vec::new();
+        let mut add = |sha: &str| {
+            if !revisions.iter().any(|r| r == sha) {
+                revisions.push(sha.to_string());
+            }
+        };
+        if let Some(head) = &head {
+            add(head);
+        }
+        for branch in &branches {
+            add(&branch.tip);
+            if let Some(tip) = branch.upstream.as_ref().and_then(|u| remote_tips.get(u)) {
+                add(tip);
+            }
+        }
+        let mut args: Vec<&str> = vec!["--topo-order"];
+        args.extend(revisions.iter().map(String::as_str));
+        let commits = if revisions.is_empty() {
+            Vec::new()
+        } else {
+            get_commits(runtime, path, None, Some(HISTORY_PAGE), None, &args)?
+        };
+
+        // The default branch: origin's HEAD, else init.defaultBranch, else
+        // main (findDefaultBranch); a local branch of that name, else the
+        // remote one.
+        let remote_head = git_line(runtime, path, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
+            .and_then(|r| r.strip_prefix("origin/").map(Into::into));
+        let default_name = remote_head
+            .clone()
+            .or_else(|| git_line(runtime, path, &["config", "--get", "init.defaultBranch"]))
+            .unwrap_or_else(|| "main".into());
+        let local_default = branches.iter().find(|b| b.name == default_name);
+        let default_tip = match local_default {
+            Some(b) => Some(b.tip.clone()),
+            None => remote_head.as_ref().and_then(|h| remote_tips.get(&format!("refs/remotes/origin/{h}")).cloned()),
+        };
+        let default_branch = local_default.map(|b| b.name.clone());
+
+        // The trunk: the default branch's commit when the history shows it,
+        // else its merge base with HEAD, else HEAD (resolveTrunkTip).
+        let trunk_tip = match (&head, &default_tip) {
+            (None, tip) => tip.clone().filter(|t| revisions.contains(t)),
+            (Some(head), None) => Some(head.clone()),
+            (Some(_), Some(tip)) if revisions.contains(tip) => Some(tip.clone()),
+            (Some(head), Some(tip)) => git_line(runtime, path, &["merge-base", head, tip]).or(Some(head.clone())),
+        };
+        let graph = GraphLayout::new(
+            &commits.iter().map(|c| GraphCommit { sha: c.sha.clone(), parent_shas: c.parent_shas.clone() }).collect::<Vec<_>>(),
+            &GraphOptions {
+                trunk_tip,
+                includes_uncommitted_work: true,
+                head_sha: head.clone(),
+                is_complete: commits.len() < HISTORY_PAGE,
+                ..Default::default()
+            },
+        );
+
+        let names: Vec<String> = branches.iter().map(|b| b.name.clone()).collect();
+        let current = status.current_branch.clone();
+        let branch_colors = BranchColors::new(theme, &names, current.as_deref(), default_branch.as_deref());
+        let tracks = track_palette(&graph, &commits, &branches, head.as_deref(), current.as_deref(), &branch_colors);
+
+        let remotes: Vec<String> = runtime
+            .git(&["remote"], path, "getRemotes", &ExecOptions::default())?
+            .stdout_text()
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(Into::into)
+            .collect();
+        let refs = row_refs(&branches, &remote_tips, &remotes, current.as_deref(), &branch_colors);
+
+        let current_upstream = branches.iter().find(|b| b.is_current).and_then(|b| b.upstream.clone());
+        let local = match (&current, &current_upstream, &head) {
+            (_, _, None) => Vec::new(),
+            (Some(branch), Some(upstream), _) => {
+                get_commits(runtime, path, Some(&format!("{upstream}..refs/heads/{branch}")), Some(LOCAL_COMMIT_LIMIT), None, &[])?
+            }
+            _ => get_commits(runtime, path, Some("HEAD"), Some(LOCAL_COMMIT_LIMIT), None, &["--not", "--remotes"])?,
+        };
+        let local_commits = local.into_iter().map(|c| c.sha).collect();
 
         let tags = runtime.git(&["tag", "--list"], path, "getTags", &ExecOptions::default())?;
         let tag_count = tags.stdout_text().lines().filter(|l| !l.is_empty()).count();
@@ -65,6 +195,117 @@ impl RepoSnapshot {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        Ok(Self { name, status, commits, branches, tag_count })
+        Ok(Self { name, status, commits, branches, tag_count, graph, branch_colors, tracks, refs, local_commits })
     }
+
+    /// A local branch's color.
+    pub fn branch_color(&self, name: &str) -> Option<espalier_theme::Dynamic> {
+        self.branch_colors.color_for_branch(name)
+    }
+}
+
+/// The branch pills of each commit: the current branch first, then the
+/// other local branches by name, each naming its remote when its upstream is
+/// on the same commit; then the remote branches no pill took.
+fn row_refs(
+    branches: &[Branch],
+    remote_tips: &HashMap<String, String>,
+    remotes: &[String],
+    current: Option<&str>,
+    colors: &BranchColors,
+) -> HashMap<String, Vec<RowRef>> {
+    let mut by_sha: HashMap<String, Vec<RowRef>> = HashMap::new();
+    let mut consumed: std::collections::HashSet<&str> = Default::default();
+    let mut sorted: Vec<&Branch> = branches.iter().collect();
+    sorted.sort_by_key(|b| (Some(b.name.as_str()) != current, b.name.clone()));
+    for branch in sorted {
+        let upstream = branch.upstream.as_deref().filter(|u| remote_tips.get(*u) == Some(&branch.tip));
+        let remote = upstream.map(|u| {
+            consumed.insert(u);
+            let short = u.trim_start_matches("refs/remotes/");
+            remotes
+                .iter()
+                .find(|r| short.starts_with(&format!("{r}/")))
+                .cloned()
+                .unwrap_or_else(|| short.split('/').next().unwrap_or(short).to_string())
+        });
+        let is_current = Some(branch.name.as_str()) == current;
+        by_sha.entry(branch.tip.clone()).or_default().push(RowRef {
+            name: branch.name.clone(),
+            kind: if is_current { RefKind::Current } else { RefKind::Local },
+            remote,
+            color: colors.color_for_branch(&branch.name).unwrap_or(colors.trunk()),
+        });
+    }
+    let mut remote_refs: Vec<(&String, &String)> = remote_tips.iter().collect();
+    remote_refs.sort();
+    for (full, sha) in remote_refs {
+        let name = full.trim_start_matches("refs/remotes/");
+        // A remote's HEAD names its default branch; it isn't a branch.
+        if consumed.contains(full.as_str()) || name.ends_with("/HEAD") {
+            continue;
+        }
+        by_sha.entry(sha.clone()).or_default().push(RowRef {
+            name: name.to_string(),
+            kind: RefKind::Remote,
+            remote: None,
+            color: colors.color_for_remote_branch(name, remotes),
+        });
+    }
+    by_sha
+}
+
+/// The colors of the graph's tracks (GraphPresentation.palette): the current
+/// branch's track in the accent, and each track a local branch starts in
+/// that branch's color.
+fn track_palette(
+    graph: &GraphLayout,
+    commits: &[Commit],
+    branches: &[Branch],
+    head: Option<&str>,
+    current: Option<&str>,
+    colors: &BranchColors,
+) -> TrackPalette {
+    let row_of = |sha: &str| commits.iter().position(|c| c.sha == sha).map(|i| graph.row_for_commit(i));
+    // A detached HEAD has no current branch's track.
+    let current_track = current.and(head).and_then(row_of).map(|r| graph.rows[r].track);
+    let mut track_branches: HashMap<usize, String> = HashMap::new();
+    let mut sorted: Vec<&Branch> = branches.iter().collect();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    for branch in sorted {
+        if Some(branch.name.as_str()) == current {
+            continue;
+        }
+        let Some(row) = row_of(&branch.tip) else { continue };
+        let track = graph.rows[row].track;
+        if graph.rows[row].is_uncommitted_work || Some(track) == current_track || track_branches.contains_key(&track) {
+            continue;
+        }
+        // A branch whose commit continues a line doesn't start it.
+        if is_first_node_of_track(row, graph) {
+            track_branches.insert(track, branch.name.clone());
+        }
+    }
+    TrackPalette::new(colors, current_track, &track_branches)
+}
+
+/// The commits of the refs under `prefix`, by full name.
+fn ref_tips(runtime: &GitRuntime, path: &Path, prefix: &str) -> Result<HashMap<String, String>, GitError> {
+    let output = runtime.git(&["for-each-ref", "--format=%(refname)%00%(objectname)", prefix], path, "getRefTips", &ExecOptions::default())?;
+    Ok(output
+        .stdout_text()
+        .lines()
+        .filter_map(|line| line.split_once('\0').map(|(r, o)| (r.to_string(), o.to_string())))
+        .collect())
+}
+
+/// The first line git prints, when it succeeds and prints one.
+fn git_line(runtime: &GitRuntime, path: &Path, args: &[&str]) -> Option<String> {
+    let output = runtime
+        .git(args, path, "readValue", &ExecOptions { success_exit_codes: vec![0, 1, 128], ..Default::default() })
+        .ok()?;
+    if output.exit_code != 0 {
+        return None;
+    }
+    output.stdout_text().lines().next().map(str::trim).filter(|l| !l.is_empty()).map(Into::into)
 }

@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod detail;
+mod graph_view;
 mod icons;
 mod repo;
 mod style;
@@ -39,11 +40,12 @@ fn main() {
         _ => Appearance::Light,
     };
 
+    let theme = Theme::default_look(appearance);
     let runtime = GitRuntime::locate();
     let snapshot = runtime
         .as_ref()
         .map_err(|e| e.to_string())
-        .and_then(|rt| RepoSnapshot::load(rt, &path).map_err(|e| e.to_string()));
+        .and_then(|rt| RepoSnapshot::load(rt, &path, &theme.definition).map_err(|e| e.to_string()));
 
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
@@ -52,7 +54,6 @@ fn main() {
             size(px(metrics::window::DEFAULT_WIDTH), px(metrics::window::DEFAULT_HEIGHT)),
             cx,
         );
-        let theme = Theme::default_look(appearance);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
