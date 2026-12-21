@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use espalier_git::{
-    create_commit, get_working_directory_diff, AppFileStatusKind, DiffLineKind, ExecOptions, FileDiff, FileToCommit, LineSelection,
+    commit_files, get_working_directory_diff, AppFileStatusKind, DiffLineKind, ExecOptions, FileDiff, FileToCommit, LineSelection,
     SelectionKind, WorkingDirectoryFile,
 };
 use espalier_theme::{Color, Dynamic, Theme};
@@ -104,6 +104,10 @@ pub(crate) struct ChangesState {
     pub description: Entity<TextField>,
     pub committing: bool,
     pub error: Option<String>,
+    /// HEAD's SHA while amending it.
+    pub amending: Option<String>,
+    /// The message set aside when amending started, put back when it stops.
+    pub set_aside: Option<(String, String)>,
 }
 
 impl ChangesState {
@@ -114,6 +118,8 @@ impl ChangesState {
         self.diff = None;
         self.committing = false;
         self.error = None;
+        self.amending = None;
+        self.set_aside = None;
         self.summary.update(cx, |f, cx| f.set_text("", cx));
         self.description.update(cx, |f, cx| f.set_text("", cx));
     }
@@ -149,7 +155,9 @@ impl ChangesState {
         let description = cx.new(|cx| TextField::new(cx, "Add more detail (optional)", true, description_look));
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
-        Self { inclusion: HashMap::new(), selected: None, diff: None, summary, description, committing: false, error: None }
+        Self { inclusion: HashMap::new(), selected: None, diff: None, summary, description, committing: false,
+            amending: None,
+            set_aside: None, error: None }
     }
 
     pub fn inclusion(&self, path: &str) -> &Inclusion {
@@ -332,7 +340,8 @@ impl MainWindow {
     pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
-        if included.is_empty() || summary.is_empty() || self.changes.committing {
+        let amend = self.changes.amending.is_some();
+        if (included.is_empty() && !amend) || summary.is_empty() || self.changes.committing {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
@@ -355,7 +364,7 @@ impl MainWindow {
             field.update(cx, |f, cx| f.set_read_only(true, cx));
         }
         cx.notify();
-        let task = cx.background_executor().spawn(async move { create_commit(&runtime, &path, &message, &files, &ExecOptions::default()) });
+        let task = cx.background_executor().spawn(async move { commit_files(&runtime, &path, &message, &files, amend, &ExecOptions::default()) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -366,6 +375,8 @@ impl MainWindow {
                 match result {
                     Ok(_) => {
                         this.changes.inclusion.clear();
+                        this.changes.amending = None;
+                        this.changes.set_aside = None;
                         for field in [&this.changes.summary, &this.changes.description] {
                             field.update(cx, |f, cx| f.set_text("", cx));
                         }
@@ -560,7 +571,24 @@ impl MainWindow {
         } else {
             row.hover(|s| s.bg(t.col(t.definition.hover)))
         };
-        let row = row.on_click(cx.listener(move |this, _, _, cx| this.select_change(&select_path, cx)));
+        let menu_path = file.path.clone();
+        let row = row.on_click(cx.listener(move |this, _, _, cx| this.select_change(&select_path, cx))).on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                use crate::menu::{MenuAction, MenuEntry};
+                let full = this.path.join(menu_path.replace('/', "\\"));
+                let entries = vec![
+                    MenuEntry::item("Discard Changes…", MenuAction::DiscardFiles(vec![menu_path.clone()])),
+                    MenuEntry::item("Discard All Changes…", MenuAction::DiscardAll),
+                    MenuEntry::Separator,
+                    MenuEntry::item("Copy File Path", MenuAction::Copy(full.display().to_string())),
+                    MenuEntry::item("Copy Relative File Path", MenuAction::Copy(menu_path.replace('/', "\\"))),
+                    MenuEntry::Separator,
+                    MenuEntry::item("Show in Explorer", MenuAction::ShowInExplorer(full)),
+                ];
+                this.open_menu(event.position, entries, cx);
+            }),
+        );
         div().w_full().px(px(ROW_INSET)).child(row).into_any_element()
     }
 
@@ -623,8 +651,11 @@ impl MainWindow {
             .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).pb(px(NOTE_CARD_PADDING)).child(self.changes.description.clone()));
 
         let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
-        let enabled = !included.is_empty() && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing;
-        let lead = if self.changes.committing {
+        let amending = self.changes.amending.is_some();
+        let enabled = (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing;
+        let lead = if amending {
+            if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
+        } else if self.changes.committing {
             "Committing".to_string()
         } else if included.is_empty() {
             "Commit".to_string()
@@ -639,11 +670,26 @@ impl MainWindow {
             .px(px(COMPOSER_PADDING))
             .pb(px(COMPOSER_PADDING))
             .pt(px(4.))
+            .children(self.last_commit_row(cx))
+            .children(self.amend_banner(cx))
             .child(card)
             .child(
-                self.pillow(lead, branch, self.changes.committing, enabled)
+                self.pillow(lead, if amending { None } else { branch }, self.changes.committing, enabled)
                     .id("commit")
-                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            let can_amend = this.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
+                            let label = if this.changes.amending.is_some() { "Stop Amending" } else { "Amend Last Commit" };
+                            let item = if can_amend {
+                                crate::menu::MenuEntry::item(label, crate::menu::MenuAction::ToggleAmend)
+                            } else {
+                                crate::menu::MenuEntry::disabled(label, crate::menu::MenuAction::ToggleAmend)
+                            };
+                            this.open_menu(event.position, vec![item], cx);
+                        }),
+                    ),
             );
         if let Some(error) = &self.changes.error {
             column = column.child(sans(div(), &t, 12.0, 500).text_color(t.col(t.definition.delete)).child(error.clone()));
@@ -762,6 +808,7 @@ impl MainWindow {
         let hunks = hunk_ranges(&diff);
         let blocks = block_ranges(&diff);
         let interactive = !self.changes.committing;
+        let menu_path = path.to_string();
 
         uniform_list(
             "staging-diff",
@@ -850,6 +897,24 @@ impl MainWindow {
                             .child(text);
                         if let Some(band) = band {
                             row = row.bg(band);
+                        }
+                        if line.is_change() && interactive {
+                            let block: Vec<usize> = blocks.get(&ix).cloned().unwrap_or_else(|| vec![ix]);
+                            let menu_path = menu_path.clone();
+                            row = row.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    use crate::menu::{MenuAction, MenuEntry};
+                                    let mut entries = vec![MenuEntry::item("Discard Line…", MenuAction::DiscardLines { path: menu_path.clone(), lines: vec![ix] })];
+                                    if block.len() > 1 {
+                                        entries.push(MenuEntry::item(
+                                            format!("Discard {} Lines…", block.len()),
+                                            MenuAction::DiscardLines { path: menu_path.clone(), lines: block.clone() },
+                                        ));
+                                    }
+                                    this.open_menu(event.position, entries, cx);
+                                }),
+                            );
                         }
                         row.into_any_element()
                     })

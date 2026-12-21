@@ -8,9 +8,11 @@
 mod branches;
 mod changes;
 mod detail;
+mod discarding;
 mod graph_view;
 mod home;
 mod icons;
+mod menu;
 mod repo;
 mod store;
 mod style;

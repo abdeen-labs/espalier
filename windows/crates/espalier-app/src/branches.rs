@@ -49,6 +49,8 @@ pub enum Sheet {
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
     CreateRepository(crate::home::CreateSheet),
+    /// A question before something that can't be taken back.
+    Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
 }
 
 /// A message under the toolbar after something failed or needs a word.
@@ -145,6 +147,7 @@ impl MainWindow {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
+            Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
             Some(Sheet::NewBranch { name, error }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -226,7 +229,7 @@ impl MainWindow {
 
     /// Runs `job` with git off the main thread, showing `label` meanwhile,
     /// then hands its result to `done` and reads the repository again.
-    fn run<T: Send + 'static>(
+    pub(crate) fn run<T: Send + 'static>(
         &mut self,
         label: String,
         cx: &mut Context<Self>,
@@ -335,6 +338,7 @@ impl MainWindow {
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
+            Sheet::Confirm { title, message, button, .. } => (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), None),
             Sheet::SwitchBranch { target, current, choice } => {
                 let choices = [
                     (ChangesStrategy::LeaveOnCurrent, format!("Leave my changes on {current}"), "Your changes are stashed on this branch, ready for when you come back."),

@@ -3,6 +3,7 @@
 
 pub mod branching;
 pub mod changes;
+pub mod discard;
 pub mod log;
 pub mod repository;
 pub mod runner;
@@ -20,7 +21,10 @@ pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, WorkingDirectoryFile};
 pub use branching::{check_branch_name, create_branch, get_stashes, last_stash_for_branch, pop_stash, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
 pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
-pub use working::{create_commit, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
+pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
+#[cfg(windows)]
+pub use discard::RecycleBin;
+pub use working::{commit_files, create_commit, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
 /// Why a git call failed.
 #[derive(Debug, thiserror::Error)]

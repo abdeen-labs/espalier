@@ -223,7 +223,7 @@ pub fn format_patch(file: &WorkingDirectoryFile, diff: &FileDiff, selection: &Li
 }
 
 /// Each hunk's header index and the lines after it up to the next header.
-fn hunks(diff: &FileDiff) -> Vec<(usize, &[DiffLine])> {
+pub(crate) fn hunks(diff: &FileDiff) -> Vec<(usize, &[DiffLine])> {
     let starts: Vec<usize> = diff.lines.iter().enumerate().filter(|(_, l)| l.kind == DiffLineKind::Hunk).map(|(i, _)| i).collect();
     starts
         .iter()
@@ -250,7 +250,7 @@ pub fn is_byte_exact(diff: &FileDiff) -> bool {
     !diff.lines.iter().any(|l| l.text.contains('\u{FFFD}'))
 }
 
-fn format_patch_header(from: Option<&str>, to: Option<&str>) -> String {
+pub(crate) fn format_patch_header(from: Option<&str>, to: Option<&str>) -> String {
     let from = from.map_or("/dev/null".to_string(), |p| quote_patch_path(&format!("a/{p}")));
     let to = to.map_or("/dev/null".to_string(), |p| quote_patch_path(&format!("b/{p}")));
     format!("--- {from}\n+++ {to}\n")
@@ -283,14 +283,14 @@ pub fn quote_patch_path(path: &str) -> String {
     quoted
 }
 
-fn format_hunk_header(old_start: i64, old_count: i64, new_start: i64, new_count: i64) -> String {
+pub(crate) fn format_hunk_header(old_start: i64, old_count: i64, new_start: i64, new_count: i64) -> String {
     let range = |start: i64, count: i64| if count == 1 { format!("{start}") } else { format!("{start},{count}") };
     format!("@@ -{} +{} @@\n", range(old_start, old_count), range(new_start, new_count))
 }
 
 /// Where a hunk starts on the patched side: an empty side starts on the
 /// line before.
-fn patched_start_line(from_start: i64, from_count: i64, to_count: i64, line_delta: i64) -> i64 {
+pub(crate) fn patched_start_line(from_start: i64, from_count: i64, to_count: i64, line_delta: i64) -> i64 {
     let first = (if from_count == 0 { from_start + 1 } else { from_start }) + line_delta;
     if to_count == 0 {
         first - 1
@@ -304,7 +304,7 @@ const NO_NEWLINE_MARKER: &str = "\\ No newline at end of file\n";
 /// A hunk's lines. A line without a newline that stops being last on the
 /// new side (context followed by a kept addition) is rewritten as removed
 /// and added again, so the newline the new side gains shows.
-fn format_hunk_lines(lines: &[(&DiffLine, char)]) -> String {
+pub(crate) fn format_hunk_lines(lines: &[(&DiffLine, char)]) -> String {
     let last_on_new_side = lines.iter().rposition(|(_, p)| *p != '-');
     let mut out = String::new();
     for (index, (line, prefix)) in lines.iter().enumerate() {
@@ -365,6 +365,19 @@ pub fn create_commit(
     files: &[FileToCommit],
     base: &ExecOptions,
 ) -> Result<String, GitError> {
+    commit_files(runtime, path, message, files, false, base)
+}
+
+/// Like `create_commit`, or with `amend` replacing HEAD's commit with one
+/// holding its changes and `files`' under `message`.
+pub fn commit_files(
+    runtime: &GitRuntime,
+    path: &Path,
+    message: &str,
+    files: &[FileToCommit],
+    amend: bool,
+    base: &ExecOptions,
+) -> Result<String, GitError> {
     // Check every partial file before touching the index.
     for f in files {
         if let Some((diff, _)) = &f.lines {
@@ -381,7 +394,12 @@ pub fn create_commit(
     stage_files(runtime, path, files, base)?;
     let mut options = base.clone();
     options.stdin = Some(message.as_bytes().to_vec());
-    runtime.git(&["commit", "-F", "-"], path, "createCommit", &options)?;
+    let mut args = vec!["commit", "-F", "-"];
+    if amend {
+        // An amend with no file chosen rewords the commit.
+        args.extend(["--amend", "--allow-empty"]);
+    }
+    runtime.git(&args, path, "createCommit", &options)?;
     let head = runtime.git(&["rev-parse", "HEAD"], path, "createCommit", base)?;
     Ok(head.stdout_text().trim().to_string())
 }

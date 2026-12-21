@@ -44,7 +44,7 @@ const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
 /// The place the window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Place {
+pub enum Place {
     Changes,
     History,
 }
@@ -69,6 +69,9 @@ pub struct MainWindow {
     pub(crate) notice: Option<crate::branches::Notice>,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
+    pub(crate) menu: Option<crate::menu::ContextMenu>,
+    /// A commit message to put in the composer at the next draw.
+    pub(crate) pending_message: Option<String>,
     /// The repositories added and the app's other saved state.
     pub(crate) store: crate::store::Store,
 }
@@ -117,6 +120,8 @@ impl MainWindow {
             notice: None,
             sheet: None,
             popover: None,
+            menu: None,
+            pending_message: None,
             store: crate::store::Store::load(),
         };
         if missing_git {
@@ -193,6 +198,9 @@ impl Render for MainWindow {
         if let Some(handle) = self.pending_focus.take() {
             window.focus(&handle, cx);
         }
+        if let Some(message) = self.pending_message.take() {
+            self.set_message(&message, cx);
+        }
         let t = self.theme;
         let root = div()
             .size_full()
@@ -222,13 +230,15 @@ impl Render for MainWindow {
                 let notice = self.notice_bar(cx);
                 let popover = self.popover_layer(cx);
                 let sheet = self.sheet_layer(cx);
+                let menu = self.menu_layer(window, cx);
                 return root
                     .relative()
                     .child(self.toolbar(None, cx))
                     .children(notice)
                     .child(body)
                     .children(popover)
-                    .children(sheet);
+                    .children(sheet)
+                    .children(menu);
             }
         };
 
@@ -248,12 +258,14 @@ impl Render for MainWindow {
         let notice = self.notice_bar(cx);
         let popover = self.popover_layer(cx);
         let sheet = self.sheet_layer(cx);
+        let menu = self.menu_layer(window, cx);
         root.relative()
             .child(self.toolbar(Some(&snapshot), cx))
             .children(notice)
             .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
             .children(popover)
             .children(sheet)
+            .children(menu)
     }
 }
 
@@ -783,6 +795,27 @@ impl MainWindow {
         .into_any_element()
     }
 
+    /// A History commit's right-click menu.
+    pub(crate) fn commit_menu(&self, ix: usize) -> Vec<crate::menu::MenuEntry> {
+        use crate::menu::{MenuAction, MenuEntry};
+        let Ok(snapshot) = &self.snapshot else { return Vec::new() };
+        let Some(commit) = snapshot.commits.get(ix) else { return Vec::new() };
+        let mut entries = Vec::new();
+        let is_head = snapshot.status.current_tip.as_deref() == Some(commit.sha.as_str());
+        if is_head {
+            if self.undoable_commit().is_some_and(|c| c.sha == commit.sha) {
+                entries.push(MenuEntry::item("Undo Commit…", MenuAction::UndoCommit(commit.sha.clone())));
+            } else {
+                entries.push(MenuEntry::disabled("Undo Commit…", MenuAction::UndoCommit(commit.sha.clone())));
+            }
+            entries.push(MenuEntry::item(if self.changes.amending.is_some() { "Stop Amending" } else { "Amend Commit…" }, MenuAction::ToggleAmend));
+            entries.push(MenuEntry::Separator);
+        }
+        entries.push(MenuEntry::item("Copy SHA", MenuAction::Copy(commit.sha.clone())));
+        entries.push(MenuEntry::item("Copy Summary", MenuAction::Copy(commit.summary.clone())));
+        entries
+    }
+
     fn commit_row(&self, c: &Commit, ix: usize, selected: bool, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let mut row = div()
@@ -800,6 +833,16 @@ impl MainWindow {
                 }
                 cx.notify();
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    if this.selected_commit != Some(ix) {
+                        this.select_commit(ix);
+                    }
+                    let entries = this.commit_menu(ix);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
             .child(self.graph_cell(graph, ix + 1, c.is_merge_commit(), selected))
             .child(self.avatar(&c.author.name, &c.author.email, HISTORY_AVATAR));
         if selected {

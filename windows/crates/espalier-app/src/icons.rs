@@ -90,6 +90,8 @@ icons! {
     Remove => "trash", "trash";
     PullRequest => "git-pull-request", "arrow.triangle.pull";
     Check => "check", "checkmark";
+    Undo => "undo-2", "arrow.uturn.backward";
+    Pencil => "pencil", "pencil";
     // Windows' caption buttons.
     Minimize => "minus", "minus";
     Maximize => "square", "square";

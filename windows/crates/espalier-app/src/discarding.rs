@@ -1,0 +1,349 @@
+// Discarding changes, undoing the last commit, and amending it, with the
+// confirmations the Mac asks (Confirmation's discardChanges,
+// discardAllChanges, discardLines and undoCommitWithChanges).
+
+use std::rc::Rc;
+
+use espalier_git::{discard_changes, discard_lines, undo_commit, ExecOptions, FileDiff, LineSelection, Trash, WorkingDirectoryFile};
+use gpui::{div, prelude::*, px, Context, Window};
+
+use crate::icons::{icon, Icon};
+use crate::style::{hsla, sans, ThemeExt};
+use espalier_theme::text_style;
+
+use crate::branches::{Notice, Sheet};
+use crate::changes::Inclusion;
+use crate::views::{MainWindow, Place};
+
+/// More files than this are counted, not listed.
+const MAX_ITEMS_TO_LIST: usize = 10;
+
+/// What a confirmation runs when it's accepted.
+pub enum Confirmed {
+    DiscardFiles(Vec<WorkingDirectoryFile>),
+    DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
+    UndoCommit { sha: String },
+}
+
+/// The Recycle Bin, or nothing off Windows (where discards delete).
+fn recycle_bin() -> Option<Box<dyn Trash + Send>> {
+    #[cfg(windows)]
+    {
+        Some(Box::new(espalier_git::RecycleBin))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn discard_message(paths: &[String]) -> String {
+    if paths.len() > MAX_ITEMS_TO_LIST {
+        format!("All changes to {} files will be discarded.\n\nYou can get them back from the Recycle Bin.", paths.len())
+    } else {
+        let list: Vec<String> = paths.iter().map(|p| format!("• {p}")).collect();
+        format!("The changes to these files will be discarded:\n{}\n\nYou can get them back from the Recycle Bin.", list.join("\n"))
+    }
+}
+
+impl MainWindow {
+    fn changed(&self) -> Vec<WorkingDirectoryFile> {
+        self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn request_discard_files(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
+        let all = self.changed();
+        let files: Vec<WorkingDirectoryFile> = all.iter().filter(|f| paths.contains(&f.path)).cloned().collect();
+        if files.is_empty() {
+            return;
+        }
+        let everything = files.len() == all.len() && files.len() > 1;
+        let names: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        self.sheet = Some(Sheet::Confirm {
+            title: if everything { "Discard All Changes?" } else { "Discard Changes?" }.into(),
+            message: discard_message(&names),
+            button: if everything { "Discard All Changes" } else { "Discard Changes" }.into(),
+            action: Confirmed::DiscardFiles(files),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn request_discard_all(&mut self, cx: &mut Context<Self>) {
+        let all = self.changed();
+        if all.is_empty() {
+            return;
+        }
+        let names: Vec<String> = all.iter().map(|f| f.path.clone()).collect();
+        self.sheet = Some(Sheet::Confirm {
+            title: "Discard All Changes?".into(),
+            message: discard_message(&names),
+            button: "Discard All Changes".into(),
+            action: Confirmed::DiscardFiles(all),
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn request_discard_lines(&mut self, path: String, lines: Vec<usize>, cx: &mut Context<Self>) {
+        let Some(file) = self.changed().into_iter().find(|f| f.path == path) else { return };
+        let Some(Ok(diff)) = self.changes.diff.clone() else { return };
+        if self.changes.selected.as_deref() != Some(path.as_str()) {
+            return;
+        }
+        let mut selection = LineSelection::none();
+        for line in lines {
+            selection.set(line, true);
+        }
+        self.sheet = Some(Sheet::Confirm {
+            title: "Discard Changes?".into(),
+            message: format!("The selected changes to {path} will be discarded.\n\nThis can't be undone."),
+            button: "Discard Changes".into(),
+            action: Confirmed::DiscardLines { file, diff, selection },
+        });
+        cx.notify();
+    }
+
+    /// Undo, asking first when there are changes or it's a merge commit.
+    pub(crate) fn request_undo(&mut self, sha: String, cx: &mut Context<Self>) {
+        let Ok(snapshot) = &self.snapshot else { return };
+        let is_merge = snapshot.commits.iter().find(|c| c.sha == sha).is_some_and(|c| c.parent_shas.len() > 1);
+        let clean = snapshot.status.files.is_empty();
+        if clean && !is_merge {
+            self.run_confirmed(Confirmed::UndoCommit { sha }, cx);
+            return;
+        }
+        let merge_warning = "Undoing a merge commit puts its changes back in your working directory, and committing them again makes a new, ordinary commit. The merge commit is lost, so commits from the merged branch could disappear from this branch.";
+        let message = if !is_merge {
+            "You have uncommitted changes, and undoing the commit might lose some of them.".to_string()
+        } else if clean {
+            merge_warning.to_string()
+        } else {
+            format!("You have uncommitted changes, and undoing the merge commit might lose some of them.\n\n{merge_warning}")
+        };
+        self.sheet = Some(Sheet::Confirm { title: "Undo Commit?".into(), message, button: "Undo Anyway".into(), action: Confirmed::UndoCommit { sha } });
+        cx.notify();
+    }
+
+    pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
+        match action {
+            Confirmed::DiscardFiles(files) => {
+                let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+                self.run(
+                    "Discarding changes".into(),
+                    cx,
+                    move |rt, path, opts| {
+                        let bin = recycle_bin();
+                        discard_changes(rt, path, &files, bin.as_deref().map(|b| b as &dyn Trash), opts)
+                    },
+                    move |this, result| match result {
+                        Ok(()) => {
+                            for p in &paths {
+                                this.changes.inclusion.remove(p);
+                            }
+                        }
+                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                    },
+                );
+            }
+            Confirmed::DiscardLines { file, diff, selection } => {
+                let diff = (*diff).clone();
+                let name = file.path.clone();
+                self.run(
+                    "Discarding changes".into(),
+                    cx,
+                    move |rt, path, opts| discard_lines(rt, path, &file, &diff, &selection, opts),
+                    move |this, result| match result {
+                        Ok(()) => {
+                            // Its chosen lines are read again from the new diff.
+                            if matches!(this.changes.inclusion.get(&name), Some(Inclusion::Lines(..))) {
+                                this.changes.inclusion.remove(&name);
+                            }
+                        }
+                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                    },
+                );
+            }
+            Confirmed::UndoCommit { sha } => {
+                let Some(runtime) = self.runtime.clone() else { return };
+                // The commit's message comes back to the composer.
+                let message = runtime
+                    .git(&["log", "-1", "--format=%B", &sha], &self.path, "getCommitMessage", &ExecOptions::default())
+                    .map(|o| o.stdout_text())
+                    .unwrap_or_default();
+                if let Ok(Some(tags)) = runtime
+                    .git(&["tag", "--points-at", &sha], &self.path, "getTags", &ExecOptions::default())
+                    .map(|o| Some(o.stdout_text()).filter(|t| !t.trim().is_empty()))
+                {
+                    self.notice = Some(Notice {
+                        message: format!("This commit has the tag {}, so it can't be undone.", tags.trim().lines().next().unwrap_or_default()),
+                        is_error: true,
+                    });
+                    cx.notify();
+                    return;
+                }
+                self.stop_amending(cx);
+                self.run(
+                    "Undoing the commit".into(),
+                    cx,
+                    move |rt, path, opts| undo_commit(rt, path, &sha, opts),
+                    move |this, result| match result {
+                        Ok(()) => {
+                            this.pending_message = Some(message);
+                            this.place = Place::Changes;
+                        }
+                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                    },
+                );
+            }
+        }
+    }
+
+    /// The commit to show in the last-commit row: HEAD's, when it hasn't
+    /// been pushed and nothing is being amended.
+    pub(crate) fn undoable_commit(&self) -> Option<&espalier_git::Commit> {
+        let snapshot = self.snapshot.as_ref().ok()?;
+        if self.changes.amending.is_some() {
+            return None;
+        }
+        let tip = snapshot.status.current_tip.as_deref()?;
+        let head = snapshot.commits.first().filter(|c| c.sha == tip)?;
+        snapshot.local_commits.contains(&head.sha).then_some(head)
+    }
+
+    /// Starts amending: the last commit's message goes in the composer.
+    /// Or stops, putting back what was there.
+    pub(crate) fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.amending.is_some() {
+            self.stop_amending(cx);
+            return;
+        }
+        let (Some(runtime), Ok(snapshot)) = (&self.runtime, &self.snapshot) else { return };
+        let Some(tip) = snapshot.status.current_tip.clone() else { return };
+        let message = runtime
+            .git(&["log", "-1", "--format=%B", &tip], &self.path, "getCommitMessage", &ExecOptions::default())
+            .map(|o| o.stdout_text())
+            .unwrap_or_default();
+        let draft = (self.changes.summary.read(cx).text().to_string(), self.changes.description.read(cx).text().to_string());
+        self.changes.set_aside = Some(draft);
+        self.changes.amending = Some(tip);
+        self.set_message(&message, cx);
+        self.place = Place::Changes;
+        let handle = gpui::Focusable::focus_handle(self.changes.summary.read(cx), cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn stop_amending(&mut self, cx: &mut Context<Self>) {
+        if self.changes.amending.take().is_none() {
+            return;
+        }
+        let (summary, description) = self.changes.set_aside.take().unwrap_or_default();
+        self.changes.summary.update(cx, |f, cx| f.set_text(&summary, cx));
+        self.changes.description.update(cx, |f, cx| f.set_text(&description, cx));
+        cx.notify();
+    }
+
+    /// Puts a commit message in the composer: its first line in the
+    /// summary, the rest in the description.
+    pub(crate) fn set_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        let message = message.trim_end();
+        let (summary, description) = match message.split_once('\n') {
+            Some((summary, rest)) => (summary.trim_end(), rest.trim_start_matches(['\n', '\r'])),
+            None => (message, ""),
+        };
+        self.changes.summary.update(cx, |f, cx| f.set_text(summary, cx));
+        self.changes.description.update(cx, |f, cx| f.set_text(description, cx));
+    }
+}
+
+impl MainWindow {
+    /// The composer's last-commit row: the newest unpushed commit, with
+    /// Undo (LastCommitRow).
+    pub(crate) fn last_commit_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let commit = self.undoable_commit()?;
+        let t = self.theme;
+        let d = &t.definition;
+        let sha = commit.sha.clone();
+        let enabled = self.busy.is_none() && !self.changes.committing;
+        let undo = div()
+            .id("undo-commit")
+            .h(px(24.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .rounded_full()
+            .bg(t.col(d.quiet_control))
+            .shadow(crate::style::card_shadow(&t))
+            .when(!enabled, |b| b.opacity(0.45))
+            .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.request_undo(sha.clone(), cx))))
+            .child(icon(Icon::Undo, 12., t.col(d.text2)))
+            .child(sans(div(), &t, 12.0, 500).text_color(t.col(d.text)).child("Undo"));
+        Some(
+            div()
+                .pl(px(9.))
+                .pr(px(10.))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(d.radii.card))
+                .bg(t.col(d.field))
+                .child(div().w(px(18.)).flex().justify_center().child(icon(Icon::History, 14., t.col(d.text2))))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child(format!("Committed {}", crate::views::relative_time(commit.author.seconds))))
+                        .child(sans(div().truncate(), &t, text_style::BODY, 600).text_color(t.col(d.text)).child(commit.summary.clone())),
+                )
+                .child(undo)
+                .into_any_element(),
+        )
+    }
+
+    /// The note while amending, with Stop amending (AmendBanner).
+    pub(crate) fn amend_banner(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.changes.amending.as_ref()?;
+        let t = self.theme;
+        let d = &t.definition;
+        let accent = d.palette.accent;
+        Some(
+            div()
+                .min_h(px(40.))
+                .pl(px(9.))
+                .pr(px(12.))
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(d.radii.card))
+                .bg(hsla(t.c(accent.at_alpha(0.12, 0.2))))
+                .child(div().w(px(18.)).flex().justify_center().child(icon(Icon::Pencil, 14., t.col(accent))))
+                .child({
+                    // One run of text, so it wraps as a sentence: the
+                    // commit in bold, Stop amending a link.
+                    let lead = "Your changes will modify your ";
+                    let bold = "most recent commit";
+                    let link = "Stop amending";
+                    let text = format!("{lead}{bold}. {link} to make them a new commit.");
+                    let bold_range = lead.len()..lead.len() + bold.len();
+                    let link_start = bold_range.end + 2;
+                    let link_range = link_start..link_start + link.len();
+                    let styled = gpui::StyledText::new(text).with_highlights([
+                        (bold_range, gpui::HighlightStyle { font_weight: Some(gpui::FontWeight(700.)), ..Default::default() }),
+                        (link_range.clone(), gpui::HighlightStyle { color: Some(t.col(accent)), font_weight: Some(gpui::FontWeight(500.)), ..Default::default() }),
+                    ]);
+                    let this = cx.entity().downgrade();
+                    sans(div().flex_1().min_w_0(), &t, 12.0, 400).text_color(t.col(d.text)).child(
+                        gpui::InteractiveText::new("amend-note", styled).on_click(vec![link_range], move |_, _, cx| {
+                            this.update(cx, |this, cx| this.stop_amending(cx)).ok();
+                        }),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+}
