@@ -1,11 +1,13 @@
 //! Espalier's git layer for Windows: runs the bundled git (dugite-native)
 //! and parses its output. Ported from the Mac app's GitKit.
 
+mod branch_edits;
 pub mod branching;
 pub mod changes;
 pub mod discard;
 pub mod log;
 pub mod merging;
+mod names;
 pub mod repository;
 pub mod rewriting;
 pub mod runner;
@@ -28,7 +30,11 @@ pub use repository::{
 };
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, UnmergedEntrySummary, WorkingDirectoryFile};
-pub use branching::{check_branch_name, check_tag_name, create_branch_at, create_tag, delete_tag, create_branch, get_stashes, last_stash_for_branch, create_stash_entry, switch_branch, ChangesStrategy, StashEntry, SwitchOutcome};
+pub use branching::{check_branch_name, check_tag_name, create_branch_at, create_branch_only, create_tag, delete_tag, create_branch, get_stashes, last_stash_for_branch, create_stash_entry, switch_branch, switch_to, ChangesStrategy, CheckoutTarget, StashEntry, SwitchOutcome};
+pub use branch_edits::{
+    ahead_behind, delete_branch, delete_remote_branch, mergeability, recent_branch_names, rename_branch, Mergeability,
+};
+pub use names::{ref_name_conflict, sanitized_ref_name, RefNameConflict};
 pub use stashing::{apply_stash, drop_stash, pop_stash};
 pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};

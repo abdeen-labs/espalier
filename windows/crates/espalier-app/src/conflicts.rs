@@ -208,7 +208,10 @@ impl MainWindow {
     /// The same as `finish`, from a `run` callback without a context.
     fn finish_without_cx(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String, up_to_date: String) {
         match result {
-            Ok(OperationResult::Completed) => self.notice = Some(Notice { message: done, is_error: false }),
+            Ok(OperationResult::Completed) => {
+                self.place = Place::History;
+                self.notice = Some(Notice { message: done, is_error: false });
+            }
             Ok(OperationResult::AlreadyUpToDate) => self.notice = Some(Notice { message: up_to_date, is_error: false }),
             Ok(OperationResult::Conflicts) => {
                 self.place = Place::Changes;
@@ -218,8 +221,9 @@ impl MainWindow {
         }
     }
 
-    /// Asks before rebasing: it rewrites the branch's commits.
-    pub(crate) fn request_rebase(&mut self, onto: String, cx: &mut Context<Self>) {
+    /// Asks before rebasing onto the branch `reference` names in full: it
+    /// rewrites the current branch's commits.
+    pub(crate) fn request_rebase(&mut self, reference: String, onto: String, cx: &mut Context<Self>) {
         let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
         let pushed = self.snapshot.as_ref().ok().and_then(|s| s.branches.iter().find(|b| b.is_current).map(|b| b.upstream.is_some())).unwrap_or(false);
         let mut message = format!("The commits on {current} that aren't on {onto} will be replayed on top of {onto}.");
@@ -230,14 +234,13 @@ impl MainWindow {
             title: format!("Rebase {current}?"),
             message,
             button: "Rebase".into(),
-            action: crate::discarding::Confirmed::Rebase { onto },
+            action: crate::discarding::Confirmed::Rebase { onto: reference, name: onto },
         });
         cx.notify();
     }
 
-    pub(crate) fn start_rebase(&mut self, onto: String, cx: &mut Context<Self>) {
+    pub(crate) fn start_rebase(&mut self, target: String, onto: String, cx: &mut Context<Self>) {
         let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
-        let target = format!("refs/heads/{onto}");
         self.run(
             "Rebasing".into(),
             cx,

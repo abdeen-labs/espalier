@@ -28,6 +28,8 @@ pub struct Store {
     /// The sidebar's sections opened or closed by hand.
     #[serde(default)]
     pub sidebar_expanded: std::collections::BTreeMap<String, bool>,
+    #[serde(default)]
+    pub history_scope: crate::repo::HistoryScope,
 }
 
 fn data_dir() -> Option<PathBuf> {

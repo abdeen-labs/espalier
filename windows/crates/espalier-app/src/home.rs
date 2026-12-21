@@ -93,6 +93,8 @@ impl MainWindow {
         self.diff = None;
         self.changes.reset(cx);
         self.stash = Default::default();
+        self.branch = Default::default();
+        self.history_limit = crate::repo::HISTORY_PAGE;
         self.sidebar_filter.update(cx, |f, cx| f.set_text("", cx));
         self.snapshot = Err(String::new());
         self.reload();

@@ -4,11 +4,12 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_sync_error, fetch, pull, push, split_upstream, switch_branch, ChangesStrategy, ExecOptions, GitError,
+    create_branch, describe_sync_error, fetch, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
     SwitchOutcome, SyncAction,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
 
+use crate::branch_place::validate_branch_name;
 use crate::style::{hsla, sans, ThemeExt};
 use crate::text_field::{FieldEvent, FieldLook, TextField};
 use crate::views::MainWindow;
@@ -40,9 +41,12 @@ const BANNER_HOVER_TINT: (f32, f32) = (0.18, 0.28);
 /// A sheet over the window.
 pub enum Sheet {
     /// "Switch Branch": what to do with uncommitted changes.
-    SwitchBranch { target: String, current: String, choice: ChangesStrategy },
-    /// "New Branch": its name, and why the last try was refused.
-    NewBranch { name: Entity<TextField>, error: Option<String>, start: Option<(String, String)> },
+    SwitchBranch { target: CheckoutTarget, current: String, choice: ChangesStrategy },
+    /// "Create a Branch": its name, and the commit it starts from (its SHA,
+    /// short SHA and title) or whether it starts from the default branch.
+    NewBranch { name: Entity<TextField>, start: Option<(String, String, Option<String>)>, from_default: bool },
+    /// "Rename Branch": the new name, the old one, and its upstream.
+    RenameBranch { name: Entity<TextField>, old: String, upstream: Option<String> },
     /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
@@ -65,11 +69,18 @@ pub struct Notice {
 impl MainWindow {
     // MARK: Intents
 
-    /// Switches to the local branch `target`, asking first what to do with
-    /// uncommitted changes.
-    pub(crate) fn request_switch(&mut self, target: String, cx: &mut Context<Self>) {
+    /// Checks out the branch `reference` names in full, asking first what
+    /// to do with uncommitted changes.
+    pub(crate) fn request_switch(&mut self, reference: &str, cx: &mut Context<Self>) {
         let Ok(snapshot) = &self.snapshot else { return };
-        if self.busy.is_some() || snapshot.status.current_branch.as_deref() == Some(target.as_str()) {
+        let Some(target) = snapshot.checkout_target(reference) else { return };
+        let is_current = matches!(&target, CheckoutTarget::Local(name) if snapshot.status.current_branch.as_ref() == Some(name));
+        if self.busy.is_some() || is_current {
+            return;
+        }
+        if let Some(operation) = &snapshot.in_progress {
+            self.notice = Some(Notice { message: format!("Finish or abort the {} first.", operation.name().to_lowercase()), is_error: true });
+            cx.notify();
             return;
         }
         match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
@@ -81,10 +92,10 @@ impl MainWindow {
         }
     }
 
-    fn run_switch(&mut self, target: String, strategy: ChangesStrategy, cx: &mut Context<Self>) {
-        let label = format!("Switching to {target}");
-        let target_for_notice = target.clone();
-        self.run(label, cx, move |rt, path, opts| switch_branch(rt, path, &target, strategy, opts), move |this, result| match result {
+    fn run_switch(&mut self, target: CheckoutTarget, strategy: ChangesStrategy, cx: &mut Context<Self>) {
+        let target_for_notice = target.local_name().to_string();
+        let label = format!("Switching to {target_for_notice}");
+        self.run(label, cx, move |rt, path, opts| switch_to(rt, path, &target, strategy, opts), move |this, result| match result {
             Ok(SwitchOutcome::Switched) => {
                 this.changes.inclusion.clear();
             }
@@ -103,9 +114,20 @@ impl MainWindow {
     /// Opens the New Branch sheet.
     pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("Branch name", window, cx) {
-            self.sheet = Some(Sheet::NewBranch { name, error: None, start: None });
+            self.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some() });
             cx.notify();
         }
+    }
+
+    /// The default branch as a start for a new one, by its full ref and
+    /// name, when HEAD is on another branch.
+    fn default_start(&self) -> Option<(String, String)> {
+        let s = self.snapshot.as_ref().ok()?;
+        let current = s.status.current_branch.as_deref()?;
+        s.status.current_tip.as_ref()?;
+        let reference = s.default_ref.clone()?;
+        let name = s.branch_at(&reference)?.0.to_string();
+        (name != current).then_some((reference, name))
     }
 
     /// A name field for a sheet, focused, that confirms the sheet on Return.
@@ -129,7 +151,7 @@ impl MainWindow {
         cx.subscribe(&name, |this, _, event, cx| match event {
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
-                if let Some(Sheet::NewBranch { error, .. } | Sheet::NewTag { error, .. }) = &mut this.sheet {
+                if let Some(Sheet::NewTag { error, .. }) = &mut this.sheet {
                     *error = None;
                 }
                 cx.notify();
@@ -143,6 +165,9 @@ impl MainWindow {
 
     /// The sheet's default button.
     pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
+        if !self.can_confirm_sheet(cx) {
+            return;
+        }
         match self.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
@@ -169,17 +194,17 @@ impl MainWindow {
                 };
                 self.cherry_pick_onto(shas, target, cx);
             }
-            Some(Sheet::NewBranch { name, error, start }) => {
-                let text = name.read(cx).text().trim().to_string();
-                let Some(runtime) = self.runtime.clone() else { return };
-                // Checked here first, so a refused name keeps the sheet open.
-                if let Err(message) = espalier_git::check_branch_name(&runtime, &self.path, &text, &ExecOptions::default()) {
-                    let _ = error;
-                    self.sheet = Some(Sheet::NewBranch { name, error: Some(message), start });
-                    cx.notify();
+            Some(Sheet::RenameBranch { name, old, .. }) => {
+                let new = espalier_git::sanitized_ref_name(name.read(cx).text());
+                self.rename_branch_now(old, new, cx);
+            }
+            Some(Sheet::NewBranch { name, start, from_default }) => {
+                let text = espalier_git::sanitized_ref_name(name.read(cx).text());
+                if let Some((reference, _)) = self.default_start().filter(|_| from_default && start.is_none()) {
+                    self.create_from_default(text, &reference, cx);
                     return;
                 }
-                let start = start.map(|(sha, _)| sha);
+                let start = start.map(|(sha, ..)| sha);
                 self.run(format!("Creating {text}"), cx, move |rt, path, opts| match &start {
                     Some(sha) => espalier_git::create_branch_at(rt, path, &text, sha, opts),
                     None => create_branch(rt, path, &text, opts),
@@ -192,6 +217,34 @@ impl MainWindow {
             None => {}
         }
         cx.notify();
+    }
+
+    /// Makes a branch from the default one, then checks it out as any other,
+    /// so uncommitted changes are asked about.
+    fn create_from_default(&mut self, name: String, start: &str, cx: &mut Context<Self>) {
+        let Some(runtime) = self.runtime.clone() else { return };
+        match espalier_git::create_branch_only(&runtime, &self.path, &name, start, &ExecOptions::default()) {
+            Ok(()) => {
+                self.reload();
+                self.request_switch(&format!("refs/heads/{name}"), cx);
+            }
+            Err(error) => self.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+        }
+        cx.notify();
+    }
+
+    /// Whether the open sheet's default button does anything yet.
+    fn can_confirm_sheet(&self, cx: &gpui::App) -> bool {
+        let Ok(s) = &self.snapshot else { return true };
+        let valid = |name: &Entity<TextField>, renaming: Option<&str>| {
+            let (sanitized, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+            !sanitized.is_empty() && Some(sanitized.as_str()) != renaming && !messages.iter().any(|(is_error, _)| *is_error)
+        };
+        match &self.sheet {
+            Some(Sheet::NewBranch { name, .. }) => valid(name, None),
+            Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
+            _ => true,
+        }
     }
 
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
@@ -409,7 +462,7 @@ impl MainWindow {
             return None;
         }
         let notice = self.notice.as_ref().filter(|n| n.is_error)?;
-        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, "Close".into(), cx.listener(|this, _, _, cx| {
+        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, "Close".into(), true, cx.listener(|this, _, _, cx| {
             this.notice = None;
             cx.notify();
         }), cx)
@@ -421,15 +474,24 @@ impl MainWindow {
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
-            Sheet::Confirm { title, message, button, .. } => (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), None),
+            Sheet::Confirm { title, message, button, action } => {
+                (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
+            }
             Sheet::SwitchBranch { target, current, choice } => {
                 let choices = [
                     (ChangesStrategy::LeaveOnCurrent, format!("Leave my changes on {current}"), "Your changes are stashed on this branch, ready for when you come back."),
-                    (ChangesStrategy::Bring, format!("Bring my changes to {target}"), "Your changes come with you to the other branch."),
+                    (ChangesStrategy::Bring, format!("Bring my changes to {}", target.local_name()), "Your changes come with you to the other branch."),
                 ];
                 let mut list = div().flex().flex_col().gap(px(CHOICE_SPACING));
                 for (strategy, title, description) in choices {
-                    list = list.child(self.choice_row(strategy, title, description, *choice == strategy, cx));
+                    let id = if strategy == ChangesStrategy::Bring { "choice-bring" } else { "choice-leave" };
+                    let choose = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.sheet {
+                            *choice = strategy;
+                        }
+                        cx.notify();
+                    });
+                    list = list.child(self.choice_row(id, title, description, *choice == strategy, choose));
                 }
                 (
                     "Switch Branch".into(),
@@ -447,16 +509,22 @@ impl MainWindow {
                 let content = self.cherry_pick_targets(target.as_deref(), cx);
                 ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
             }
-            Sheet::NewBranch { name, error, start } => {
-                let content = self.name_sheet_content(name, error.as_deref());
-                let message = match start {
-                    Some((_, label)) => format!("The branch starts from commit {label}, and your changes come with you."),
-                    None => {
-                        let base = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
-                        format!("The branch starts from {base}, and your changes come with you.")
-                    }
-                };
-                ("New Branch".into(), Some(message), SHEET_COMPACT_WIDTH, "Create Branch".into(), Some(content))
+            Sheet::RenameBranch { name, old, upstream } => {
+                let warning = upstream.as_ref().map(|u| {
+                    let text = format!("This branch tracks {u}. Renaming it won't change the branch's name on the remote.");
+                    self.icon_line(crate::icons::Icon::StatusWarning, espalier_theme::orchard::HONEY, self.theme.definition.text2, text)
+                });
+                let content = div().flex().flex_col().gap(px(SHEET_SPACING)).children(warning).child(self.branch_name_content(name, Some(old), cx));
+                ("Rename Branch".into(), None, SHEET_STANDARD_WIDTH, "Rename".into(), Some(content))
+            }
+            Sheet::NewBranch { name, start, from_default } => {
+                let content = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SHEET_SPACING))
+                    .child(self.branch_name_content(name, None, cx))
+                    .child(self.new_branch_base(start.as_ref(), *from_default, cx));
+                ("Create a Branch".into(), None, SHEET_STANDARD_WIDTH, "Create Branch".into(), Some(content))
             }
         };
         self.sheet_card(title, message, width, confirm, content, cx)
@@ -487,8 +555,112 @@ impl MainWindow {
         }
     }
 
+    /// A branch's name field, and what the typed name becomes or why it
+    /// can't be used.
+    fn branch_name_content(&self, name: &Entity<TextField>, renaming: Option<&str>, cx: &gpui::App) -> Div {
+        let content = self.name_sheet_content(name, None);
+        let Ok(s) = &self.snapshot else { return content };
+        let (_, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+        content.children(messages.into_iter().map(|(is_error, text)| {
+            let (glyph, color) = if is_error {
+                (crate::icons::Icon::StatusInvalid, self.theme.definition.delete)
+            } else {
+                (crate::icons::Icon::StatusWarning, espalier_theme::orchard::HONEY)
+            };
+            self.icon_line(glyph, color, color, text)
+        }))
+    }
+
+    fn icon_line(&self, glyph: crate::icons::Icon, tint: espalier_theme::Dynamic, color: espalier_theme::Dynamic, text: String) -> Div {
+        let t = &self.theme;
+        div()
+            .flex()
+            .gap(px(6.))
+            .child(div().pt(px(2.)).child(crate::icons::icon(glyph, 12., t.col(tint))))
+            .child(sans(div().flex_1().min_w_0(), t, 12., 400).text_color(t.col(color)).child(text))
+    }
+
+    fn set_new_branch_base(&mut self, value: bool, cx: &mut Context<Self>) {
+        if let Some(Sheet::NewBranch { from_default, .. }) = &mut self.sheet {
+            *from_default = value;
+        }
+        cx.notify();
+    }
+
+    /// What a new branch starts from: a choice between the default branch
+    /// and the current one, or a sentence saying it.
+    fn new_branch_base(&self, start: Option<&(String, String, Option<String>)>, from_default: bool, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let d = &t.definition;
+        let status = self.snapshot.as_ref().ok().map(|s| &s.status);
+        let current = status.and_then(|s| s.current_branch.clone());
+        if let (None, Some((_, default)), Some(current)) = (start, self.default_start(), &current) {
+            let on_default = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_new_branch_base(true, cx));
+            let on_current = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_new_branch_base(false, cx));
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(CHOICE_SPACING))
+                .child(sans(div(), &t, 12., 600).text_color(t.col(d.text2)).child("Create branch based on…"))
+                .child(self.choice_row(
+                    "base-default",
+                    default,
+                    "The default branch in your repository. Pick this to start on something new that's not dependent on your current branch.",
+                    from_default,
+                    on_default,
+                ))
+                .child(self.choice_row(
+                    "base-current",
+                    current.clone(),
+                    "The currently checked out branch. Pick this if you need to build on work done on this branch.",
+                    !from_default,
+                    on_current,
+                ));
+        }
+        let explanation = match (start, &current, status.and_then(|s| s.current_tip.as_ref())) {
+            (Some((_, short, Some(title))), ..) => format!("Your new branch will be based on the commit '{title}' ({short}) from your repository."),
+            (Some((_, short, None)), ..) => format!("Your new branch will be based on the commit {short}."),
+            (_, _, None) => "Your current branch has no commits yet, so creating a new branch renames it.".into(),
+            (_, None, Some(tip)) => {
+                format!("You're on a detached HEAD, not a branch, so your new branch will be based on the checked-out commit ({}).", &tip[..tip.len().min(7)])
+            }
+            (_, Some(name), _) => {
+                let base = format!("Your new branch will be based on your currently checked out branch ({name}).");
+                let has_default = self.snapshot.as_ref().is_ok_and(|s| s.default_ref.is_some());
+                if has_default { format!("{base} {name} is the default branch for your repository.") } else { base }
+            }
+        };
+        sans(div(), &t, 12., 400).text_color(t.col(d.text2)).child(explanation)
+    }
+
+    /// A confirmation's checkbox: deleting a branch's upstream with it.
+    fn confirm_option(&self, action: &crate::discarding::Confirmed, cx: &mut Context<Self>) -> Option<Div> {
+        use crate::discarding::Confirmed;
+        let Confirmed::DeleteBranch { upstream: Some(_), include_upstream, .. } = action else { return None };
+        let t = &self.theme;
+        let state = if *include_upstream { crate::changes::Check::On } else { crate::changes::Check::Off };
+        Some(
+            div().flex().child(
+                div()
+                    .id("confirm-option")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.sheet {
+                            *include_upstream = !*include_upstream;
+                        }
+                        cx.notify();
+                    }))
+                    .child(crate::changes::checkbox(t, state, true))
+                    .child(sans(div(), t, espalier_theme::text_style::BODY, 400).child("Delete this branch on the remote")),
+            ),
+        )
+    }
+
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.modal_card(title, message, width, content, Some("Cancel".into()), confirm, cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
+        self.modal_card(title, message, width, content, Some("Cancel".into()), confirm, self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
     }
 
     /// A modal card centred over a scrim: the title, the message, what's
@@ -503,6 +675,7 @@ impl MainWindow {
         content: Option<Div>,
         cancel: Option<String>,
         confirm: String,
+        can_confirm: bool,
         on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -520,7 +693,7 @@ impl MainWindow {
             .justify_end()
             .gap(px(8.))
             .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
-            .child(self.sheet_button("confirm-sheet", confirm, true, on_confirm));
+            .child(div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", confirm, true, on_confirm)));
         let card = div()
             .id("sheet")
             .w(px(width))
@@ -557,7 +730,14 @@ impl MainWindow {
     }
 
     /// A ChoiceList row: the radio mark, the title, and its description.
-    fn choice_row(&self, strategy: ChangesStrategy, title: String, description: &'static str, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn choice_row(
+        &self,
+        id: &'static str,
+        title: String,
+        description: &'static str,
+        selected: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<Div> {
         let t = self.theme;
         let d = &t.definition;
         let mark = if selected {
@@ -575,7 +755,7 @@ impl MainWindow {
         };
         let accent_border = hsla(t.c(d.palette.accent).with_alpha(0.35));
         div()
-            .id(if strategy == ChangesStrategy::Bring { "choice-bring" } else { "choice-leave" })
+            .id(id)
             .px(px(CHOICE_H_PADDING))
             .py(px(CHOICE_V_PADDING))
             .flex()
@@ -586,15 +766,12 @@ impl MainWindow {
             .when(selected, |row| row.bg(t.col(d.selection)).border_color(accent_border))
             .when(!selected, |row| row.border_color(t.col(d.line)))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.sheet {
-                    *choice = strategy;
-                }
-                cx.notify();
-            }))
+            .on_click(on_click)
             .child(mark)
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .flex_col()
                     .gap(px(2.))

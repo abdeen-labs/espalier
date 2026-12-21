@@ -35,6 +35,11 @@ const HISTORY_ROW_HEIGHT: f32 = 42.0;
 const HISTORY_AVATAR: f32 = 22.0;
 /// Default's ref tags are pills (Metrics.Pill when not mono).
 const REF_CAPSULE_HEIGHT: f32 = 20.0;
+/// The pills' share of the title's line.
+const REFS_WIDTH_FRACTION: f32 = 0.6;
+/// Between a row's pills.
+const CAPSULE_SPACING: f32 = 4.;
+const MAXIMUM_CAPSULES: usize = 3;
 const REF_CAPSULE_PADDING: f32 = 8.0;
 const REF_CAPSULE_SYMBOL: f32 = 9.0;
 /// A remote branch's pill is a fainter tint (RefCapsuleStyle.remoteTintScale).
@@ -47,6 +52,9 @@ const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 pub enum Place {
     Changes,
     History,
+    /// A branch, by its full ref: the history focused on its tip, or its
+    /// commits compared with the current branch's.
+    Branch(String),
     /// A tag: the history, focused on its commit.
     Tag(String),
     /// A stash entry, by its commit.
@@ -75,6 +83,9 @@ pub struct MainWindow {
     pub(crate) toast_shown: Option<String>,
     pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) stash: crate::stashes::StashView,
+    pub(crate) branch: crate::branch_place::BranchState,
+    /// How many commits History loads.
+    pub(crate) history_limit: usize,
     /// The sidebar's filter field.
     pub(crate) sidebar_filter: gpui::Entity<crate::text_field::TextField>,
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
@@ -137,6 +148,8 @@ impl MainWindow {
             menu: None,
             conflicts: Default::default(),
             stash: Default::default(),
+            branch: Default::default(),
+            history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
             history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
@@ -164,18 +177,19 @@ impl MainWindow {
             .snapshot
             .as_ref()
             .ok()
-            .and_then(|s| self.selected_commit.and_then(|i| s.commits.get(i)).map(|c| c.sha.clone()));
-        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition).map_err(|e| e.to_string());
-        let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.commits.first().map(|c| &c.sha) == old.commits.first().map(|c| &c.sha) && new.line_counts == old.line_counts);
+            .and_then(|s| self.selected_commit.and_then(|i| self.listed_commits(s).get(i)).map(|c| c.sha.clone()));
+        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, self.store.history_scope, self.history_limit).map_err(|e| e.to_string());
+        let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
         self.snapshot = fresh.map(Rc::new);
+        self.reconcile_branch();
         if !unchanged {
             let ix = self
                 .snapshot
                 .as_ref()
                 .ok()
-                .and_then(|s| selected_sha.and_then(|sha| s.commits.iter().position(|c| c.sha == sha)))
+                .and_then(|s| selected_sha.and_then(|sha| self.listed_commits(s).iter().position(|c| c.sha == sha)))
                 .unwrap_or(0);
-            if self.snapshot.as_ref().is_ok_and(|s| !s.commits.is_empty()) {
+            if self.snapshot.as_ref().is_ok_and(|s| !self.listed_commits(s).is_empty()) {
                 self.select_commit(ix);
             }
         }
@@ -191,7 +205,7 @@ impl MainWindow {
         self.selected_file = None;
         self.diff = None;
         let (Ok(snapshot), Some(runtime)) = (&self.snapshot, &self.runtime) else { return };
-        let Some(commit) = snapshot.commits.get(ix) else { return };
+        let Some(commit) = self.listed_commits(snapshot).get(ix) else { return };
         let changeset = get_changed_files(runtime, &self.path, &commit.sha).map(Rc::new).map_err(|e| e.to_string());
         let has_files = changeset.as_ref().is_ok_and(|c| !c.files.is_empty());
         self.changeset = Some(changeset);
@@ -208,7 +222,7 @@ impl MainWindow {
         else {
             return;
         };
-        let (Some(commit), Some(file)) = (snapshot.commits.get(commit_ix), changeset.files.get(ix)) else { return };
+        let (Some(commit), Some(file)) = (self.listed_commits(snapshot).get(commit_ix), changeset.files.get(ix)) else { return };
         self.diff = Some(get_commit_diff(runtime, &self.path, &commit.sha, file).map(Rc::new).map_err(|e| e.to_string()));
     }
 }
@@ -221,6 +235,7 @@ impl Render for MainWindow {
         if let Some(message) = self.pending_message.take() {
             self.set_message(&message, cx);
         }
+        self.check_merge(cx);
         let t = self.theme;
         let root = div()
             .size_full()
@@ -267,7 +282,7 @@ impl Render for MainWindow {
         let content = match &self.place {
             Place::Stash(sha) => self.stash_place(&snapshot, sha, cx),
             Place::Changes => self.changes_place(window, cx),
-            Place::History | Place::Tag(_) => div()
+            Place::History | Place::Tag(_) | Place::Branch(_) => div()
                         .flex_1()
                         .min_w_0()
                         .flex()
@@ -336,6 +351,37 @@ impl MainWindow {
             .child(label.into());
         // Typography.namePill: the sans at the subheadline size, bold.
         sans(pill, t, 11.0, 700)
+    }
+
+    pub(crate) fn capsule(&self, capsule: &Capsule) -> Div {
+        match capsule {
+            Capsule::Ref(r) => self.ref_pill(r),
+            Capsule::Tag(name) => self.candy_pill_with(Some(Icon::Tag), name.clone(), orchard::HONEY, false),
+        }
+    }
+
+    fn text_width(&self, text: &str, size: f32, weight: u16, cx: &gpui::App) -> f32 {
+        let fonts = self.theme.definition.fonts;
+        let font = gpui::Font { weight: gpui::FontWeight(weight as f32), ..gpui::font(fonts.text_family) };
+        let system = cx.text_system();
+        let id = system.resolve_font(&font);
+        let size = px(size * fonts.text_scale);
+        text.chars().map(|c| system.advance(id, size, c).map_or(f32::from(size), |a| f32::from(a.width))).sum()
+    }
+
+    /// How wide a pill draws.
+    fn capsule_width(&self, capsule: &Capsule, cx: &gpui::App) -> f32 {
+        let text = |s: &str| self.text_width(s, 11., 700, cx);
+        let symbol = REF_CAPSULE_SYMBOL + 3.;
+        REF_CAPSULE_PADDING * 2.
+            + match capsule {
+                Capsule::Tag(name) => symbol + text(name),
+                Capsule::Ref(r) => {
+                    let glyph = if r.kind == crate::repo::RefKind::Remote { symbol } else { 0. };
+                    let remote = r.remote.as_ref().map_or(0., |remote| 6. + text("│") + text(remote));
+                    glyph + text(&r.name) + remote
+                }
+            }
     }
 
     /// A branch's pill: the current branch solid, the others a candy tint
@@ -589,17 +635,16 @@ impl MainWindow {
             .child(
                 // A small quiet capsule (12 in the quiet weight, 26 high)
                 // with its chevron at 9 in tertiary text, 6 after the title.
-                sans(div(), &t, 12.0, t.definition.quiet_button_weight)
-                    .flex_shrink_0()
-                    .h(px(metrics::control::SMALL))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded_full()
-                    .gap(px(6.))
-                    // Default's quiet capsules are flat: the field fill.
-                    .bg(t.col(t.definition.field))
-                    .child("Local Branches")
+                self.small_button("history-scope", self.store.history_scope.title())
+                    .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                        let entries = crate::repo::HistoryScope::ALL
+                            .map(|scope| {
+                                let checked = scope == this.store.history_scope;
+                                crate::menu::MenuEntry::choice(scope.title(), "", checked, crate::menu::MenuAction::SetHistoryScope(scope))
+                            })
+                            .to_vec();
+                        this.open_menu(event.position(), entries, cx);
+                    }))
                     .child(icon(Icon::ChevronUpDown, 9., t.col(t.definition.text3))),
             )
             // Shown whole or not at all: after an empty first item, a count
@@ -623,26 +668,44 @@ impl MainWindow {
                             .items_center()
                             .text_size(px(12.0 * t.definition.fonts.text_scale))
                             .text_color(t.col(t.definition.text3))
-                            .child(if s.commits.len() == 1 { "1 commit".to_string() } else { format!("{} commits", s.commits.len()) }),
+                            .child(match s.commits.len() {
+                                0 => "No commits".to_string(),
+                                1 => "1 commit".to_string(),
+                                n => format!("{n}{} commits", if s.is_complete { "" } else { "+" }),
+                            }),
                     ),
             );
 
-        let commits = s.commits.clone();
+        let header = self.branch_header(s, cx).unwrap_or(header);
+        let card = self
+            .card()
+            .flex_basis(px(metrics::columns::GRAPH_LIST.ideal))
+            .flex_shrink(1.)
+            .min_w(px(metrics::columns::GRAPH_LIST.min))
+            .child(header)
+            .children(self.unreached_banner(cx));
+        if let Some(message) = self.empty_comparison(s) {
+            return card.child(message);
+        }
+
+        let commits = self.listed_commits(s).to_vec();
         let changed = s.status.files.len();
         let selected = self.selected_commit;
+        // A comparison lists only its commits, without the working copy.
+        let first = usize::from(self.listed_comparison().is_none());
         let graph = Rc::new(self.graph_context(s));
         // The uncommitted-work row, then a row per commit, as the graph lays
         // them out.
         let list = uniform_list(
             "history",
-            commits.len() + 1,
+            commits.len() + first,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
                     .map(|ix| {
-                        let row = if ix == 0 {
+                        let row = if ix < first {
                             this.uncommitted_row(changed, &graph)
                         } else {
-                            let commit_ix = ix - 1;
+                            let commit_ix = ix - first;
                             this.commit_row(&commits[commit_ix], commit_ix, selected == Some(commit_ix), &graph, cx)
                         };
                         div().w_full().px(px(8.)).child(row).into_any_element()
@@ -653,24 +716,20 @@ impl MainWindow {
         .track_scroll(&self.history_scroll)
         .flex_1();
 
-        self.card()
-            .flex_basis(px(metrics::columns::GRAPH_LIST.ideal))
-            .flex_shrink(1.)
-            .min_w(px(metrics::columns::GRAPH_LIST.min))
-            .child(header)
-            .child(list)
+        card.child(list)
     }
 
     /// What every row's graph cell shares.
     fn graph_context(&self, s: &RepoSnapshot) -> graph_view::RowContext {
         let head = s.status.current_tip.as_deref();
+        let (layout, tracks) = self.listed_comparison().map_or((&s.graph, &s.tracks), |c| (&c.graph, &c.tracks));
         let head_row = head
-            .and_then(|h| s.commits.iter().position(|c| c.sha == h))
-            .map(|i| s.graph.row_for_commit(i));
+            .and_then(|h| self.listed_commits(s).iter().position(|c| c.sha == h))
+            .map(|i| layout.row_for_commit(i));
         graph_view::RowContext {
-            layout: Rc::new(s.graph.clone()),
-            tracks: Rc::new(s.tracks.clone()),
-            geometry: graph_view::Geometry::new(&self.theme, s.graph.lane_count, HISTORY_ROW_HEIGHT),
+            layout: Rc::new(layout.clone()),
+            tracks: Rc::new(tracks.clone()),
+            geometry: graph_view::Geometry::new(&self.theme, layout.lane_count, HISTORY_ROW_HEIGHT),
             head_row,
             has_head: head.is_some(),
             working_copy_is_dirty: !s.status.files.is_empty(),
@@ -715,6 +774,8 @@ impl MainWindow {
     /// A History commit's right-click menu.
     fn commit_row(&self, c: &Commit, ix: usize, selected: bool, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
+        let graph_row = graph.layout.row_for_commit(ix);
+        let is_comparing = self.listed_comparison().is_some();
         let mut row = div()
             .id(("commit", ix))
             .h(px(HISTORY_ROW_HEIGHT))
@@ -740,26 +801,49 @@ impl MainWindow {
                     this.open_menu(event.position, entries, cx);
                 }),
             )
-            .child(self.graph_cell(graph, ix + 1, c.is_merge_commit(), selected))
+            .child(self.graph_cell(graph, graph_row, c.is_merge_commit(), selected))
             .child(self.avatar(&c.author.name, &c.author.email, HISTORY_AVATAR));
         if selected {
             row = row.bg(t.col(t.definition.selection));
         } else {
             row = row.hover(|s| s.bg(t.col(t.definition.hover)));
         }
-        // Branch pills, then tags: three at most.
-        let mut pills: Vec<Div> = Vec::new();
-        for r in self.snapshot.as_ref().ok().and_then(|s| s.refs.get(&c.sha)).into_iter().flatten() {
-            pills.push(self.ref_pill(r));
-        }
-        for tag in &c.tags {
-            pills.push(self.candy_pill_with(Some(Icon::Tag), tag.clone(), orchard::HONEY, false));
-        }
-        for pill in pills.into_iter().take(3) {
-            row = row.child(pill);
+        // Branch pills, then tags, in at most 60% of the title's line; "+2"
+        // counts the ones without room, and shows them.
+        let refs = self.snapshot.as_ref().ok().and_then(|s| s.refs.get(&c.sha)).into_iter().flatten();
+        let capsules: Vec<Capsule> = refs.map(|r| Capsule::Ref(r.clone())).chain(c.tags.iter().map(|t| Capsule::Tag(t.clone()))).collect();
+        if !capsules.is_empty() {
+            let widths: Vec<f32> = capsules.iter().map(|c| self.capsule_width(c, cx)).collect();
+            let row_width = self.history_scroll.0.borrow().last_item_size.map_or(metrics::columns::GRAPH_LIST.ideal, |s| f32::from(s.item.width));
+            let time = self.text_width(&short_time(c.author.seconds), 13., 400, cx);
+            let taken = graph.geometry.column_width - 8. + HISTORY_AVATAR + metrics::graph::SPACING * 3. + metrics::graph::TRAILING_PADDING + time;
+            let room = (row_width - taken).max(0.) * REFS_WIDTH_FRACTION;
+            let shown = visible_capsules(&widths, room, |n| self.text_width(&format!("+{n}"), 11., 700, cx) + REF_CAPSULE_PADDING * 2.);
+            let mut group = div().flex().flex_shrink_0().gap(px(CAPSULE_SPACING)).children(capsules[..shown].iter().map(|c| self.capsule(c)));
+            if shown < capsules.len() {
+                let rest = capsules[shown..].to_vec();
+                group = group.child(
+                    sans(div(), t, 11., 700)
+                        .id(("more-refs", ix))
+                        .flex_shrink_0()
+                        .h(px(REF_CAPSULE_HEIGHT))
+                        .px(px(REF_CAPSULE_PADDING))
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .bg(t.col(t.definition.field))
+                        .text_color(t.col(t.definition.text2))
+                        .child(format!("+{}", rest.len()))
+                        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position(), rest.iter().cloned().map(crate::menu::MenuEntry::Capsule).collect(), cx);
+                        })),
+                );
+            }
+            row = row.child(group);
         }
         // Medium titles; bold for HEAD's commit.
-        let weight = if Some(ix + 1) == graph.head_row { 700 } else { 500 };
+        let weight = if Some(graph_row) == graph.head_row { 700 } else { 500 };
         let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
         // The unpushed arrow: an accent arrow right after the title.
@@ -777,9 +861,33 @@ impl MainWindow {
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             .child(title)
             .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
-            .when(cx.has_active_drag(), |row| row.child(self.drop_zones(ix, HISTORY_ROW_HEIGHT, cx)))
+            .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, HISTORY_ROW_HEIGHT, cx)))
             .into_any_element()
     }
+}
+
+/// A pill on a commit's row: a branch, or a tag.
+#[derive(Clone)]
+pub enum Capsule {
+    Ref(crate::repo::RowRef),
+    Tag(String),
+}
+
+/// How many of the pills of these widths fit in `room`, leaving space for
+/// the count of the rest. The first always shows, and never more than
+/// three.
+fn visible_capsules(widths: &[f32], room: f32, overflow_width: impl Fn(usize) -> f32) -> usize {
+    let (mut x, mut shown) = (0., 0);
+    for width in widths.iter().take(MAXIMUM_CAPSULES) {
+        let rest = widths.len() - shown - 1;
+        let reserve = if rest > 0 { overflow_width(rest) + CAPSULE_SPACING } else { 0. };
+        if shown > 0 && x + width + reserve > room {
+            break;
+        }
+        x += width + CAPSULE_SPACING;
+        shown += 1;
+    }
+    shown
 }
 
 // MARK: - Times
@@ -830,4 +938,20 @@ pub(crate) fn relative_time(seconds: i64) -> String {
         e => (e / (365 * 86_400), "year"),
     };
     format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::visible_capsules;
+
+    #[test]
+    fn pills_leave_room_for_the_count_of_the_rest() {
+        let plus = |_| 20.;
+        assert_eq!(visible_capsules(&[50., 50.], 120., plus), 2);
+        // Both would fit alone, but not beside a third's count.
+        assert_eq!(visible_capsules(&[50., 50., 50.], 120., plus), 1);
+        // The first shows even without room; three is the most.
+        assert_eq!(visible_capsules(&[500., 50.], 100., plus), 1);
+        assert_eq!(visible_capsules(&[10.; 5], 1000., plus), 3);
+    }
 }

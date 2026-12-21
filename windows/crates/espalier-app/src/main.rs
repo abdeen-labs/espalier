@@ -5,6 +5,8 @@
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod branch_list;
+mod branch_place;
 mod branches;
 mod changes;
 mod detail;

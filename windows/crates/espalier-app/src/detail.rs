@@ -151,8 +151,8 @@ impl MainWindow {
             )
     }
 
-    fn selected_commit_in<'a>(&self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
-        self.selected_commit.and_then(|ix| s.commits.get(ix))
+    fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
+        self.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
     }
 
     /// The header card: avatar, title and byline, the SHA pill, then the

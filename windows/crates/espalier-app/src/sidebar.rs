@@ -6,6 +6,7 @@
 use espalier_theme::{metrics, text_style, Dynamic};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, SharedString, Stateful};
 
+use crate::branch_list::{Content, Node, Row, Tracking};
 use crate::icons::{icon, Icon};
 use crate::menu::{MenuAction, MenuEntry};
 use crate::repo::RepoSnapshot;
@@ -18,6 +19,12 @@ const HEADER_TOP: f32 = 8.;
 const HEADER_BOTTOM: f32 = 3.;
 const SYMBOL_WIDTH: f32 = 16.;
 const COUNT_PILL_HEIGHT: f32 = 18.;
+/// Between the branches at the top and their groups.
+const GROUP_GAP: f32 = 6.;
+/// How far each level of folders moves its rows in.
+const INDENT: f32 = 14.;
+const DISCLOSURE_WIDTH: f32 = 19.;
+const DOT_HALO: f32 = 3.;
 /// The places' colors (PlaceIdentity).
 const TAGS: Dynamic = Dynamic::fixed(0xE0A21B, 0xC48A10);
 pub(crate) const STASHES: Dynamic = Dynamic::fixed(0x9061D6, 0x7D52C2);
@@ -64,6 +71,7 @@ impl MainWindow {
         self.place = place.clone();
         match place {
             Place::Tag(name) => self.reveal_tag(&name),
+            Place::Branch(reference) => self.open_branch(&reference),
             Place::Stash(sha) => self.load_stash(&sha),
             Place::Changes | Place::History => {}
         }
@@ -71,18 +79,9 @@ impl MainWindow {
     }
 
     /// Selects a tag's commit in the history and scrolls to it.
-    fn reveal_tag(&mut self, name: &str) {
-        let Ok(snapshot) = &self.snapshot else { return };
-        let Some((_, sha)) = snapshot.tags.iter().find(|(n, _)| n == name) else { return };
-        match snapshot.commits.iter().position(|c| &c.sha == sha) {
-            Some(ix) => {
-                self.select_commit(ix);
-                self.history_scroll.scroll_to_item(ix + 1, gpui::ScrollStrategy::Center);
-            }
-            None => {
-                self.notice = Some(crate::branches::Notice { message: format!("{name} isn't in the commits shown."), is_error: false });
-            }
-        }
+    pub(crate) fn reveal_tag(&mut self, name: &str) {
+        let Some(sha) = self.snapshot.as_ref().ok().and_then(|s| s.tags.iter().find(|(n, _)| n == name)).map(|(_, sha)| sha.clone()) else { return };
+        self.reveal(&sha, name);
     }
 
     /// Whether a section shows its rows.
@@ -204,8 +203,10 @@ impl MainWindow {
             .child(self.place_row("place-History".into(), Icon::History, None, "History".into(), Place::History, cx));
 
         let open_branches = self.section_is_open("branches", true);
+        let content = Content::of(s, &filter);
+        let is_filtering = !filter.is_empty();
         let mut column = div().id("sidebar-sections").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pb(px(8.)).child(places).child(
-            self.section_header("branches", "Branches", s.branches.iter().filter(|b| matches(&b.name)).count(), open_branches, cx).child(
+            self.section_header("branches", "Branches", content.branch_count(), open_branches, cx).child(
                 div()
                     .id("new-branch")
                     .cursor_pointer()
@@ -213,51 +214,47 @@ impl MainWindow {
                     .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
             ),
         );
-        for branch in s.branches.iter().filter(|b| open_branches && matches(&b.name)) {
-            let dot_color = s.branch_color(&branch.name).unwrap_or(t.definition.trunk());
-            let target = branch.name.clone();
-            let mut row = div()
-                .id(SharedString::from(format!("branch:{}", branch.name)))
-                .mx(px(WINDOW_EDGE - 2.))
-                .rounded(px(t.definition.radii.row))
-                .when(!branch.is_current, |row| row.cursor_pointer().hover(|s| s.bg(t.col(t.definition.hover))))
-                .on_click(cx.listener(move |this, _, _, cx| this.request_switch(target.clone(), cx)))
-                .on_mouse_down(gpui::MouseButton::Right, {
-                    let name = branch.name.clone();
-                    let is_current = branch.is_current;
-                    let current = s.status.current_branch.clone();
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        use crate::menu::{MenuAction, MenuEntry};
-                        let mut entries = Vec::new();
-                        match (&current, is_current) {
-                            (Some(current), false) => {
-                                entries.push(MenuEntry::item(format!("Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: false }));
-                                entries.push(MenuEntry::item(format!("Squash and Merge into {current}"), MenuAction::Merge { branch: name.clone(), squash: true }));
-                                entries.push(MenuEntry::item(format!("Rebase {current} onto {name}"), MenuAction::Rebase { branch: name.clone() }));
-                                entries.push(MenuEntry::Separator);
-                                entries.push(MenuEntry::item("Switch to Branch", MenuAction::SwitchBranch(name.clone())));
-                            }
-                            _ => {}
-                        }
-                        entries.push(MenuEntry::item("Copy Branch Name", MenuAction::Copy(name.clone())));
-                        this.open_menu(event.position, entries, cx);
-                    })
-                })
-                .h(px(ROW_HEIGHT))
-                .px(px(metrics::sidebar::ROW_INSET))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(dot_color)));
-            row = if branch.is_current {
-                row.child(self.candy_pill(branch.name.clone(), t.definition.palette.accent, false))
-            } else {
-                row.child(sans(div().flex_1().truncate(), t, text_style::BODY, 500).child(branch.name.clone()))
-            };
-            if let Some(n) = branch.ahead.filter(|n| *n > 0) {
-                row = row.child(div().flex_1()).child(self.candy_pill(format!("↑{n}"), t.definition.palette.accent, false));
+        if open_branches {
+            let mut rows: Vec<AnyElement> = Vec::new();
+            match (&s.status.current_branch, &s.status.current_tip) {
+                (None, Some(tip)) if matches("Detached HEAD") => {
+                    let title = format!("Detached HEAD ({})", &tip[..tip.len().min(7)]);
+                    rows.push(self.label_row(0, Icon::DetachedHead, title).into_any_element());
+                }
+                // A branch with no commits yet isn't a ref git lists.
+                (Some(name), None) if matches(name) => rows.push(
+                    self.row_frame(0)
+                        .child(self.branch_dot(t.definition.palette.accent, true))
+                        .child(self.candy_pill(name.clone(), t.definition.palette.accent, false))
+                        .into_any_element(),
+                ),
+                _ => {}
             }
-            column = column.child(row);
+            rows.extend(content.leading.iter().map(|row| self.branch_row(s, row, 0, cx)));
+            if !rows.is_empty() && !(content.other.is_empty() && content.remotes.is_empty()) {
+                rows.push(div().h(px(GROUP_GAP)).flex_shrink_0().into_any_element());
+            }
+            if !content.other.is_empty() {
+                let open = is_filtering || self.section_is_open("branches.other", true);
+                let count = crate::branch_list::count(&content.other);
+                rows.push(self.group_row("branches.other".into(), Icon::Branch, "Other Branches", Some(count), open, 0, cx));
+                if open {
+                    self.push_nodes(s, &content.other, 1, is_filtering, &mut rows, cx);
+                }
+            }
+            if !content.remotes.is_empty() {
+                let open = is_filtering || self.section_is_open("branches.remote", false);
+                rows.push(self.group_row("branches.remote".into(), Icon::RemoteBranches, "Remote Branches", Some(content.remote_count()), open, 0, cx));
+                for (name, nodes) in content.remotes.iter().filter(|_| open) {
+                    let id = format!("branches.remote.{name}");
+                    let open = is_filtering || self.section_is_open(&id, false);
+                    rows.push(self.group_row(id, Icon::Remotes, name, None, open, 1, cx));
+                    if open {
+                        self.push_nodes(s, nodes, 2, is_filtering, &mut rows, cx);
+                    }
+                }
+            }
+            column = column.children(rows);
         }
 
         if !s.tags.is_empty() {
@@ -300,6 +297,134 @@ impl MainWindow {
                     .child(icon(Icon::Close, 12., t.col(t.definition.text3)))
             }));
         div().w(px(metrics::columns::SIDEBAR.ideal)).flex_shrink_0().flex().flex_col().child(column).child(filter)
+    }
+
+    fn push_nodes(&self, s: &RepoSnapshot, nodes: &[Node], depth: usize, is_filtering: bool, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
+        for node in nodes {
+            match node {
+                Node::Branch(row) => rows.push(self.branch_row(s, row, depth, cx)),
+                Node::Folder { id, name, children } => {
+                    let key = format!("branches.folder.{id}");
+                    let open = is_filtering || self.section_is_open(&key, false);
+                    rows.push(self.group_row(key, Icon::Folder, name, None, open, depth, cx));
+                    if open {
+                        self.push_nodes(s, children, depth + 1, is_filtering, rows, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    /// A row's box, `depth` levels in.
+    fn row_frame(&self, depth: usize) -> Div {
+        div()
+            .mx(px(WINDOW_EDGE - 2.))
+            .h(px(ROW_HEIGHT))
+            .flex_shrink_0()
+            .pl(px(metrics::sidebar::ROW_INSET + INDENT * depth as f32))
+            .pr(px(metrics::sidebar::ROW_INSET))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(self.theme.definition.radii.row))
+    }
+
+    fn label_row(&self, depth: usize, glyph: Icon, title: String) -> Div {
+        let t = &self.theme;
+        self.row_frame(depth)
+            .child(div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(icon(glyph, SYMBOL_WIDTH, t.col(t.definition.text2))))
+            .child(sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 500).child(title))
+    }
+
+    /// A group of branches: its chevron, its symbol, its name, and its count
+    /// while it's closed.
+    #[allow(clippy::too_many_arguments)]
+    fn group_row(&self, id: String, glyph: Icon, title: &str, count: Option<usize>, open: bool, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let d = &t.definition;
+        let key = id.clone();
+        self.row_frame(depth)
+            .id(SharedString::from(id))
+            .cursor_pointer()
+            .hover(|s| s.bg(t.col(d.hover)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // The filter opens every group; it leaves what's remembered.
+                if this.sidebar_filter.read(cx).text().trim().is_empty() {
+                    this.store.sidebar_expanded.insert(key.clone(), !open);
+                    this.store.save();
+                    cx.notify();
+                }
+            }))
+            // In the margin before the symbol, which lines up with the rows'.
+            .child(
+                div()
+                    .ml(px(-DISCLOSURE_WIDTH))
+                    .w(px(DISCLOSURE_WIDTH - 8.))
+                    .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10., t.col(d.text3))),
+            )
+            .child(div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(icon(glyph, SYMBOL_WIDTH, t.col(d.text2))))
+            .child(sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 500).child(title.to_string()))
+            .children(count.filter(|_| !open).map(|n| sans(div(), t, 11., 500).text_color(t.col(d.text3)).child(n.to_string())))
+            .into_any_element()
+    }
+
+    /// A branch's dot, haloed for the one you're on.
+    fn branch_dot(&self, color: Dynamic, is_current: bool) -> Div {
+        let t = &self.theme;
+        let dot = div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(color));
+        let halo = div().p(px(DOT_HALO)).rounded_full().when(is_current, |h| h.bg(crate::style::hsla(t.ref_tag_fill(color)))).child(dot);
+        div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(halo)
+    }
+
+    /// A branch's row: a click goes to its place, a double-click checks it
+    /// out (BranchRow).
+    fn branch_row(&self, s: &RepoSnapshot, row: &Row, depth: usize, cx: &mut Context<Self>) -> AnyElement {
+        let t = &self.theme;
+        let d = &t.definition;
+        let color = if row.is_remote { s.remote_branch_color(&row.name) } else { s.branch_color(&row.name).unwrap_or(d.trunk()) };
+        let place = Place::Branch(row.reference.clone());
+        let selected = self.place == place;
+        let weight = if selected && d.sidebar_selection_is_bold { 700 } else { 500 };
+        let count_color = t.col(if selected { d.sidebar_selection_text } else { d.text3 });
+        let (reference, menu_reference) = (row.reference.clone(), row.reference.clone());
+        let name = if row.is_current {
+            div().flex_1().min_w_0().overflow_hidden().flex().child(self.candy_pill(row.title.clone(), color, false))
+        } else {
+            sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, weight).child(row.title.clone())
+        };
+        let tracking = match row.tracking {
+            Tracking::None | Tracking::AheadBehind(0, 0) => None,
+            Tracking::AheadBehind(ahead, behind) => Some(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .gap(px(4.))
+                    .children((ahead > 0).then(|| self.candy_pill(format!("↑{ahead}"), d.palette.accent, false)))
+                    .children((behind > 0).then(|| self.candy_pill(format!("↓{behind}"), d.text2, false))),
+            ),
+            Tracking::NotPublished => Some(div().child(icon(Icon::NoUpstream, 12., count_color))),
+            Tracking::UpstreamGone => Some(div().child(icon(Icon::UpstreamGone, 12., count_color))),
+        };
+        self.row_frame(depth)
+            .id(SharedString::from(format!("branch:{}", row.reference)))
+            .when(selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
+            .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| match event.click_count() {
+                2 => this.request_switch(&reference, cx),
+                1 => this.show_place(place.clone(), cx),
+                _ => {}
+            }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    let entries = this.branch_menu(&menu_reference);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(self.branch_dot(color, row.is_current))
+            .child(name)
+            .children(tracking)
+            .into_any_element()
     }
 
     fn tag_row(&self, name: &str, sha: &str, cx: &mut Context<Self>) -> AnyElement {

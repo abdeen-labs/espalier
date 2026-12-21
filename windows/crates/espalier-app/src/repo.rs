@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use espalier_core::graph::{is_first_node_of_track, GraphCommit, GraphLayout, GraphOptions};
-use espalier_git::{get_commits, get_status, Commit, ExecOptions, GitError, GitRuntime, StatusResult};
+use espalier_git::{get_commits, get_status, CheckoutTarget, Commit, ExecOptions, GitError, GitRuntime, StatusResult};
 use espalier_theme::{BranchColors, ThemeDefinition, TrackPalette};
 
 /// A local branch, as the sidebar lists it.
@@ -12,12 +12,43 @@ use espalier_theme::{BranchColors, ThemeDefinition, TrackPalette};
 pub struct Branch {
     pub name: String,
     pub is_current: bool,
-    /// Commits ahead of the upstream, when there is one.
-    pub ahead: Option<u32>,
+    /// Commits its upstream lacks, and commits it lacks of its upstream's.
+    pub ahead: u32,
+    pub behind: u32,
+    /// Its upstream was deleted.
+    pub is_gone: bool,
     /// The branch's commit.
     pub tip: String,
     /// The upstream's full name, such as `refs/remotes/origin/main`.
     pub upstream: Option<String>,
+}
+
+impl Branch {
+    /// The full ref, such as `refs/heads/main`.
+    pub fn reference(&self) -> String {
+        format!("refs/heads/{}", self.name)
+    }
+}
+
+/// Which branches History shows (HistoryScope).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum HistoryScope {
+    CurrentBranch,
+    #[default]
+    LocalBranches,
+    AllBranches,
+}
+
+impl HistoryScope {
+    pub const ALL: [Self; 3] = [Self::CurrentBranch, Self::LocalBranches, Self::AllBranches];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::CurrentBranch => "Current Branch",
+            Self::LocalBranches => "Local Branches",
+            Self::AllBranches => "All Branches",
+        }
+    }
 }
 
 /// What a branch pill in a History row is.
@@ -49,6 +80,17 @@ pub struct RepoSnapshot {
     pub status: StatusResult,
     pub commits: Vec<Commit>,
     pub branches: Vec<Branch>,
+    /// The remotes' branches that no local branch tracks, and their commits.
+    pub remote_branches: Vec<(String, String)>,
+    /// The default branch's full ref: local, or the remote's when there's
+    /// no local one.
+    pub default_ref: Option<String>,
+    /// The branches checked out last, newest first.
+    pub recent: Vec<String>,
+    /// The commits History starts from.
+    pub revisions: Vec<String>,
+    /// Whether History has every commit it could show.
+    pub is_complete: bool,
     /// The tags and their commits, newest version first.
     pub tags: Vec<(String, String)>,
     /// The stash's entries, newest first.
@@ -79,7 +121,7 @@ pub struct RepoSnapshot {
 }
 
 /// How many commits History loads at first.
-const HISTORY_PAGE: usize = 200;
+pub const HISTORY_PAGE: usize = 200;
 /// How many unpushed commits are looked for.
 const LOCAL_COMMIT_LIMIT: usize = 100;
 
@@ -90,7 +132,7 @@ impl RepoSnapshot {
         self.stashes.iter().filter(move |e| e.branch.is_some() && e.branch.as_deref() == current)
     }
 
-    pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition) -> Result<Self, GitError> {
+    pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition, scope: HistoryScope, limit: usize) -> Result<Self, GitError> {
         let status = get_status(runtime, path, true)?
             .ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
 
@@ -111,19 +153,37 @@ impl RepoSnapshot {
                 let mut parts = line.split('\0');
                 let name = parts.next()?.to_string();
                 let is_current = parts.next() == Some("*");
-                let ahead = parts.next().and_then(|t| {
-                    t.split(", ")
-                        .find_map(|p| p.strip_prefix("ahead "))
-                        .and_then(|n| n.parse().ok())
-                });
+                // "ahead 1, behind 2", or "gone".
+                let track = parts.next().unwrap_or("");
+                let part = |label| track.split(", ").find_map(|p| p.strip_prefix(label)).and_then(|n| n.parse().ok()).unwrap_or(0);
+                let (ahead, behind, is_gone) = (part("ahead "), part("behind "), track == "gone");
                 let tip = parts.next()?.to_string();
                 let upstream = parts.next().filter(|u| !u.is_empty()).map(Into::into);
-                Some(Branch { name, is_current, ahead, tip, upstream })
+                Some(Branch { name, is_current, ahead, behind, is_gone, tip, upstream })
             })
             .collect();
 
-        // Local Branches: HEAD, every local branch, and their upstreams
-        // (HistorySource.revisions), in topological order.
+        // An annotated tag's commit is what it points at.
+        let output = runtime.git(
+            &["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)", "refs/tags"],
+            path,
+            "getTags",
+            &ExecOptions::default(),
+        )?;
+        let mut tags: Vec<(String, String)> = output
+            .stdout_text()
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\0');
+                let (name, object, peeled) = (parts.next()?, parts.next()?, parts.next().unwrap_or(""));
+                Some((name.to_string(), if peeled.is_empty() { object } else { peeled }.to_string()))
+            })
+            .collect();
+        tags.sort_by(|a, b| crate::sidebar::natural_cmp(&b.0, &a.0));
+
+        // HEAD, then for Local Branches every local branch and its upstream,
+        // or for All Branches every branch and tag (HistorySource.revisions),
+        // in topological order.
         let remote_tips = ref_tips(runtime, path, "refs/remotes")?;
         let head = status.current_tip.clone();
         let mut revisions: Vec<String> = Vec::new();
@@ -135,18 +195,23 @@ impl RepoSnapshot {
         if let Some(head) = &head {
             add(head);
         }
-        for branch in &branches {
+        for branch in branches.iter().filter(|_| scope != HistoryScope::CurrentBranch) {
             add(&branch.tip);
             if let Some(tip) = branch.upstream.as_ref().and_then(|u| remote_tips.get(u)) {
                 add(tip);
             }
+        }
+        if scope == HistoryScope::AllBranches {
+            let mut tips: Vec<_> = remote_tips.iter().collect();
+            tips.sort();
+            tips.into_iter().map(|(_, sha)| sha).chain(tags.iter().map(|(_, sha)| sha)).for_each(|sha| add(sha));
         }
         let mut args: Vec<&str> = vec!["--topo-order"];
         args.extend(revisions.iter().map(String::as_str));
         let commits = if revisions.is_empty() {
             Vec::new()
         } else {
-            get_commits(runtime, path, None, Some(HISTORY_PAGE), None, &args)?
+            get_commits(runtime, path, None, Some(limit), None, &args)?
         };
 
         // The default branch: origin's HEAD, else init.defaultBranch, else
@@ -164,6 +229,16 @@ impl RepoSnapshot {
             None => remote_head.as_ref().and_then(|h| remote_tips.get(&format!("refs/remotes/origin/{h}")).cloned()),
         };
         let default_branch = local_default.map(|b| b.name.clone());
+        let default_ref = local_default
+            .map(Branch::reference)
+            .or_else(|| remote_head.as_ref().map(|h| format!("refs/remotes/origin/{h}")).filter(|r| remote_tips.contains_key(r)));
+        let recent = espalier_git::recent_branch_names(runtime, path, 6, &ExecOptions::default())?;
+        let mut remote_branches: Vec<(String, String)> = remote_tips
+            .iter()
+            .filter(|(full, _)| !full.ends_with("/HEAD") && branches.iter().all(|b| b.upstream.as_ref() != Some(full)))
+            .map(|(full, sha)| (full.trim_start_matches("refs/remotes/").to_string(), sha.clone()))
+            .collect();
+        remote_branches.sort();
 
         // The trunk: the default branch's commit when the history shows it,
         // else its merge base with HEAD, else HEAD (resolveTrunkTip).
@@ -179,7 +254,7 @@ impl RepoSnapshot {
                 trunk_tip,
                 includes_uncommitted_work: true,
                 head_sha: head.clone(),
-                is_complete: commits.len() < HISTORY_PAGE,
+                is_complete: commits.len() < limit,
                 ..Default::default()
             },
         );
@@ -222,24 +297,6 @@ impl RepoSnapshot {
             Some((name.trim().to_string(), email.to_string()))
         });
 
-        // An annotated tag's commit is what it points at.
-        let output = runtime.git(
-            &["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)", "refs/tags"],
-            path,
-            "getTags",
-            &ExecOptions::default(),
-        )?;
-        let mut tags: Vec<(String, String)> = output
-            .stdout_text()
-            .lines()
-            .filter_map(|line| {
-                let mut parts = line.split('\0');
-                let (name, object, peeled) = (parts.next()?, parts.next()?, parts.next().unwrap_or(""));
-                Some((name.to_string(), if peeled.is_empty() { object } else { peeled }.to_string()))
-            })
-            .collect();
-        tags.sort_by(|a, b| crate::sidebar::natural_cmp(&b.0, &a.0));
-
         let remotes = espalier_git::get_remotes(runtime, path, &ExecOptions::default())?;
         let stashes = espalier_git::get_stashes(runtime, path, &ExecOptions::default())?;
 
@@ -261,8 +318,13 @@ impl RepoSnapshot {
         Ok(Self {
             name,
             status,
+            is_complete: commits.len() < limit,
             commits,
             branches,
+            remote_branches,
+            default_ref,
+            recent,
+            revisions,
             tags,
             stashes,
             graph,
@@ -279,9 +341,44 @@ impl RepoSnapshot {
         })
     }
 
+    /// The graph of a comparison's commits, and its tracks' colors.
+    pub fn comparison_graph(&self, commits: &[Commit]) -> (GraphLayout, TrackPalette) {
+        let graph = GraphLayout::new(
+            &commits.iter().map(|c| GraphCommit { sha: c.sha.clone(), parent_shas: c.parent_shas.clone() }).collect::<Vec<_>>(),
+            &GraphOptions { trunk_tip: commits.first().map(|c| c.sha.clone()), is_complete: true, ..Default::default() },
+        );
+        let (head, current) = (self.status.current_tip.as_deref(), self.status.current_branch.as_deref());
+        let tracks = track_palette(&graph, commits, &self.branches, head, current, &self.branch_colors);
+        (graph, tracks)
+    }
+
+    /// What checking out a branch by its full ref means: a local one, or a
+    /// new local one that tracks the remote's.
+    pub fn checkout_target(&self, reference: &str) -> Option<CheckoutTarget> {
+        let (name, _) = self.branch_at(reference)?;
+        Some(if reference.starts_with("refs/remotes/") {
+            CheckoutTarget::Remote { remote_name: name.to_string(), name: espalier_git::split_upstream(name, &self.remotes).1 }
+        } else {
+            CheckoutTarget::Local(name.to_string())
+        })
+    }
+
+    /// A branch's name and commit, by its full ref.
+    pub fn branch_at(&self, reference: &str) -> Option<(&str, &str)> {
+        match reference.strip_prefix("refs/remotes/") {
+            Some(name) => self.remote_branches.iter().find(|(n, _)| n == name).map(|(n, sha)| (n.as_str(), sha.as_str())),
+            None => self.branches.iter().find(|b| b.reference() == reference).map(|b| (b.name.as_str(), b.tip.as_str())),
+        }
+    }
+
     /// A local branch's color.
     pub fn branch_color(&self, name: &str) -> Option<espalier_theme::Dynamic> {
         self.branch_colors.color_for_branch(name)
+    }
+
+    /// A remote branch's color.
+    pub fn remote_branch_color(&self, name: &str) -> espalier_theme::Dynamic {
+        self.branch_colors.color_for_remote_branch(name, &self.remotes)
     }
 }
 

@@ -23,7 +23,10 @@ pub enum Confirmed {
     DiscardFiles(Vec<WorkingDirectoryFile>),
     DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
     UndoCommit { sha: String },
-    Rebase { onto: String },
+    Rebase { onto: String, name: String },
+    /// `upstream` is its remote and branch there, deleted too when chosen.
+    DeleteBranch { name: String, upstream: Option<(String, String)>, include_upstream: bool },
+    DeleteRemoteBranch { remote: String, branch: String },
     ResetTo { sha: String },
     DeleteTag { name: String },
     DiscardStash { sha: String },
@@ -166,7 +169,9 @@ impl MainWindow {
                     },
                 );
             }
-            Confirmed::Rebase { onto } => self.start_rebase(onto, cx),
+            Confirmed::Rebase { onto, name } => self.start_rebase(onto, name, cx),
+            Confirmed::DeleteBranch { name, upstream, include_upstream } => self.delete_branch_now(name, upstream.filter(|_| include_upstream), cx),
+            Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
             Confirmed::DiscardStash { sha } => self.discard_stash_now(sha, cx),
@@ -213,7 +218,7 @@ impl MainWindow {
             return None;
         }
         let tip = snapshot.status.current_tip.as_deref()?;
-        let head = snapshot.commits.first().filter(|c| c.sha == tip)?;
+        let head = snapshot.commits.iter().find(|c| c.sha == tip)?;
         snapshot.local_commits.contains(&head.sha).then_some(head)
     }
 

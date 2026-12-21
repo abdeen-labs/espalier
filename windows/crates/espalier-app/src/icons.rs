@@ -81,6 +81,14 @@ icons! {
     Merge => "git-merge", "arrow.triangle.merge";
     Fetch => "refresh-cw", "arrow.trianglehead.2.clockwise.rotate.90";
     NoUpstream => "circle-dashed", "circle.dashed";
+    UpstreamGone => "cloud-off", "icloud.slash";
+    RemoteBranches => "network", "network";
+    DetachedHead => "circle-dot", "smallcircle.filled.circle";
+    Hidden => "eye-off", "eye.slash";
+    StatusClean => "circle-check", "checkmark.circle.fill";
+    StatusWarning => "triangle-exclamation-point", "exclamationmark.triangle.fill";
+    StatusInvalid => "circle-x", "xmark.circle.fill";
+    StatusUnknown => "circle-question-mark", "questionmark.circle.fill";
     OpenExternally => "external-link", "arrow.up.forward.app";
     // Get Started and the repository popover.
     WatchFolder => "folder-plus", "folder.badge.plus";

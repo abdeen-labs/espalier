@@ -6,11 +6,18 @@ use std::path::PathBuf;
 
 use gpui::{div, prelude::*, px, Context, MouseButton, Pixels, Point, SharedString};
 
+use crate::branch_place::MergeMethod;
+use crate::icons::{icon, Icon};
+use crate::repo::HistoryScope;
 use crate::style::{card_shadow, sans, ThemeExt};
 use crate::views::MainWindow;
 use espalier_theme::text_style;
 
 const MENU_WIDTH: f32 = 240.;
+/// A menu whose choices say what they do.
+const DESCRIBED_WIDTH: f32 = 320.;
+/// A choice with its description on two lines.
+const DESCRIBED_HEIGHT: f32 = 62.;
 const ITEM_HEIGHT: f32 = 26.;
 const MENU_INSET: f32 = 5.;
 
@@ -31,11 +38,16 @@ pub enum MenuAction {
     ToggleAmend,
     /// Asks, then undoes the last commit.
     UndoCommit(String),
-    /// Merges a branch into the current one, or squashes it in.
-    Merge { branch: String, squash: bool },
-    /// Rebases the current branch onto another.
-    Rebase { branch: String },
-    SwitchBranch(String),
+    /// Checks out a branch, by its full ref.
+    CheckOutBranch(String),
+    /// Shows a branch compared with the current one, ready to bring it in.
+    CompareBranch(String, MergeMethod),
+    SetMergeMethod(MergeMethod),
+    /// Opens the sheet that renames a local branch.
+    RenameBranch(String),
+    /// Asks, then deletes a branch, by its full ref.
+    DeleteBranch(String),
+    SetHistoryScope(HistoryScope),
     /// Takes one side for a whole conflicted file.
     UseSide { path: String, side: espalier_git::Side },
     /// Marks a conflicted file resolved as it is.
@@ -64,10 +76,21 @@ pub enum MenuAction {
 #[derive(Clone)]
 pub enum MenuEntry {
     Item { label: String, action: MenuAction, enabled: bool },
+    /// One of several choices, checked when it's the one in effect.
+    Choice { label: String, description: Option<String>, checked: bool, action: MenuAction },
+    /// A branch or tag, only to read.
+    Capsule(crate::views::Capsule),
     Separator,
 }
 
 impl MenuEntry {
+    /// A choice, with a line under it saying what it does unless that's
+    /// empty.
+    pub fn choice(label: &str, description: &str, checked: bool, action: MenuAction) -> Self {
+        let description = (!description.is_empty()).then(|| description.to_string());
+        MenuEntry::Choice { label: label.into(), description, checked, action }
+    }
+
     pub fn item(label: impl Into<String>, action: MenuAction) -> Self {
         MenuEntry::Item { label: label.into(), action, enabled: true }
     }
@@ -92,10 +115,12 @@ impl MainWindow {
         let menu = self.menu.as_ref()?;
         let t = self.theme;
         let d = &t.definition;
+        let is_described = menu.entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. }));
+        let width = if is_described { DESCRIBED_WIDTH } else { MENU_WIDTH };
         let mut list = div()
             .id("context-menu")
             .absolute()
-            .w(px(MENU_WIDTH))
+            .w(px(width))
             .p(px(MENU_INSET))
             .flex()
             .flex_col()
@@ -111,6 +136,40 @@ impl MainWindow {
                 MenuEntry::Separator => {
                     height += 9.;
                     list = list.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(t.col(d.line)));
+                }
+                MenuEntry::Capsule(capsule) => {
+                    height += ITEM_HEIGHT;
+                    list = list.child(div().h(px(ITEM_HEIGHT)).px(px(8.)).flex().items_center().child(self.capsule(capsule)));
+                }
+                MenuEntry::Choice { label, description, checked, action } => {
+                    let row_height = if description.is_some() { DESCRIBED_HEIGHT } else { ITEM_HEIGHT };
+                    height += row_height;
+                    let action = action.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("menu-item-{ix}")))
+                            .h(px(row_height))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .rounded(px(d.radii.small))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.col(d.selection)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.menu = None;
+                                this.run_menu_action(action.clone(), window, cx);
+                                cx.notify();
+                            }))
+                            .child(div().w(px(12.)).flex_shrink_0().children(checked.then(|| icon(Icon::Check, 12., t.col(d.palette.accent)))))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(sans(div(), &t, text_style::BODY, 400).text_color(t.col(d.text)).child(label.clone()))
+                                    .children(description.clone().map(|text| sans(div(), &t, 11., 400).text_color(t.col(d.text2)).child(text))),
+                            ),
+                    );
                 }
                 MenuEntry::Item { label, action, enabled } => {
                     height += ITEM_HEIGHT;
@@ -146,8 +205,8 @@ impl MainWindow {
         let viewport = window.viewport_size();
         let mut x = menu.position.x;
         let mut y = menu.position.y;
-        if f32::from(x) + MENU_WIDTH > f32::from(viewport.width) - 8. {
-            x -= px(MENU_WIDTH);
+        if f32::from(x) + width > f32::from(viewport.width) - 8. {
+            x -= px(width);
         }
         if f32::from(y) + height > f32::from(viewport.height) - 8. {
             y -= px(height);
@@ -188,9 +247,12 @@ impl MainWindow {
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),
             MenuAction::ToggleAmend => self.toggle_amend(window, cx),
             MenuAction::UndoCommit(sha) => self.request_undo(sha, cx),
-            MenuAction::Merge { branch, squash } => self.request_merge(branch, squash, cx),
-            MenuAction::Rebase { branch } => self.request_rebase(branch, cx),
-            MenuAction::SwitchBranch(name) => self.request_switch(name, cx),
+            MenuAction::CheckOutBranch(reference) => self.request_switch(&reference, cx),
+            MenuAction::CompareBranch(reference, method) => self.compare_branch(reference, method, cx),
+            MenuAction::SetMergeMethod(method) => self.set_merge_method(method),
+            MenuAction::RenameBranch(name) => self.open_rename_branch(name, window, cx),
+            MenuAction::DeleteBranch(reference) => self.request_delete_branch(reference, cx),
+            MenuAction::SetHistoryScope(scope) => self.set_history_scope(scope, cx),
             MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
             MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),
             MenuAction::UndoSide(path) => self.undo_side(path, cx),

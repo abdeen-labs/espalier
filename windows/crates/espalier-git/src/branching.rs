@@ -113,6 +113,13 @@ pub fn create_branch_at(runtime: &GitRuntime, path: &Path, name: &str, start: &s
     Ok(())
 }
 
+/// Creates the branch `name` at `start` without switching to it. It tracks
+/// nothing: a branch started from a remote's isn't meant to push there.
+pub fn create_branch_only(runtime: &GitRuntime, path: &Path, name: &str, start: &str, base: &ExecOptions) -> Result<(), GitError> {
+    check_branch_name(runtime, path, name, base).map_err(GitError::Parse)?;
+    runtime.git(&["branch", "--no-track", "--", name, start], path, "createBranch", base).map(|_| ())
+}
+
 /// Checks a tag name the way git will: refused names say why.
 pub fn check_tag_name(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<(), String> {
     if name.trim().is_empty() {
@@ -146,12 +153,37 @@ pub fn delete_tag(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOpti
     runtime.git(&["tag", "-d", "--", name], path, "deleteTag", base).map(|_| ())
 }
 
-/// Checks out the local branch `name`. Fails, changing nothing, when
-/// uncommitted changes would be overwritten.
-pub fn checkout_branch(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<GitOutput, GitError> {
+/// A branch to check out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckoutTarget {
+    /// A local branch, by its name.
+    Local(String),
+    /// A remote's branch, checked out as the new local branch `name`, which
+    /// tracks it. `remote_name` is its name with the remote's.
+    Remote { remote_name: String, name: String },
+}
+
+impl CheckoutTarget {
+    /// The local branch HEAD is on afterward.
+    pub fn local_name(&self) -> &str {
+        match self {
+            CheckoutTarget::Local(name) | CheckoutTarget::Remote { name, .. } => name,
+        }
+    }
+}
+
+/// Checks out `target`. Fails, changing nothing, when uncommitted changes
+/// would be overwritten.
+pub fn checkout_target(runtime: &GitRuntime, path: &Path, target: &CheckoutTarget, base: &ExecOptions) -> Result<GitOutput, GitError> {
     // --end-of-options has git read the name as a branch even when it looks
     // like an option, and the trailing -- keeps it from being read as a path.
-    runtime.git(&["checkout", "--end-of-options", name, "--"], path, "checkoutBranch", base)
+    match target {
+        CheckoutTarget::Local(name) => runtime.git(&["checkout", "--end-of-options", name, "--"], path, "checkoutBranch", base),
+        CheckoutTarget::Remote { remote_name, name } => {
+            let reference = format!("refs/remotes/{remote_name}");
+            runtime.git(&["checkout", "-b", name, "--end-of-options", &reference, "--"], path, "checkoutBranch", base)
+        }
+    }
 }
 
 /// Whether git refused a checkout because changes would be overwritten.
@@ -174,6 +206,17 @@ pub fn switch_branch(
     strategy: ChangesStrategy,
     base: &ExecOptions,
 ) -> Result<SwitchOutcome, GitError> {
+    switch_to(runtime, path, &CheckoutTarget::Local(target.into()), strategy, base)
+}
+
+/// Switches to `target`, a local branch or a remote's, in the same way.
+pub fn switch_to(
+    runtime: &GitRuntime,
+    path: &Path,
+    target: &CheckoutTarget,
+    strategy: ChangesStrategy,
+    base: &ExecOptions,
+) -> Result<SwitchOutcome, GitError> {
     let status = get_status(runtime, path, true)?.ok_or_else(|| GitError::Parse("Not a repository.".into()))?;
     let has_changes = !status.files.is_empty();
     // Changes on a detached HEAD have no branch to be left on.
@@ -183,23 +226,23 @@ pub fn switch_branch(
             if let (true, Some(current)) = (has_changes, status.current_branch.as_deref()) {
                 create_stash_entry(runtime, path, current, base)?;
             }
-            checkout_branch(runtime, path, target, base)?;
+            checkout_target(runtime, path, target, base)?;
             Ok(SwitchOutcome::Switched)
         }
         ChangesStrategy::Bring => {
-            let error = match checkout_branch(runtime, path, target, base) {
+            let error = match checkout_target(runtime, path, target, base) {
                 Ok(_) => return Ok(SwitchOutcome::Switched),
                 Err(error) => error,
             };
             if !is_local_changes_overwritten(&error) || status.current_tip.is_none() {
                 return Err(error);
             }
-            if !create_stash_entry(runtime, path, target, base)? {
+            if !create_stash_entry(runtime, path, target.local_name(), base)? {
                 return Err(error);
             }
-            let stash = last_stash_for_branch(runtime, path, target, base)?
+            let stash = last_stash_for_branch(runtime, path, target.local_name(), base)?
                 .ok_or_else(|| GitError::Parse("The stashed changes weren't found.".into()))?;
-            if let Err(error) = checkout_branch(runtime, path, target, base) {
+            if let Err(error) = checkout_target(runtime, path, target, base) {
                 // Put the changes back where they were before failing.
                 let _ = pop_stash(runtime, path, &stash.sha, base);
                 return Err(error);

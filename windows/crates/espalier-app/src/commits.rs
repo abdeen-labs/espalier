@@ -97,7 +97,7 @@ impl MainWindow {
 
     pub(crate) fn commit_menu(&self, ix: usize) -> Vec<MenuEntry> {
         let Ok(snapshot) = &self.snapshot else { return Vec::new() };
-        let Some(commit) = snapshot.commits.get(ix) else { return Vec::new() };
+        let Some(commit) = self.listed_commits(snapshot).get(ix) else { return Vec::new() };
         let sha = commit.sha.clone();
         let is_head = snapshot.status.current_tip.as_deref() == Some(sha.as_str());
         let idle = self.busy.is_none() && snapshot.in_progress.is_none();
@@ -220,7 +220,8 @@ impl MainWindow {
     pub(crate) fn open_branch_from_commit(&mut self, sha: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("Branch name", window, cx) {
             let label = Self::short(&sha);
-            self.sheet = Some(Sheet::NewBranch { name, error: None, start: Some((sha, label)) });
+            let title = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
+            self.sheet = Some(Sheet::NewBranch { name, start: Some((sha, label, title)), from_default: false });
             cx.notify();
         }
     }
