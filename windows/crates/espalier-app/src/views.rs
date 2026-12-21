@@ -67,6 +67,8 @@ pub struct MainWindow {
     pub(crate) busy: Option<String>,
     /// What the last operation needs to tell.
     pub(crate) notice: Option<crate::branches::Notice>,
+    /// The toast showing: its message, once its timer is running.
+    pub(crate) toast_shown: Option<String>,
     pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
@@ -119,6 +121,7 @@ impl MainWindow {
             diff: None,
             busy: None,
             notice: None,
+            toast_shown: None,
             sheet: None,
             popover: None,
             menu: None,
@@ -230,17 +233,19 @@ impl Render for MainWindow {
                 } else {
                     self.get_started(cx).into_any_element()
                 };
-                let notice = self.notice_bar(cx);
+                let toast = self.toast_layer(cx);
+                let alert = self.alert_layer(cx);
                 let popover = self.popover_layer(cx);
                 let sheet = self.sheet_layer(cx);
                 let menu = self.menu_layer(window, cx);
                 return root
                     .relative()
                     .child(self.toolbar(None, cx))
-                    .children(notice)
                     .child(body)
+                    .children(toast)
                     .children(popover)
                     .children(sheet)
+                    .children(alert)
                     .children(menu);
             }
         };
@@ -258,16 +263,18 @@ impl Render for MainWindow {
                         .child(self.history_card(&snapshot, cx))
                         .child(self.detail_card(&snapshot, cx)),
         };
-        let notice = self.notice_bar(cx);
+        let toast = self.toast_layer(cx);
+        let alert = self.alert_layer(cx);
         let popover = self.popover_layer(cx);
         let sheet = self.sheet_layer(cx);
         let menu = self.menu_layer(window, cx);
         root.relative()
             .child(self.toolbar(Some(&snapshot), cx))
-            .children(notice)
             .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
+            .children(toast)
             .children(popover)
             .children(sheet)
+            .children(alert)
             .children(menu)
     }
 }

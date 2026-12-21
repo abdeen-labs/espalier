@@ -664,7 +664,9 @@ impl MainWindow {
                         .on_mouse_down(gpui::MouseButton::Left, {
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                 cx.stop_propagation();
-                                this.open_menu(event.position, entries.clone(), cx);
+                                // A pull-down: the menu opens under the button.
+                                let below = gpui::point(event.position.x - px(40.), event.position.y + px(16.));
+                                this.open_menu(below, entries.clone(), cx);
                             })
                         })
                         .child(sans(div(), &t, 12.0, 500).text_color(t.col(d.text)).child(label))

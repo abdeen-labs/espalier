@@ -7,7 +7,7 @@ use espalier_git::{
     create_branch, describe_sync_error, fetch, pop_stash, pull, push, split_upstream, switch_branch, ChangesStrategy, ExecOptions, GitError,
     SwitchOutcome, SyncAction,
 };
-use gpui::{div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, Window};
+use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
 
 use crate::style::{hsla, sans, ThemeExt};
 use crate::text_field::{FieldEvent, FieldLook, TextField};
@@ -334,37 +334,110 @@ impl MainWindow {
     }
 
     /// The notice under the toolbar, or the running operation's label.
-    pub(crate) fn notice_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// A success or a notice as a toast: a pillow bottom-centred over the
+    /// content, its badge leaf for done (slate for a notice), its message,
+    /// and a round close button. It goes after 5 seconds (Toasts.swift).
+    pub(crate) fn toast_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let notice = self.notice.clone().filter(|n| !n.is_error)?;
+        if self.toast_shown.as_deref() != Some(notice.message.as_str()) {
+            self.toast_shown = Some(notice.message.clone());
+            let message = notice.message.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                this.update(cx, |this, cx| {
+                    if this.notice.as_ref().is_some_and(|n| n.message == message) {
+                        this.notice = None;
+                        this.toast_shown = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         let t = self.theme;
         let d = &t.definition;
-        let notice = self.notice.as_ref()?;
-        let color = if notice.is_error { d.delete } else { d.palette.accent };
+        let leaf = espalier_theme::Dynamic::fixed(0x3E9A57, 0x338448);
+        const HEIGHT: f32 = 50.;
+        const BADGE: f32 = 30.;
+        const CLOSE: f32 = 26.;
+        const LIP: f32 = 3.;
+        let pillow = div()
+            .relative()
+            .min_h(px(HEIGHT))
+            .max_w(px(560.))
+            .pl(px((HEIGHT - BADGE) / 2.))
+            .pr(px((HEIGHT - CLOSE) / 2.))
+            .py(px(8.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .rounded_full()
+            .bg(t.col(d.quiet_control))
+            .shadow(crate::style::card_shadow(&t))
+            .child(
+                div()
+                    .size(px(BADGE))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(hsla(t.c(leaf.at_alpha(0.16, 0.24))))
+                    .child(crate::icons::icon(crate::icons::Icon::Check, BADGE * 0.5, t.col(leaf))),
+            )
+            .child(sans(div().min_w_0(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(notice.message.clone()))
+            .child(
+                div()
+                    .id("close-toast")
+                    .size(px(CLOSE))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.col(d.hover)))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notice = None;
+                        this.toast_shown = None;
+                        cx.notify();
+                    }))
+                    .child(crate::icons::icon(crate::icons::Icon::Close, 12., t.col(d.text2))),
+            );
+        // The lip: the pillow's shape in line2, 3 below it.
+        let with_lip = div()
+            .relative()
+            .child(div().absolute().left_0().right_0().top(px(LIP)).bottom(px(-LIP)).rounded_full().bg(t.col(d.line2)))
+            .child(pillow);
         Some(
             div()
-                .id("notice")
-                .mx(px(crate::views::AFTER_SIDEBAR))
-                .mb(px(8.))
-                .min_h(px(BANNER_HEIGHT))
-                .px(px(14.))
-                .py(px(8.))
+                .absolute()
+                .left(px(espalier_theme::metrics::columns::SIDEBAR.ideal))
+                .right_0()
+                .bottom(px(24. + LIP))
                 .flex()
-                .items_center()
-                .gap(px(BANNER_SPACING))
-                .rounded(px(d.radii.card))
-                .bg(hsla(t.c(color.at_alpha(BANNER_TINT.0, BANNER_TINT.1))))
-                .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(notice.message.clone()))
-                .child(
-                    div()
-                        .id("dismiss-notice")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        }))
-                        .child(crate::icons::icon(crate::icons::Icon::Close, 13., t.col(d.text2))),
-                )
+                .justify_center()
+                .child(with_lip.with_animation(
+                    SharedString::from(format!("toast-{}", notice.message)),
+                    gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+                    |el, delta| el.opacity(delta).mt(px(12. * (1. - delta))),
+                ))
                 .into_any_element(),
         )
+    }
+
+    /// An error as Espalier's alert: a card titled "Error" with git's
+    /// message and Close (AlertCard.swift).
+    pub(crate) fn alert_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.sheet.is_some() {
+            return None;
+        }
+        let notice = self.notice.as_ref().filter(|n| n.is_error)?;
+        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, "Close".into(), cx.listener(|this, _, _, cx| {
+            this.notice = None;
+            cx.notify();
+        }), cx)
     }
 
     /// The open sheet, over a scrim that covers the window.
@@ -447,20 +520,39 @@ impl MainWindow {
     }
 
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.modal_card(title, message, width, content, Some("Cancel".into()), confirm, cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
+    }
+
+    /// A modal card centred over a scrim: the title, the message, what's
+    /// in it, and its buttons at the bottom right, the default last. It
+    /// fades in as it settles (ModalLayerView.swift).
+    #[allow(clippy::too_many_arguments)]
+    fn modal_card(
+        &self,
+        title: String,
+        message: Option<String>,
+        width: f32,
+        content: Option<Div>,
+        cancel: Option<String>,
+        confirm: String,
+        on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let t = self.theme;
         let d = &t.definition;
-
-        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, 17.0, 600).text_color(t.col(d.text)).child(title));
+        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, 17.0, 600).text_color(t.col(d.text)).child(title.clone()));
         if let Some(message) = message {
-            header = header.child(sans(div(), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(message));
+            for paragraph in message.split("\n\n") {
+                header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
+            }
         }
         let buttons = div()
             .pt(px(4.))
             .flex()
             .justify_end()
             .gap(px(8.))
-            .child(self.sheet_button("cancel-sheet", "Cancel".into(), false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx))))
-            .child(self.sheet_button("confirm-sheet", confirm, true, cx.listener(|this, _, _, cx| this.confirm_sheet(cx))));
+            .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
+            .child(self.sheet_button("confirm-sheet", confirm, true, on_confirm));
         let card = div()
             .id("sheet")
             .w(px(width))
@@ -468,7 +560,7 @@ impl MainWindow {
             .flex()
             .flex_col()
             .gap(px(SHEET_SPACING))
-            .rounded(px(d.radii.card))
+            .rounded(px(22.))
             .bg(t.col(d.background))
             .shadow(crate::style::card_shadow(&t))
             // Clicks on the card stay on it.
@@ -483,11 +575,15 @@ impl MainWindow {
                 .inset_0()
                 .flex()
                 .justify_center()
-                .items_start()
-                .pt(px(72.))
+                .items_center()
+                .p(px(20.))
                 .bg(t.col(d.scrim))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(card)
+                .child(card.with_animation(
+                    SharedString::from(format!("modal-{title}")),
+                    gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+                    |el, delta| el.opacity(delta),
+                ))
                 .into_any_element(),
         )
     }
