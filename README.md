@@ -1,3 +1,34 @@
+# Espalier for Windows
+
+A Windows port of [Espalier](https://github.com/abdeen-labs/espalier), the
+native Git client for the Mac. It's written in Rust and drawn with
+[GPUI](https://www.gpui.rs), and shares the Mac app's design, fonts and pinned
+version of Git.
+
+> [!NOTE]
+> **This port is a work in progress.** Expect rough edges and things that don't
+> work yet. There's no Windows download so far, so you build it from source.
+
+**Being ported**
+
+- **History:** a color-coded commit graph, a simple list, and commit search
+- **Changes:** staging by file or line, discarding, amending and undoing commits
+- **Diffs:** syntax colors, split view and images
+- **Branches:** merge, squash, rebase and conflict resolution, plus stashes, tags and worktrees
+- **Commits:** cherry-pick, revert, reset, squash and reorder
+- **GitHub:** sign-in, pull requests and their checks
+- **AI commit messages:** optional, with your own provider
+
+**Build it:** see [`windows/README.md`](windows/README.md). The port's code is
+all in [`windows/`](windows).
+
+**Credit:** Espalier and its design are the work of
+[abdeen-labs](https://github.com/abdeen-labs/espalier). This is a fork, under
+the same [MPL 2.0](LICENSE) license. Everything below is the original README
+for the Mac app.
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/readme/icon-dark.webp">
