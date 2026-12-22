@@ -92,12 +92,16 @@ const CHECKS_ACCEPT: &str = "application/vnd.github.antiope-preview+json";
 
 impl Api<'_> {
     pub(crate) fn request(&self, method: Method, path: &str, accept: Option<&str>) -> Result<Response, ApiError> {
+        self.request_with(method, path, accept, Vec::new())
+    }
+
+    pub(crate) fn request_with(&self, method: Method, path: &str, accept: Option<&str>, body: Vec<u8>) -> Result<Response, ApiError> {
         let accept = accept.unwrap_or("application/vnd.github.v3+json, application/json");
         let mut headers = vec![("Accept", accept.to_string()), ("Content-Type", "application/json".into())];
         if !self.token.is_empty() {
             headers.push(("Authorization", format!("Bearer {}", self.token)));
         }
-        Ok(self.transport.send(Request { method, url: absolute(self.endpoint, path), headers, body: Vec::new(), follows_redirects: true })?)
+        Ok(self.transport.send(Request { method, url: absolute(self.endpoint, path), headers, body, follows_redirects: true })?)
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str, accept: Option<&str>) -> Result<T, ApiError> {

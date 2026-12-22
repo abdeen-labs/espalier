@@ -161,6 +161,12 @@ impl TextField {
         }
     }
 
+    /// Shows this many lines, whatever the text.
+    pub fn showing_lines(mut self, lines: usize) -> Self {
+        self.lines = (lines, lines);
+        self
+    }
+
     pub fn set_completing(&mut self, is_completing: bool) {
         self.is_completing = is_completing;
     }

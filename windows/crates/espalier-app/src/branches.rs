@@ -67,8 +67,17 @@ pub enum Sheet {
     /// "Send Changes to X?" or "Send Conflicts to X?", before the first
     /// request to a provider.
     AiConsent(espalier_ai::Disclosure, espalier_ai::Feature),
-    /// A question before something that can't be taken back.
-    Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
+    /// "Create Pull Request".
+    PullRequest(Box<crate::new_pull_request::PullRequestSheet>),
+    /// A question before something that can't be taken back, and another
+    /// answer to it, where it has one.
+    Confirm {
+        title: String,
+        message: String,
+        button: String,
+        action: crate::discarding::Confirmed,
+        alternative: Option<(String, crate::discarding::Confirmed)>,
+    },
 }
 
 /// A question before something that can't be taken back.
@@ -207,7 +216,7 @@ impl MainWindow {
     pub(crate) fn ask(&mut self, question: Question, cx: &mut Context<Self>) {
         let Question { title, message, button, action } = question;
         if self.asks_before(&action) {
-            self.sheet = Some(Sheet::Confirm { title, message, button, action });
+            self.sheet = Some(Sheet::Confirm { title, message, button, action, alternative: None });
             cx.notify();
         } else {
             self.run_confirmed(action, cx);
@@ -254,6 +263,7 @@ impl MainWindow {
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
+            Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
@@ -366,11 +376,13 @@ impl MainWindow {
     }
 
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
-        let is_model = match &mut self.sheet {
+        let stays = match &mut self.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
+            // GitHub may have created it already.
+            Some(Sheet::PullRequest(sheet)) => sheet.close_picker() || sheet.is_creating(),
             _ => false,
         };
-        if !is_model {
+        if !stays {
             self.sheet = None;
         }
         cx.notify();
@@ -677,9 +689,10 @@ impl MainWindow {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
+            Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
             Sheet::AiConsent(disclosure, feature) => return self.consent_layer(disclosure, *feature, cx),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
-            Sheet::Confirm { title, message, button, action } => {
+            Sheet::Confirm { title, message, button, action, .. } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
             }
             Sheet::SwitchBranch { target, current, choice } => {
@@ -909,12 +922,28 @@ impl MainWindow {
                 header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
             }
         }
+        let alternative = match &self.sheet {
+            Some(Sheet::Confirm { alternative: Some((label, _)), .. }) => {
+                let answer = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    if let Some(Sheet::Confirm { alternative: Some((_, action)), .. }) = this.sheet.take() {
+                        this.run_confirmed(action, cx);
+                    }
+                    cx.notify();
+                });
+                Some(self.sheet_button("alternative-sheet", label.clone(), false, answer))
+            }
+            _ => None,
+        };
+        let is_working = matches!(&self.sheet, Some(Sheet::PullRequest(sheet)) if sheet.is_creating());
         let buttons = div()
             .pt(px(4.))
             .flex()
+            .items_center()
             .justify_end()
             .gap(px(8.))
+            .children(is_working.then(|| div().mr_auto().child(self.spinner(14.))))
             .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
+            .children(alternative)
             .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", label, true, on_confirm))));
         let card = div()
             .id("sheet")

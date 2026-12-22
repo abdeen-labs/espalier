@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
+    branches_on_remote, pull_request_seed,
     check_branch_name, create_branch, fast_forward_other_branches, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
     ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
 };
@@ -439,4 +440,35 @@ fn a_pull_requests_changes_start_where_it_left_its_base() {
     // A commit that isn't here has no changes to show.
     assert_eq!(changes("0123456789012345678901234567890123456789", &["main"]), None);
     assert_eq!(changes("topic", &["refs/heads/nowhere"]), None);
+}
+
+#[test]
+fn a_new_pull_request_starts_as_githubs_form_does() {
+    let env = Env::new();
+    let bare = remote_from(&Repo::new(&env));
+    let repo = Repo::clone_of(&env, bare.path());
+    let base = repo.head("refs/remotes/origin/main");
+    let seed = |head: &str| {
+        let seed = pull_request_seed(&env.rt, repo.path(), "fix-the_tides", &repo.head(head), Some(&base), &repo.head(head), &env.opts);
+        (seed.title, seed.body)
+    };
+    repo.git(&["switch", "-q", "-c", "topic"]);
+    assert_eq!(seed("topic"), ("Fix the tides".into(), String::new()));
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "Draw the tide", "-m", "As a chart."]);
+    assert_eq!(seed("topic"), ("Draw the tide".into(), "As a chart.".into()));
+    repo.git(&["commit", "-q", "--allow-empty", "-m", "Round it"]);
+    assert_eq!(seed("topic"), ("Fix the tides".into(), String::new()));
+    // The template in .github comes before the one in the root.
+    repo.write("Pull_Request_Template.md", "Root\n");
+    repo.commit_all("Root template");
+    assert_eq!(seed("topic").1, "Root\n");
+    fs::create_dir_all(repo.path().join(".github")).unwrap();
+    repo.write(".github/pull_request_template.md", "## What changed\n");
+    repo.commit_all("Template");
+    assert_eq!(seed("topic").1, "## What changed\n");
+
+    repo.git(&["push", "-q", "origin", "topic:feature/a"]);
+    repo.git(&["remote", "set-head", "origin", "main"]);
+    let names: Vec<String> = branches_on_remote(&env.rt, repo.path(), "origin", &env.opts).unwrap().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(names, ["feature/a", "main"]);
 }

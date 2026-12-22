@@ -284,3 +284,28 @@ fn a_co_author_gets_an_email_that_credits_them() {
     assert_eq!(matching_people(&people, "MO").iter().map(|p| p.login.as_str()).collect::<Vec<_>>(), ["mona", "zed"]);
     assert_eq!(matching_people(&people, "cop").len(), 1);
 }
+
+#[test]
+fn creating_a_pull_request_says_why_it_was_refused() {
+    let new = NewPullRequest { title: "Tides".into(), body: "B \"q\"".into(), head: "me:tides".into(), base: "main".into(), is_draft: true };
+    let create = |status, body: &str| {
+        let mock = Mock::answering(&[(status, body)]);
+        let result = Api { endpoint: "https://api.github.com", token: "tok", transport: &mock }.create_pull_request("octo", "harbor", &new);
+        let asked = mock.asked.lock().unwrap().remove(0);
+        (result, asked)
+    };
+    let (_, (url, _, sent, _)) = create(500, "");
+    assert_eq!(url, "https://api.github.com/repos/octo/harbor/pulls");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent, serde_json::json!({"title": "Tides", "body": "B \"q\"", "head": "me:tides", "base": "main", "draft": true}));
+
+    let refused = |status, body: &str| create(status, body).0.unwrap_err();
+    let exists = r#"{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for me:tides."}]}"#;
+    assert_eq!(refused(422, exists), "There's already an open pull request for me:tides.");
+    assert_eq!(refused(422, r#"{"message":"Validation Failed","errors":[{"message":"No commits between main and me:tides"}]}"#), "main already has every commit on me:tides.");
+    assert_eq!(refused(422, r#"{"message":"Draft pull requests are not supported in this repository."}"#), "octo/harbor doesn't allow draft pull requests.");
+    assert_eq!(refused(422, r#"{"message":"Validation Failed","errors":[{"field":"head","code":"invalid"}]}"#), "me:tides isn't on GitHub.");
+    assert_eq!(refused(422, r#"{"message":"Validation Failed","errors":["Something else"]}"#), "Something else");
+    assert_eq!(refused(404, "{}"), "GitHub can't find octo/harbor, or your account can't open pull requests in it.");
+    assert_eq!(refused(200, "nonsense"), "GitHub's answer couldn't be read. The pull request may have been created.");
+}

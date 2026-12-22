@@ -13,7 +13,7 @@ use espalier_github::{
 };
 use gpui::{Context, Task};
 
-use crate::branches::{Notice, Question};
+use crate::branches::{Sheet, Notice, Question};
 use crate::discarding::Confirmed;
 use crate::views::{MainWindow, Place};
 
@@ -72,7 +72,8 @@ impl Transport for CannedTransport {
         let path = request.url.split_once("://").map_or("", |(_, rest)| rest.split_once('/').map_or("", |(_, p)| p));
         let path = path.split('?').next().unwrap_or_default();
         let name: String = path.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect();
-        let body = std::fs::read(self.0.join(format!("{name}.json")));
+        let kind = if request.method == espalier_github::Method::Post { "post.json" } else { "json" };
+        let body = std::fs::read(self.0.join(format!("{name}.{kind}"))).or_else(|_| std::fs::read(self.0.join(format!("{name}.json"))));
         let status = if body.is_ok() { 200 } else { 404 };
         Ok(espalier_github::Response { status, link: None, body: body.unwrap_or_else(|_| b"{\"message\":\"Not Found\"}".to_vec()) })
     }
@@ -385,8 +386,7 @@ impl MainWindow {
         );
     }
 
-    /// Opens GitHub's form for a new pull request from the current branch,
-    /// asking first about a branch or commits that aren't there yet.
+    /// Starts a new pull request from the current branch, asking first about a branch or commits that aren't there yet.
     pub(crate) fn create_pull_request(&mut self, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
         let Some(branch) = s.status.current_branch.clone() else { return };
@@ -410,6 +410,9 @@ impl MainWindow {
                     Question { title: "Push Local Changes?".into(), message, button: "Push Commits".into(), action: Confirmed::PushThenCreatePullRequest },
                     cx,
                 );
+                if let Some(Sheet::Confirm { alternative, .. }) = &mut self.sheet {
+                    *alternative = Some(("Create Without Pushing".into(), Confirmed::CreatePullRequest));
+                }
             }
             _ => self.open_new_pull_request(cx),
         }
@@ -421,7 +424,8 @@ impl MainWindow {
         self.run_sync(cx);
     }
 
-    pub(crate) fn open_new_pull_request(&mut self, cx: &mut Context<Self>) {
+    /// GitHub's form for a pull request from the current branch.
+    pub(crate) fn open_new_pull_request_page(&mut self, cx: &mut Context<Self>) {
         if let Some(url) = self.new_pull_request_url() {
             cx.open_url(&url);
         }

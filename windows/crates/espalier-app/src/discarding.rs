@@ -46,6 +46,8 @@ pub enum Confirmed {
     /// Signs in again to an account that was signed out.
     SignIn(Box<espalier_github::Account>),
     PushThenCreatePullRequest,
+    /// Create Without Pushing.
+    CreatePullRequest,
     RerunChecks { number: u64, failed_only: bool, only: Option<u64> },
 }
 
@@ -149,6 +151,7 @@ impl MainWindow {
             Confirmed::ReplaceMessage => self.generate_unless_unsure(true, cx),
             Confirmed::RemoveAiProvider(id) => self.remove_ai_provider(&id, cx),
             Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),
+            Confirmed::CreatePullRequest => self.open_new_pull_request(cx),
             Confirmed::RerunChecks { number, failed_only, only } => self.rerun_checks(number, failed_only, only, cx),
             Confirmed::DiscardFiles(files) => {
                 let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();

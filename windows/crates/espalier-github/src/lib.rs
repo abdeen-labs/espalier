@@ -5,6 +5,7 @@
 mod accounts;
 mod api;
 mod checks;
+mod create_pull_request;
 mod endpoints;
 mod http;
 mod oauth;
@@ -17,6 +18,7 @@ pub use checks::{
     checks_summary, checks_title, duration_text, group_checks, is_failure, Check, CheckConclusion, CheckGroup, CheckStatus, CombinedChecks, Step, Tone,
     WorkflowRun,
 };
+pub use create_pull_request::NewPullRequest;
 pub use endpoints::{
     enterprise_api_url, html_url, is_dot_com, is_dot_com_address, is_ghe, is_github_host, validate_address, AddressError, DOT_COM_API,
 };

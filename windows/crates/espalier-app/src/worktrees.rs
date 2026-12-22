@@ -370,6 +370,7 @@ impl MainWindow {
                         message: format!("Couldn't delete the worktree {name}.\n\n{}", describe_branch_error(&error)),
                         button: "Delete Anyway".into(),
                         action: Confirmed::RemoveWorktree { path, force: true, is_missing, for_branch },
+                        alternative: None,
                     });
                 }
                 Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),

@@ -15,12 +15,14 @@ pub mod repository;
 pub mod resolutions;
 mod rewriting;
 pub mod runner;
+mod pull_request_form;
 mod stashing;
 pub mod status;
 pub mod sync;
 pub mod working;
 mod worktrees;
 
+pub use pull_request_form::{branches_on_remote, pull_request_seed, PullRequestSeed};
 pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, GlobalSettings};
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};

@@ -28,6 +28,7 @@ mod icons;
 mod integrations;
 mod markdown;
 mod menu;
+mod new_pull_request;
 mod preferences;
 mod provider_sheet;
 mod pull_requests;
