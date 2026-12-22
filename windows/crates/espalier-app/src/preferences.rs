@@ -87,6 +87,14 @@ pub struct Preferences {
     /// The editor and shell picked by name; a custom one by its command.
     pub editor: Option<String>,
     pub shell: Option<String>,
+    /// Windows open to Home, and the toolbar has its button.
+    pub shows_home: bool,
+    /// Keeps every listed repository's status up to date.
+    pub shows_status_icons: bool,
+    pub work: espalier_core::work::WorkSettings,
+    /// The folders whose repositories are added, and those the user removed.
+    pub watched_folders: Vec<std::path::PathBuf>,
+    pub watched_folder_exclusions: Vec<std::path::PathBuf>,
 }
 
 impl Default for Preferences {
@@ -107,6 +115,11 @@ impl Default for Preferences {
             always_uses_ai_for_conflicts: false,
             editor: None,
             shell: None,
+            shows_home: true,
+            shows_status_icons: true,
+            work: Default::default(),
+            watched_folders: Vec::new(),
+            watched_folder_exclusions: Vec::new(),
         }
     }
 }

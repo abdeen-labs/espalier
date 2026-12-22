@@ -141,6 +141,10 @@ pub struct MainWindow {
     pub(crate) pending_message: Option<String>,
     /// The repositories added and the app's other saved state.
     pub(crate) store: crate::store::Store,
+    /// Home, and the work in every repository.
+    pub(crate) work: crate::work::WorkState,
+    pub(crate) work_focus: gpui::FocusHandle,
+    pub(crate) shelf_scroll: gpui::ScrollHandle,
 }
 
 impl MainWindow {
@@ -200,6 +204,7 @@ impl MainWindow {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh(cx);
+                this.scan_watched_folders(cx);
             }
         })
         .detach();
@@ -261,15 +266,23 @@ impl MainWindow {
             history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
             store,
+            work: crate::work::WorkState::load(),
+            work_focus: cx.focus_handle(),
+            shelf_scroll: gpui::ScrollHandle::new(),
         };
         if missing_git {
             this.notice = Some(crate::branches::Notice { message: "Espalier couldn't find its copy of Git.".into(), is_error: true });
         }
         // The folder it was started with, else the repository open last.
+        let opens_home = path.is_none() && this.store.preferences.shows_home;
         let start = path.or_else(|| this.store.selected.clone().filter(|p| p.exists()));
         if let Some(start) = start {
             this.open_repository(&start, cx);
         }
+        if opens_home {
+            this.show_home(cx);
+        }
+        this.start_work(cx);
         this
     }
 
@@ -382,10 +395,16 @@ impl Render for MainWindow {
                 let paths: Vec<PathBuf> = paths.paths().to_vec();
                 this.add_paths(&paths, cx);
             }));
-        let snapshot = match &self.snapshot {
+        if self.is_on_home() && self.sheet.is_none() && window.focused(cx).is_none() {
+            window.focus(&self.work_focus, cx);
+        }
+        let shown = if self.is_on_home() { &Err(String::new()) } else { &self.snapshot };
+        let snapshot = match shown {
             Ok(s) => s.clone(),
             Err(message) => {
-                let body = if self.has_repository() {
+                let body = if self.is_on_home() {
+                    self.home_screen(cx).into_any_element()
+                } else if self.has_repository() {
                     div().flex_1().flex().items_center().justify_center().child(message.clone()).into_any_element()
                 } else {
                     self.get_started(cx).into_any_element()
@@ -431,7 +450,10 @@ impl Render for MainWindow {
                     .min_h_0()
                     .flex()
                     .map(|row| if self.store.sidebar_hidden { row.pl(px(if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR })) } else { row.child(self.sidebar(&snapshot, cx)) })
-                    .child(content),
+                    .child(match self.shelf(cx) {
+                        Some(shelf) => div().flex_1().min_w_0().flex().flex_col().child(shelf).child(div().flex_1().min_h_0().flex().child(content)),
+                        None => content,
+                    }),
             )
             .children(toast)
             .children(popover)
@@ -717,7 +739,7 @@ impl MainWindow {
             .gap(px(8.))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
-            .child(icon(Icon::Folder, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
+            .child(icon(if self.is_on_home() { Icon::House } else { Icon::Folder }, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
         let location = div()
             .min_w_0()
             .mr(px(metrics::toolbar::SEARCH_SPACING))
@@ -745,14 +767,20 @@ impl MainWindow {
                     .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(branch))
                     .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
             }
+            None if self.is_on_home() => location
+                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
+                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
             None => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
         };
-        bar = bar.child(location);
+        bar = bar.children(self.home_button(cx)).child(location);
 
         bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
 
+        if self.is_on_home() {
+            bar = bar.child(self.jump_field(cx));
+        }
         if snapshot.is_some() {
             let search = self.search_box(cx);
             let chip = self.pull_request_chip(cx);

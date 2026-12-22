@@ -76,7 +76,10 @@ impl MainWindow {
             .ok()
             .filter(|o| o.exit_code == 0)
             .map(|o| o.stdout_text().trim().to_string());
+        self.note_opened();
+        self.store.preferences.watched_folder_exclusions.retain(|p| !same_path(p, &root));
         self.store.add(&root, remote);
+        self.read_soon(&root, false, cx);
         self.show_repository(root, cx);
         true
     }
@@ -84,6 +87,8 @@ impl MainWindow {
     /// Shows `path` in the window, starting it afresh.
     pub(crate) fn show_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.path = path;
+        self.work.is_home = false;
+        self.note_opened();
         self.popover = None;
         self.sheet = None;
         self.notice = None;
@@ -109,6 +114,14 @@ impl MainWindow {
         };
         self.start_upkeep(cx);
         cx.notify();
+    }
+
+    /// Where a clone is being written.
+    pub(crate) fn cloning_path(&self, cx: &gpui::App) -> Option<PathBuf> {
+        match &self.sheet {
+            Some(Sheet::CloneRepository(sheet)) if sheet.progress.is_some() => Some(PathBuf::from(sheet.path.read(cx).text().trim())),
+            _ => None,
+        }
     }
 
     pub(crate) fn has_repository(&self) -> bool {
@@ -152,10 +165,19 @@ impl MainWindow {
 
     /// Removes a repository from the list (its files stay as they are).
     pub(crate) fn remove_repository(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.forget_work(path);
+        // A watched folder's stays off the list until it's added again.
+        if self.watched_folder_of(path).is_some() {
+            self.store.preferences.watched_folder_exclusions.push(path.to_path_buf());
+        }
         self.store.remove(path);
         if same_path(path, &self.path) {
+            let is_home = self.work.is_home;
             match self.store.selected.clone() {
-                Some(next) => self.show_repository(next, cx),
+                Some(next) => {
+                    self.show_repository(next, cx);
+                    self.work.is_home = is_home;
+                }
                 None => {
                     self.path = PathBuf::new();
                     self.snapshot = Err(String::new());
@@ -194,6 +216,8 @@ impl MainWindow {
         self.popover = None;
         if !same_path(&path, &self.path) {
             self.open_repository(&path, cx);
+        } else if self.is_on_home() {
+            self.leave_home();
         }
         cx.notify();
     }
@@ -334,7 +358,7 @@ impl MainWindow {
             );
             for path in rows {
                 shown += 1;
-                let selected = same_path(&path, &self.path);
+                let selected = !self.is_on_home() && same_path(&path, &self.path);
                 let open = path.clone();
                 let menu = path.clone();
                 let missing = !path.join(".git").exists();

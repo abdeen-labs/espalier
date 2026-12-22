@@ -67,6 +67,9 @@ pub enum MenuAction {
     ShowWorktrees(PathBuf),
     /// Asks, then takes a repository off the list.
     RemoveRepository(PathBuf),
+    DismissWork(Box<espalier_core::work::Piece>),
+    UndismissWork(String),
+    TogglePin(String),
     OpenUrl(String),
     CheckOutPullRequest(u64),
     WorktreeForPullRequest(u64),
@@ -382,6 +385,9 @@ impl MainWindow {
                 }
             }
             MenuAction::ShowWorktrees(path) => self.show_worktrees(path, window, cx),
+            MenuAction::DismissWork(piece) => self.dismiss_work(&piece, cx),
+            MenuAction::UndismissWork(repository) => self.undismiss_work(&repository, cx),
+            MenuAction::TogglePin(repository) => self.toggle_pin(&repository, cx),
             MenuAction::RemoveRepository(path) => self.request_remove_repository(path, cx),
             MenuAction::OpenUrl(url) => cx.open_url(&url),
             MenuAction::CheckOutPullRequest(number) => self.check_out_pull_request(number, false, cx),

@@ -58,6 +58,9 @@ icons! {
     History => "rotate-ccw-clock", "clock.arrow.circlepath";
     Branch => "git-branch", "arrow.trianglehead.branch";
     Tag => "tag", "tag";
+    House => "house", "house";
+    ChangingNow => "pencil-line", "pencil.line";
+    Waiting => "clock", "clock";
     Stashes => "inbox", "tray.full";
     Remotes => "cloud", "cloud";
     Worktrees => "layers", "square.stack.3d.up";

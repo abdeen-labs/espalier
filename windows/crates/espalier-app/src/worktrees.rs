@@ -500,7 +500,10 @@ impl MainWindow {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         self.ask(crate::branches::Question {
             title: "Remove Repository?".into(),
-            message: format!("Remove “{name}” from Espalier?"),
+            message: match self.watched_folder_of(&path) {
+                Some(folder) => format!("Remove “{name}” from Espalier? It's in “{}”, a folder Espalier watches, and stays removed until you add it again.", self.folder_name(folder)),
+                None => format!("Remove “{name}” from Espalier?"),
+            },
             button: "Remove".into(),
             action: Confirmed::RemoveRepository(path),
         }, cx);

@@ -60,6 +60,8 @@ pub enum Sheet {
     /// "Create a New Repository".
     CreateRepository(crate::home::CreateSheet),
     KeyboardShortcuts,
+    /// What became of something, closed with OK.
+    Report { title: String, message: String },
     /// "Sign In to GitHub.com" or an Enterprise server.
     SignIn(crate::sign_in::SignInSheet),
     /// "Add Provider" or "Edit Provider".
@@ -265,7 +267,7 @@ impl MainWindow {
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
             Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
-            Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
+            Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -355,7 +357,7 @@ impl MainWindow {
     /// them back to what had them once it closes.
     pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.sheet {
-            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::AiConsent(..) | Sheet::CherryPick { .. }) => {
+            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. }) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -691,6 +693,7 @@ impl MainWindow {
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
             Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
             Sheet::AiConsent(disclosure, feature) => return self.consent_layer(disclosure, *feature, cx),
+            Sheet::Report { title, message } => (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, "OK".into(), None),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
             Sheet::Confirm { title, message, button, action, .. } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
@@ -891,7 +894,7 @@ impl MainWindow {
 
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         // A sheet that only shows something has nothing to cancel.
-        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts))).then(|| match &self.sheet {
+        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. }))).then(|| match &self.sheet {
             Some(Sheet::Confirm { action: crate::discarding::Confirmed::SignIn(_), .. }) => "Not Now".into(),
             _ => "Cancel".into(),
         });

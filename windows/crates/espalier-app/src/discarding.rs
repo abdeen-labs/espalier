@@ -49,6 +49,9 @@ pub enum Confirmed {
     /// Create Without Pushing.
     CreatePullRequest,
     RerunChecks { number: u64, failed_only: bool, only: Option<u64> },
+    CleanUp { request: espalier_git::CleanUpRequest, kind: espalier_git::CleanUpKind },
+    /// Pushes the branches of these worktrees.
+    PushAll(Vec<String>),
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -148,6 +151,8 @@ impl MainWindow {
     pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
         match action {
             Confirmed::SignIn(account) => self.open_sign_in(crate::sign_in::is_enterprise(&account), Some(&account), cx),
+            Confirmed::CleanUp { request, kind } => self.clean_up_now(request, kind, cx),
+            Confirmed::PushAll(worktrees) => self.push_all_now(worktrees, cx),
             Confirmed::ReplaceMessage => self.generate_unless_unsure(true, cx),
             Confirmed::RemoveAiProvider(id) => self.remove_ai_provider(&id, cx),
             Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),

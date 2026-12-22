@@ -46,6 +46,8 @@ mod style;
 mod text_field;
 mod tooltip;
 mod views;
+mod work;
+mod work_view;
 mod worktrees;
 
 use std::borrow::Cow;

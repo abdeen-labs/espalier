@@ -75,6 +75,8 @@ pub enum Command {
     ViewCommitOnGitHub,
     ReportIssue,
     KeyboardShortcuts,
+    Home,
+    WatchFolder,
 }
 
 use Command as C;
@@ -98,6 +100,7 @@ const MENUS: [(&str, &[Row]); 7] = [
         &[
             keyed(C::NewRepository, "ctrl-n"),
             keyed(C::AddLocalRepository, "ctrl-o"),
+            row(C::WatchFolder),
             keyed(C::CloneRepository, "ctrl-shift-o"),
             LINE,
             keyed(C::Settings, "ctrl-,"),
@@ -132,7 +135,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ActualSize, "ctrl-0"),
         ],
     ),
-    ("Go", &[keyed(C::FirstParent, "ctrl-alt-down"), keyed(C::SecondParent, "ctrl-alt-shift-down"), keyed(C::Child, "ctrl-alt-up")]),
+    ("Go", &[keyed(C::Home, "ctrl-alt-h"), LINE, keyed(C::FirstParent, "ctrl-alt-down"), keyed(C::SecondParent, "ctrl-alt-shift-down"), keyed(C::Child, "ctrl-alt-up")]),
     (
         "Repository",
         &[
@@ -270,6 +273,8 @@ impl Command {
             C::CreatePullRequest => "Create Pull Request…",
             C::ReportIssue => "Report Issue…",
             C::KeyboardShortcuts => "Keyboard Shortcuts…",
+            C::Home => "Home",
+            C::WatchFolder => "Watch Folder…",
         }
     }
 }
@@ -407,6 +412,15 @@ impl MainWindow {
 
     /// What a command does now, or None while it can't.
     fn command_action(&self, command: Command) -> Option<Option<MenuAction>> {
+        // Home shows no repository for the others to act on.
+        let is_general = matches!(
+            command,
+            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue
+                | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::Bigger | C::Smaller | C::ActualSize
+        );
+        if self.is_on_home() && !is_general {
+            return None;
+        }
         let snapshot = self.snapshot.as_ref().ok();
         let idle = self.busy.is_none() && snapshot.is_some_and(|s| s.in_progress.is_none());
         let done = |can: bool| can.then_some(None);
@@ -429,7 +443,7 @@ impl MainWindow {
                 Some(pull) => page(self.pull_request_url(pull.number)),
                 None => done(idle && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
             },
-            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts => {
+            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts | C::WatchFolder => {
                 done(true)
             }
             C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ToggleSidebar => done(true),
@@ -439,6 +453,7 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::Home => done(self.store.preferences.shows_home && !self.store.repositories.is_empty()),
             C::Search => done(snapshot.is_some()),
             C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
             C::FilterSidebar => done(snapshot.is_some() && !self.store.sidebar_hidden),
@@ -580,6 +595,8 @@ impl MainWindow {
             }
             C::Amend => self.toggle_amend(window, cx),
             C::ReportIssue => cx.open_url("https://github.com/abdeen-labs/espalier/issues/new"),
+            C::Home => self.show_home(cx),
+            C::WatchFolder => self.choose_watched_folder(cx),
             C::KeyboardShortcuts => self.sheet = Some(Sheet::KeyboardShortcuts),
             _ => {}
         }

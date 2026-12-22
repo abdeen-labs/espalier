@@ -39,10 +39,12 @@ pub enum Pane {
     Appearance,
     Prompts,
     Ai,
+    Home,
+    Advanced,
 }
 
 impl Pane {
-    const ALL: [Self; 6] = [Self::Accounts, Self::Git, Self::Integrations, Self::Appearance, Self::Prompts, Self::Ai];
+    const ALL: [Self; 8] = [Self::Accounts, Self::Git, Self::Integrations, Self::Home, Self::Appearance, Self::Prompts, Self::Ai, Self::Advanced];
 
     fn title(self) -> &'static str {
         match self {
@@ -52,11 +54,15 @@ impl Pane {
             Self::Appearance => "Appearance",
             Self::Prompts => "Prompts",
             Self::Ai => "AI",
+            Self::Home => "Home",
+            Self::Advanced => "Advanced",
         }
     }
 
     fn symbol(self) -> Icon {
         match self {
+            Self::Home => Icon::House,
+            Self::Advanced => Icon::Settings,
             Self::Accounts => Icon::Accounts,
             Self::Git => Icon::Branch,
             Self::Integrations => Icon::Integrations,
@@ -73,6 +79,8 @@ impl Pane {
             Self::Integrations => Dynamic::fixed(0xE0A21B, 0xC48A10),
             Self::Appearance => Dynamic::fixed(0xD34B8E, 0xBA3D7C),
             Self::Prompts => Dynamic::fixed(0x1C9C9A, 0x178685),
+            Self::Home => Dynamic::fixed(0x3E9A57, 0x338448),
+            Self::Advanced => Dynamic::fixed(0x6B7A90, 0x5B6A80),
             Self::Ai => Dynamic::fixed(0x9061D6, 0x7D52C2),
         }
     }
@@ -1295,6 +1303,152 @@ impl SettingsWindow {
             .child(half("bigger", Icon::Plus, p.code_size_stepped(true), cx))
     }
 
+    fn home_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        use espalier_core::work::{Activity, Arrangement, Reason};
+        let d = t.definition;
+        let p = self.preferences(cx);
+        let open = self.toggle_row(
+            t,
+            "Open to Home",
+            Some("Windows open to Home, an overview of the work in your repositories, and the toolbar has a button for it."),
+            p.shows_home,
+            |p, on| p.shows_home = on,
+            cx,
+        );
+
+        let mut folders = Vec::new();
+        for (ix, folder) in p.watched_folders.iter().enumerate() {
+            let text = div()
+                .flex_1()
+                .min_w_0()
+                .child(sans(div().truncate(), t, text_style::BODY, 500).child(self.main.read(cx).folder_name(folder)))
+                .child(sans(div().truncate(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(crate::work::short_path(folder)));
+            let (shown, stopped) = (folder.clone(), folder.clone());
+            folders.push(
+                div()
+                    .min_h(px(ROW_HEIGHT))
+                    .py(px(ROW_PADDING))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(text)
+                    .child(self.button(t, ("show-folder", ix), "Show in Explorer").on_click(move |_, _, cx| cx.reveal_path(&shown)))
+                    .child(self.button(t, ("stop-watching", ix), "Stop Watching").on_click(cx.listener(move |this, _, _, cx| {
+                        this.main.update(cx, |main, cx| main.stop_watching(&stopped, cx));
+                        cx.notify();
+                    }))),
+            );
+        }
+        let main = self.main.read(cx);
+        if main.work.is_scanning {
+            folders.push(self.note_row(t, "Looking for repositories…"));
+        } else if let Some((is_success, report)) = &main.work.scan_report {
+            let (glyph, color) = if *is_success { (Icon::StatusClean, Dynamic::fixed(0x3E9A57, 0x338448)) } else { (Icon::Info, d.text3) };
+            folders.push(
+                div()
+                    .py(px(ROW_PADDING))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon(glyph, 13., t.col(color)))
+                    .child(sans(div(), t, 12., 400).text_color(t.col(d.text2)).child(report.clone())),
+            );
+        }
+        folders.push(self.note_row(
+            t,
+            if p.watched_folders.is_empty() {
+                "You're not watching any folders. Espalier adds the repositories it finds in a folder you watch, and keeps looking as new ones appear."
+            } else {
+                "Espalier adds the repositories it finds in these folders, and keeps looking as new ones appear. A repository you remove from the list stays removed until you add it again."
+            },
+        ));
+        folders.push(div().py(px(ROW_PADDING)).flex().child(
+            self.button(t, "watch-folder", "Watch Folder…").on_click(cx.listener(|this, _, _, cx| this.main.update(cx, |main, cx| main.choose_watched_folder(cx)))),
+        ));
+
+        let arrange = self.row(
+            t,
+            "Arrange the shelf by",
+            None,
+            self.segments(
+                t,
+                "arrangement",
+                p.work.arrangement,
+                &[("Recent Activity", Arrangement::RecentActivity), ("Needs You", Arrangement::NeedsYou)],
+                |this, arrangement, cx| this.change(|p| p.work.arrangement = arrangement, cx),
+                cx,
+            ),
+        );
+        let activity = [
+            ("Files change", Activity::Files),
+            ("A commit or a branch switch", Activity::Head),
+            ("New commits arrive from the server", Activity::Server),
+            ("News about its pull request", Activity::PullRequest),
+        ]
+        .map(|(title, kind)| {
+            self.check_row(t, title, p.work.activity.contains(&kind), move |p| {
+                if !p.work.activity.remove(&kind) {
+                    p.work.activity.insert(kind);
+                }
+            }, cx)
+        });
+        let reasons = [
+            ("Uncommitted changes", Reason::UncommittedChanges),
+            ("Commits to push", Reason::CommitsToPush),
+            ("A rebase or merge that stopped", Reason::StoppedOperation),
+            ("Checks failing or a review waiting on its pull request", Reason::PullRequestAttention),
+            ("A merged branch to clean up", Reason::MergedReadyToCleanUp),
+            ("Commits to pull", Reason::CommitsToPull),
+            ("A pushed branch with no pull request", Reason::BranchWithoutPullRequest),
+        ]
+        .map(|(title, reason)| {
+            self.check_row(t, title, p.work.reasons.contains(&reason), move |p| {
+                if !p.work.reasons.remove(&reason) {
+                    p.work.reasons.insert(reason);
+                }
+            }, cx)
+        });
+        let checklist = |title: &str, rows: Vec<Stateful<Div>>| {
+            div().py(px(ROW_PADDING)).flex().flex_col().gap(px(6.)).child(sans(div(), t, text_style::BODY, 500).child(title.to_string())).children(rows)
+        };
+        vec![
+            self.section(t, None, vec![open]),
+            self.section(t, Some("Watched folders"), folders),
+            self.section(
+                t,
+                Some("Arranging work"),
+                vec![arrange, checklist("Recent Activity moves work up when", activity.into()), checklist("Needs You includes", reasons.into())],
+            ),
+        ]
+    }
+
+    /// A checkbox and its title.
+    fn check_row(&self, t: &Theme, title: &'static str, is_on: bool, toggle: impl Fn(&mut Preferences) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
+        let check = if is_on { crate::changes::Check::On } else { crate::changes::Check::Off };
+        div()
+            .id(title)
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.change(&toggle, cx)))
+            .child(crate::changes::checkbox(t, check, true))
+            .child(sans(div(), t, text_style::BODY, 400).child(title))
+    }
+
+    fn advanced_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = self.preferences(cx);
+        let status = self.toggle_row(
+            t,
+            "Show status icons in the repository list",
+            Some("The icons show which repositories have local or remote changes, so repositories that aren't selected are fetched now and then. Turning this off doesn't stop fetching the selected repository, and may help with many repositories."),
+            p.shows_status_icons,
+            |p, on| p.shows_status_icons = on,
+            cx,
+        );
+        vec![self.section(t, Some("Background updates"), vec![status])]
+    }
+
     fn prompts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let p = self.preferences(cx);
         type Flag = fn(&mut Confirmations) -> &mut bool;
@@ -1419,6 +1573,8 @@ impl Render for SettingsWindow {
             Pane::Appearance => self.appearance_pane(&t, cx),
             Pane::Prompts => self.prompts_pane(&t, cx),
             Pane::Ai => self.ai_pane(&t, cx),
+            Pane::Home => self.home_pane(&t, cx),
+            Pane::Advanced => self.advanced_pane(&t, cx),
         };
         let is_cards = !d.is_frost();
         let title = if is_cards { sans(div(), &t, text_style::TITLE, 700) } else { sans(div(), &t, text_style::HEADLINE, 600) };

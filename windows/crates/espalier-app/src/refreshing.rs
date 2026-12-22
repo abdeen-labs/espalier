@@ -173,7 +173,7 @@ impl MainWindow {
 }
 
 /// Whether any of the events is a change git would report.
-fn is_change(events: &[notify::Result<notify::Event>], paths: &WatchedPaths, runtime: &GitRuntime) -> bool {
+pub(crate) fn is_change(events: &[notify::Result<notify::Event>], paths: &WatchedPaths, runtime: &GitRuntime) -> bool {
     use notify::event::{EventKind, ModifyKind};
     let mut files = BTreeSet::new();
     for event in events {
@@ -211,7 +211,7 @@ fn all_ignored(runtime: &GitRuntime, work_tree: &Path, files: &BTreeSet<String>)
 }
 
 /// The git directory a linked worktree's belongs to.
-fn common_dir(git_dir: &Path) -> PathBuf {
+pub(crate) fn common_dir(git_dir: &Path) -> PathBuf {
     match std::fs::read_to_string(git_dir.join("commondir")) {
         // "../..", from the worktree's own.
         Ok(text) => {
@@ -223,7 +223,7 @@ fn common_dir(git_dir: &Path) -> PathBuf {
 }
 
 /// This run's background delay: 1 to 30 seconds.
-fn skew() -> Duration {
+pub(crate) fn skew() -> Duration {
     let nanos = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
     Duration::from_millis(1000 + u64::from(nanos / 1000) % 29_001)
 }
