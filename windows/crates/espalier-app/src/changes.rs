@@ -54,7 +54,7 @@ const CHECKBOX_TITLE_SPACING: f32 = 8.0;
 /// The composer (Metrics.Composer, Metrics.NoteCard).
 const COMPOSER_PADDING: f32 = 14.0;
 const NOTE_CARD_RADIUS: f32 = 18.0;
-const NOTE_CARD_PADDING: f32 = 11.0;
+pub(crate) const NOTE_CARD_PADDING: f32 = 11.0;
 const SUMMARY_TOP: f32 = 12.0;
 const SUMMARY_BOTTOM: f32 = 2.0;
 const DESCRIPTION_PADDING: f32 = 4.0;
@@ -413,6 +413,21 @@ impl MainWindow {
         (included, placeholder, summary)
     }
 
+    /// The included files, with their lines where only some are.
+    pub(crate) fn files_to_commit(&self) -> Vec<FileToCommit> {
+        self.changed_files()
+            .into_iter()
+            .filter(|f| self.changes.check(&f.path) != Check::Off)
+            .map(|file| {
+                let lines = match self.changes.inclusion(&file.path) {
+                    Inclusion::Lines(diff, selection) => Some(((**diff).clone(), selection.clone())),
+                    _ => None,
+                };
+                FileToCommit { file, lines }
+            })
+            .collect()
+    }
+
     /// Commits the included files and lines with the composer's message,
     /// asking first about what may not be meant.
     pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
@@ -423,7 +438,11 @@ impl MainWindow {
     /// Commits once the questions after `answered` are answered too.
     pub(crate) fn commit_after(&mut self, answered: CommitGate, cx: &mut Context<Self>) {
         use crate::discarding::Confirmed;
-        if !self.can_commit(cx) {
+        if self.is_assisted() {
+            if self.assisted_disabled_reason(self.composer_facts(cx).0.len()).is_some() {
+                return;
+            }
+        } else if !self.can_commit(cx) {
             return self.commit_now(cx);
         }
         let question = |title: &str, message: String, action| crate::branches::Question {
@@ -478,7 +497,7 @@ impl MainWindow {
 
     /// Whether this repository's commits are pushed once made. An amend
     /// never is, nor a commit outside a branch or in a merge.
-    fn pushes_after_commit(&self) -> bool {
+    pub(crate) fn pushes_after_commit(&self) -> bool {
         self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing)
             && self.changes.amending.is_none()
             && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none() && s.status.current_branch.is_some())
@@ -512,7 +531,7 @@ impl MainWindow {
         let toggle = |label: &str, is_on, option| MenuEntry::choice(label, "", is_on, MenuAction::ToggleCommitOption(option));
         let can_amend = self.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
         let pushes = self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing);
-        vec![
+        let mut entries = vec![
             if can_amend {
                 MenuEntry::choice("Amend Last Commit", "", is_amending, MenuAction::ToggleAmend)
             } else {
@@ -527,7 +546,11 @@ impl MainWindow {
             toggle("Bypass Commit Hooks", options.skip_hooks, CommitOption::SkipHooks),
             toggle("Add Signed-off-by Trailer", options.sign_off, CommitOption::SignOff),
             toggle("Allow Empty Commit", options.allow_empty, CommitOption::AllowEmpty),
-        ]
+        ];
+        if self.is_assisted() {
+            entries.remove(0);
+        }
+        entries
     }
 
     /// The footer's co-authors and options buttons.
@@ -592,6 +615,9 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        if self.is_assisted() {
+            return self.commit_assisted(cx);
+        }
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
         let amend = self.changes.amending.is_some();
@@ -601,16 +627,7 @@ impl MainWindow {
         let Some(runtime) = self.runtime.clone() else { return };
         let description = self.changes.description.read(cx).text().trim_end().to_string();
         let message = if description.trim().is_empty() { summary } else { format!("{summary}\n\n{description}") };
-        let files: Vec<FileToCommit> = included
-            .into_iter()
-            .map(|file| {
-                let lines = match self.changes.inclusion(&file.path) {
-                    Inclusion::Lines(diff, selection) => Some(((**diff).clone(), selection.clone())),
-                    _ => None,
-                };
-                FileToCommit { file, lines }
-            })
-            .collect();
+        let files = self.files_to_commit();
         let path = self.path.clone();
         if amend {
             self.begin_rewrite();
@@ -917,11 +934,41 @@ impl MainWindow {
         let is_split = t.definition.is_frost();
         // The author sits in the footer, or by the summary without one.
         let author = self.avatar(&author_name, &author_email, COMPOSER_AVATAR);
-        let sparkle = self.sparkle(cx);
+        // In Assisted the model writes every message.
+        let assisted = self.is_assisted();
+        let sparkle = if assisted { None } else { self.sparkle(cx) };
         // A merge's commit takes no options.
         let has_footer = self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none());
         let buttons = if has_footer { self.footer_buttons(cx) } else { Vec::new() };
         let (beside, footer) = if has_footer { (None, Some(author)) } else { (Some(author), None) };
+        let message = if assisted {
+            self.assisted_card_content(cx)
+        } else {
+            let fields = div()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(INSET_SMALL))
+                        .px(px(NOTE_CARD_PADDING))
+                        .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
+                        .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
+                        .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
+                        .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
+                            row.child(
+                                div()
+                                    .id("summary-length")
+                                    .flex_shrink_0()
+                                    .child(icon(Icon::Hint, 15., t.col(t.definition.text2)))
+                                    .tooltip(crate::tooltip::tooltip(&t, "Great commit summaries are under 50 characters. Put more detail in the description.")),
+                            )
+                        })
+                        .children(beside),
+                )
+                .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
+                .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING))).child(self.changes.description.clone()));
+            self.sized_message_fields(fields, cx)
+        };
         let card = div()
             .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
             .bg(t.col(t.definition.background))
@@ -929,28 +976,7 @@ impl MainWindow {
             .border_color(t.col(t.definition.raised_ring))
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(INSET_SMALL))
-                    .px(px(NOTE_CARD_PADDING))
-                    .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
-                    .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
-                    .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
-                    .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
-                        row.child(
-                            div()
-                                .id("summary-length")
-                                .flex_shrink_0()
-                                .child(icon(Icon::Hint, 15., t.col(t.definition.text2)))
-                                .tooltip(crate::tooltip::tooltip(&t, "Great commit summaries are under 50 characters. Put more detail in the description.")),
-                        )
-                    })
-                    .children(beside),
-            )
-            .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
-            .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING))).child(self.changes.description.clone()))
+            .child(message)
             .children(self.co_authors_row(cx).map(|row| {
                 div()
                     .px(px(NOTE_CARD_PADDING))
@@ -979,8 +1005,13 @@ impl MainWindow {
             && (!summary.is_empty() || placeholder.is_some())
             && !self.changes.committing
             && !self.ai.is_generating();
-        let pushes = self.pushes_after_commit();
-        let lead = if amending {
+        let pushes = self.pushes_after_commit() && !assisted;
+        let blocked = if assisted { self.assisted_disabled_reason(included.len()) } else { None };
+        let enabled = if assisted { blocked.is_none() && !self.changes.committing && self.busy.is_none() } else { enabled };
+        let (assisted_lead, trail) = if assisted { self.assisted_button(included.len()) } else { Default::default() };
+        let lead = if assisted {
+            assisted_lead
+        } else if amending {
             if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
         } else if self.ai.is_generating() {
             "Generating Commit Details".to_string()
@@ -994,7 +1025,9 @@ impl MainWindow {
                 n => format!("{verb} {n} Files"),
             }
         };
-        let help = if enabled || self.changes.committing || self.ai.is_generating() {
+        let help = if assisted {
+            blocked
+        } else if enabled || self.changes.committing || self.ai.is_generating() {
             None
         } else if summary.is_empty() && placeholder.is_none() {
             Some("Enter a summary to commit")
@@ -1003,7 +1036,7 @@ impl MainWindow {
         } else {
             Some("Select one or more files to commit")
         };
-        let hides_branch = amending || pushes || self.ai.is_generating();
+        let hides_branch = amending || pushes || self.ai.is_generating() || (assisted && self.changes.committing);
         let caption = (pushes && (!included.is_empty() || self.changes.options.allow_empty)).then(|| self.push_caption(included.len())).flatten();
         let mut column = div()
             .flex_shrink_0()
@@ -1014,12 +1047,13 @@ impl MainWindow {
             .pb(px(COMPOSER_PADDING))
             .pt(px(if is_split { 12. } else { 8. }))
             .when(is_split, |c| c.border_t_1().border_color(t.col(t.definition.line)))
+            .children(self.commit_mode_switch(cx))
             .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
-            .children(self.generation_failure(cx))
+            .children(if assisted { None } else { self.generation_failure(cx) })
             // The panel over the place has a merge's Commit Merge.
             .children((!merging).then(|| {
-                self.pillow(lead, if hides_branch { None } else { branch }, self.changes.committing || self.ai.is_generating(), enabled)
+                self.pillow(lead, if hides_branch { None } else { branch }, trail, self.changes.committing || self.ai.is_generating(), enabled)
                     .id("commit")
                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
                     .when_some(help, |b, help| b.tooltip(crate::tooltip::tooltip(&t, help)))
@@ -1055,7 +1089,8 @@ impl MainWindow {
 
     /// The Commit pillow: 44 high in the prominent fill on a lip a shade
     /// deeper, "Commit 3 Files to" and the branch's pill, and the shortcut.
-    pub(crate) fn pillow(&self, lead: String, branch: Option<String>, working: bool, enabled: bool) -> Div {
+    /// `trail` goes after the branch: "with AI".
+    fn pillow(&self, lead: String, branch: Option<String>, trail: &'static str, working: bool, enabled: bool) -> Div {
         let t = self.theme;
         let d = &t.definition;
         let fill = t.c(d.palette.prominent);
@@ -1080,19 +1115,25 @@ impl MainWindow {
                     .child(div().min_w_0().truncate().child(branch)),
             );
         }
+        let label = label.when(!trail.is_empty(), |l| l.child(div().flex_shrink_0().child(trail)));
         let shortcut = || sans(div().flex_shrink_0(), &t, 10.0, 500).text_color(text.opacity(0.7));
         let radius = if is_capsule { CAPSULE_HEIGHT / 2. } else { PILLOW_RADIUS };
+        let height = if is_capsule { CAPSULE_HEIGHT } else { PILLOW_HEIGHT };
+        let spinner = working.then(|| self.spinner_in(14., text));
         let face = div()
-            .h(px(if is_capsule { CAPSULE_HEIGHT } else { PILLOW_HEIGHT }))
+            .h(px(height))
+            .overflow_hidden()
             .px(px(PILLOW_PADDING))
             .rounded(px(radius))
             .bg(hsla(fill))
+            // The shortcut leaves the title its room: where both don't fit
+            // it wraps, out of sight.
             .flex()
-            .items_center()
-            .gap(px(INSET_SMALL))
+            .flex_wrap()
+            .gap_x(px(INSET_SMALL))
             .text_color(text)
-            .child(div().flex_1().min_w_0().overflow_hidden().flex().justify_center().child(label))
-            .child(shortcut().child("Ctrl+↩"));
+            .child(div().h(px(height)).flex_auto().min_w_0().overflow_hidden().flex().items_center().justify_center().gap(px(INSET_SMALL)).children(spinner).child(label))
+            .children((!working).then(|| shortcut().h(px(height)).flex().items_center().child("Ctrl+↩")));
         let face = sans(face, &t, 13.0, d.prominent_button_weight);
         let lip_height = d.control_lip * 1.5;
         let pillow = div()

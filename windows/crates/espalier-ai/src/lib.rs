@@ -2,6 +2,7 @@
 //! their keys, what may be sent to them, and writing commit messages and
 //! resolving conflicts.
 
+mod assisted_commit;
 mod commit_message;
 mod conflict_chunks;
 mod conflict_context;
@@ -12,6 +13,7 @@ mod providers;
 mod settings;
 mod wire;
 
+pub use assisted_commit::{plan_commits, ChangeUnit, CommitGroup, PlanAnswer, PlanningMode};
 pub use commit_message::{generate_commit_message, repository_instructions, CommitMessage, Instructions, INSTRUCTIONS_PATHS};
 pub use conflict_context::{pull_request_numbers, ConflictCommit, ConflictContents, ConflictContext, ConflictFile, ConflictPullRequest, ConflictSide, MAX_FILE_SIZE};
 pub use conflict_resolution::{resolve_conflicts, ConflictOutcome, FileResolution, Reference, Resolution, Summary};

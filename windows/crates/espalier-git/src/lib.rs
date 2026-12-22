@@ -1,6 +1,7 @@
 //! Espalier's git layer for Windows: runs the bundled git (dugite-native)
 //! and parses its output. Ported from the Mac app's GitKit.
 
+mod assisted;
 mod branch_edits;
 pub mod branching;
 pub mod changes;
@@ -23,6 +24,7 @@ pub mod working;
 mod worktrees;
 
 pub use pull_request_form::{branches_on_remote, pull_request_seed, PullRequestSeed};
+pub use assisted::{AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, AssistedUnit, PlannedCommit, ValidPlan};
 pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, GlobalSettings};
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};

@@ -252,7 +252,7 @@ pub(crate) fn hunks(diff: &FileDiff) -> Vec<(usize, &[DiffLine])> {
 }
 
 /// The old side's first line in a `@@ -a[,b] +c[,d] @@` header.
-fn hunk_old_start(header: &str) -> i64 {
+pub(crate) fn hunk_old_start(header: &str) -> i64 {
     header
         .strip_prefix("@@ -")
         .and_then(|rest| rest.split([',', ' ']).next())
@@ -400,7 +400,7 @@ pub struct CommitOptions {
 }
 
 /// `message` with `trailers` at its end, as git writes them (mergeTrailers).
-fn with_trailers(runtime: &GitRuntime, path: &Path, message: &str, trailers: &[(String, String)], base: &ExecOptions) -> Result<String, GitError> {
+pub(crate) fn with_trailers(runtime: &GitRuntime, path: &Path, message: &str, trailers: &[(String, String)], base: &ExecOptions) -> Result<String, GitError> {
     if trailers.is_empty() {
         return Ok(message.to_string());
     }

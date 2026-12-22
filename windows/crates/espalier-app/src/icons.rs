@@ -91,6 +91,7 @@ icons! {
     StatusClean => "circle-check", "checkmark.circle.fill";
     StatusWarning => "triangle-exclamation-point", "exclamationmark.triangle.fill";
     StatusInvalid => "circle-x", "xmark.circle.fill";
+    Alert => "circle-exclamation-point", "exclamationmark.circle.fill";
     StatusUnknown => "circle-question-mark", "questionmark.circle.fill";
     OpenExternally => "external-link", "arrow.up.forward.app";
     // Get Started and the repository popover.

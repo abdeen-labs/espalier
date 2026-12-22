@@ -155,6 +155,7 @@ impl MainWindow {
         } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
         } else {
             self.cancel_generation(cx);
+            self.cancel_assisted();
         }
         cx.notify();
     }
@@ -166,6 +167,11 @@ pub(crate) fn popover_left() -> f32 {
 }
 
 impl MainWindow {
+    /// The operation the toolbar shows. The composer shows a commit.
+    fn toolbar_operation(&self) -> Option<&String> {
+        self.busy.as_ref().filter(|_| !self.changes.committing)
+    }
+
     pub fn new(runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = crate::store::Store::load();
         let system_appearance = crate::preferences::appearance_of(window.appearance());
@@ -786,8 +792,8 @@ impl MainWindow {
                 .when(!is_prominent && !t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                 .text_color(t.col(text))
                 .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
-                .when(!enabled && self.busy.is_none(), |b| b.opacity(0.45))
-                .child(if self.busy.is_some() {
+                .when(!enabled && self.toolbar_operation().is_none(), |b| b.opacity(0.45))
+                .child(if self.toolbar_operation().is_some() {
                     use gpui::AnimationExt;
                     let turn = gpui::Animation::new(std::time::Duration::from_millis(900)).repeat();
                     icon(Icon::Busy, 15., t.col(text))
@@ -807,7 +813,7 @@ impl MainWindow {
             };
             // "Fetched 2 minutes ago", beside a button about commits.
             let is_about_commits = matches!(action, Some(SyncAction::Push { .. } | SyncAction::ForcePush { .. } | SyncAction::Pull { .. } | SyncAction::Fetch { .. }));
-            let fetched = snapshot.filter(|_| is_about_commits && self.busy.is_none()).and_then(|s| last_fetched(&s.git_dir)).map(|seconds| {
+            let fetched = snapshot.filter(|_| is_about_commits && self.toolbar_operation().is_none()).and_then(|s| last_fetched(&s.git_dir)).map(|seconds| {
                 sans(div().flex_shrink_0(), t, 11., 400).mr(px(10.)).text_color(t.col(t.definition.text3)).child(format!("Fetched {}", crate::formatting::relative_time(seconds)))
             });
             // Pull leads with what it brings in.
@@ -819,7 +825,7 @@ impl MainWindow {
                 push = push.child(count_pill(format!("{arrow}{count}")));
             }
             // The split button's other half: a hairline, and its menu.
-            if self.busy.is_none() && !self.sync_menu().is_empty() {
+            if self.toolbar_operation().is_none() && !self.sync_menu().is_empty() {
                 let text = t.col(text);
                 push = push.pr(px(12.)).child(div().w(px(1.)).h(px(16.)).bg(text.opacity(0.3))).child(
                     div()

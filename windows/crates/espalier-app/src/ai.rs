@@ -8,12 +8,11 @@ use std::sync::Arc;
 use espalier_ai::{
     generate_commit_message, repository_instructions, AiSettings, CommitMessage, Disclosure, Feature, HttpTransport, RetryPolicy, Status, Transport,
 };
-use espalier_git::{files_diff_text, ExecOptions, FileToCommit};
+use espalier_git::{files_diff_text, ExecOptions};
 use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Pixels, Point, Window};
 
 use crate::branches::{Question, Sheet, SHEET_STANDARD_WIDTH};
-use crate::changes::Inclusion;
 use crate::discarding::Confirmed;
 use crate::icons::{icon, Icon};
 use crate::style::{card_shadow, hsla, sans, ThemeExt};
@@ -46,6 +45,7 @@ pub struct AiState {
     popover: Option<(Point<Pixels>, SparklePopover, Feature)>,
     /// Where the sparkle was last clicked.
     clicked: Option<Point<Pixels>>,
+    pub(crate) assisted: crate::assisted::Assisted,
 }
 
 /// Answers from a file, for looking at debug builds without a provider.
@@ -54,10 +54,18 @@ struct CannedTransport(std::path::PathBuf);
 
 #[cfg(debug_assertions)]
 impl Transport for CannedTransport {
-    fn send(&self, _: &espalier_ai::WireRequest, _: std::time::Duration) -> Result<espalier_ai::WireResponse, espalier_ai::TransportError> {
+    fn send(&self, request: &espalier_ai::WireRequest, _: std::time::Duration) -> Result<espalier_ai::WireResponse, espalier_ai::TransportError> {
         std::thread::sleep(std::time::Duration::from_secs(3));
         let status = std::fs::read_to_string(self.0.join("status.txt")).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(200);
-        let body = std::fs::read(self.0.join("answer.json")).map_err(|_| espalier_ai::TransportError::Unreachable)?;
+        let mut body = std::fs::read_to_string(self.0.join("answer.json")).map_err(|_| espalier_ai::TransportError::Unreachable)?;
+        // A plan names the request's snapshot and changes: SNAPSHOT, and
+        // UNIT0, UNIT1, and so on.
+        let asked = String::from_utf8_lossy(&request.body).replace('\\', "");
+        let ids = |key: &str| asked.split(&format!("\"{key}\":\"")).skip(1).filter_map(|s| s.split('"').next()).map(String::from).collect::<Vec<_>>();
+        for (name, id) in ids("snapshotId").pop().into_iter().map(|id| ("SNAPSHOT".to_string(), id)).chain(ids("id").into_iter().enumerate().map(|(n, id)| (format!("UNIT{n}"), id))) {
+            body = body.replace(&name, &id);
+        }
+        let body = body.into_bytes();
         Ok(espalier_ai::WireResponse { status, headers: Vec::new(), body })
     }
 }
@@ -65,7 +73,7 @@ impl Transport for CannedTransport {
 impl AiState {
     pub fn load() -> Self {
         let (settings, transport) = Self::sources();
-        Self { settings, transport, run: None, generated: None, failure: None, popover: None, clicked: None }
+        Self { settings, transport, run: None, generated: None, failure: None, popover: None, clicked: None, assisted: Default::default() }
     }
 
     fn sources() -> (AiSettings, Arc<dyn Transport>) {
@@ -104,6 +112,7 @@ impl MainWindow {
             && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
             && self.busy.is_none()
             && !self.changes.committing
+            && !self.is_assisted()
             && self.has_changes_to_describe()
     }
 
@@ -160,6 +169,7 @@ impl MainWindow {
     pub(crate) fn agree_to_send(&mut self, disclosure: Disclosure, feature: Feature, cx: &mut Context<Self>) {
         match self.ai.settings.agree(&disclosure) {
             Ok(()) if feature == Feature::ConflictResolution => self.start_ai_conflicts(None, cx),
+            Ok(()) if self.is_assisted() => self.commit_assisted(cx),
             Ok(()) => self.start_generation(cx),
             Err(message) if feature == Feature::ConflictResolution => self.ai_conflicts.start_error = Some(message),
             Err(message) => self.ai.failure = Some(Failure { message, is_fixed_in_settings: false }),
@@ -177,18 +187,7 @@ impl MainWindow {
                 return;
             }
         };
-        let files: Vec<FileToCommit> = self
-            .changed_files()
-            .into_iter()
-            .filter(|f| self.changes.check(&f.path) != crate::changes::Check::Off)
-            .map(|file| {
-                let lines = match self.changes.inclusion(&file.path) {
-                    Inclusion::Lines(diff, selection) => Some(((**diff).clone(), selection.clone())),
-                    _ => None,
-                };
-                FileToCommit { file, lines }
-            })
-            .collect();
+        let files = self.files_to_commit();
         let (path, transport) = (self.path.clone(), self.ai.transport.clone());
         let amending = self.changes.amending.clone();
         let tip = self.current_tip();
@@ -256,6 +255,7 @@ impl MainWindow {
     /// AI was turned off.
     pub(crate) fn reset_generation(&mut self, cx: &mut Context<Self>) {
         self.cancel_generation(cx);
+        self.reset_assisted();
         self.ai.failure = None;
         self.ai.popover = None;
         self.ai.generated = None;
@@ -428,6 +428,8 @@ impl MainWindow {
                                 match this.ai.settings.choose_model(feature, ix) {
                                     Ok(()) if is_conflict => this.start_ai_conflicts(Some(at), cx),
                                     Err(message) if is_conflict => this.ai_conflicts.start_error = Some(message),
+                                    // The card says it's ready.
+                                    Ok(()) if this.is_assisted() => {}
                                     Ok(()) => this.generate_unless_unsure(false, cx),
                                     Err(message) => this.ai.failure = Some(Failure { message, is_fixed_in_settings: false }),
                                 }

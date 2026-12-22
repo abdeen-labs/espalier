@@ -20,6 +20,9 @@ pub struct RepositoryRecord {
     /// Pushes after each commit made here.
     #[serde(default)]
     pub pushes_after_committing: bool,
+    /// Commits with AI: the composer is in Assisted.
+    #[serde(default)]
+    pub commits_with_ai: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

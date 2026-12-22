@@ -132,6 +132,26 @@ impl GitOutput {
 }
 
 impl GitRuntime {
+    /// Git with its environment, ready to start.
+    pub(crate) fn command(&self, args: &[&str], cwd: &Path, options: &ExecOptions) -> Command {
+        let mut command = Command::new(self.git_executable());
+        command.args(args).current_dir(cwd);
+        for (key, value) in self.environment(&options.env) {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            // No console window flashes up for each run.
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command
+    }
+
     /// Runs git like `git`, handing each line of its standard error to
     /// `on_line` as it's written: progress lines end in a carriage return,
     /// so each update is a line of its own.
@@ -144,19 +164,8 @@ impl GitRuntime {
         on_line: &mut dyn FnMut(&str),
     ) -> Result<GitOutput, GitError> {
         use std::io::Read;
-        let mut command = Command::new(self.git_executable());
-        command.args(args).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        for (key, value) in self.environment(&options.env) {
-            match value {
-                Some(value) => command.env(key, value),
-                None => command.env_remove(key),
-            };
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        let mut command = self.command(args, cwd, options);
+        command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
         let reader = std::thread::spawn(move || {
@@ -203,27 +212,11 @@ impl GitRuntime {
     /// Runs git with `args` in `cwd`, failing when its exit code isn't one
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
-        let mut command = Command::new(self.git_executable());
+        let mut command = self.command(args, cwd, options);
         command
-            .args(args)
-            .current_dir(cwd)
             .stdin(if options.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        for (key, value) in self.environment(&options.env) {
-            match value {
-                Some(value) => command.env(key, value),
-                None => command.env_remove(key),
-            };
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // No console window flashes up for each run.
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
-
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
         if let Some(input) = &options.stdin {
             let mut stdin = child.stdin.take().expect("stdin is piped");

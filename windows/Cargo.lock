@@ -1083,6 +1083,7 @@ dependencies = [
  "pulldown-cmark",
  "serde",
  "serde_json",
+ "tempfile",
  "unicode-segmentation",
  "windows-registry",
  "winresource",

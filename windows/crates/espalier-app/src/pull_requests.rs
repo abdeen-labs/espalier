@@ -202,9 +202,13 @@ impl MainWindow {
     }
 
     pub(crate) fn spinner(&self, size: f32) -> AnyElement {
+        self.spinner_in(size, self.theme.col(self.theme.definition.text3))
+    }
+
+    pub(crate) fn spinner_in(&self, size: f32, color: gpui::Hsla) -> AnyElement {
         use gpui::AnimationExt;
         let turn = gpui::Animation::new(std::time::Duration::from_millis(900)).repeat();
-        icon(Icon::Busy, size, self.theme.col(self.theme.definition.text3))
+        icon(Icon::Busy, size, color)
             .with_animation("github-spinner", turn, |svg, at| svg.with_transformation(gpui::Transformation::rotate(gpui::percentage(at))))
             .into_any_element()
     }

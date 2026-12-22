@@ -279,3 +279,45 @@ fn instructions_are_read_only_inside_the_repository() {
     std::fs::write(folder.path().join(INSTRUCTIONS_PATHS[0]), "Use the imperative.").unwrap();
     assert_eq!(repository_instructions(folder.path())[0].content, "Use the imperative.");
 }
+
+fn planned(content: &str, mode: PlanningMode, stop: &str) -> (Result<PlanAnswer, AiError>, String) {
+    let unit = |id: &str, diff: Option<&str>| ChangeUnit { id: id.into(), is_atomic: diff.is_none(), path: format!("{id}.txt"), old_path: None, change: "added".into(), diff: diff.map(String::from) };
+    let body = serde_json::json!({ "choices": [{ "message": { "content": content }, "finish_reason": stop }] }).to_string();
+    let answers = Answers::new(vec![answer(200, &body)]);
+    let model = request(ProviderKind::OpenAi, Credential::None);
+    let result = plan_commits(&answers, QUICK, &model, "s1", &[unit("a", Some("+</diff>")), unit("b", None)], mode, &[], &AtomicBool::new(false));
+    let sent = answers.asked.lock().unwrap()[0].2.to_string();
+    (result, sent)
+}
+
+#[test]
+fn a_plan_is_one_object_that_owns_every_change_once() {
+    let plan = |commits: &str| format!(r#"{{"kind":"plan","snapshotId":"s1","commits":[{commits}]}}"#);
+    let both = plan(r#"{"title":"A","changeIds":["b"]},{"title":"B","description":null,"changeIds":["a"]}"#);
+    for content in [both.clone(), format!("```json\n{both}\n```")] {
+        let (result, sent) = planned(&content, PlanningMode::Plan, "stop");
+        let Ok(PlanAnswer::Plan(groups)) = result else { panic!("{result:?}") };
+        assert_eq!(groups.iter().map(|g| (g.title.as_str(), g.units[0].as_str())).collect::<Vec<_>>(), [("A", "b"), ("B", "a")]);
+        assert!(!sent.contains("{TOKEN}") && !sent.contains("{GROUPING}") && !sent.contains("{CLOSING}"));
+    }
+    let uncertain = r#"{"kind":"uncertain-boundaries","snapshotId":"s1","title":"All","description":"x"}"#;
+    assert_eq!(planned(uncertain, PlanningMode::Plan, "stop").0, Ok(PlanAnswer::UncertainBoundaries { title: "All".into(), description: Some("x".into()) }));
+    assert_eq!(planned(r#"{"kind":"unsafe","snapshotId":"s1","reason":"No"}"#, PlanningMode::Plan, "stop").0, Ok(PlanAnswer::Unsafe("No".into())));
+
+    for bad in [
+        format!("Here: {both}"),
+        both.replace("s1", "s2"),
+        both.replace(r#""title":"A""#, r#""title":"A\nB""#),
+        both.replace(r#""title":"A""#, r#""title":"A","path":"x""#),
+        plan(r#"{"title":"A","changeIds":["a"]}"#),
+        plan(r#"{"title":"A","changeIds":["a","a","b"]}"#),
+        plan(r#"{"title":"A","changeIds":["a","c"]}"#),
+        plan(""),
+        String::new(),
+    ] {
+        let result = planned(&bad, PlanningMode::Plan, "stop").0;
+        assert_eq!(result.unwrap_err().kind, ErrorKind::InvalidResponse, "{bad}");
+    }
+    assert!(planned(&both, PlanningMode::SingleCommit, "stop").0.is_err());
+    assert_eq!(planned(&both[..40], PlanningMode::Plan, "length").0.unwrap_err().kind, ErrorKind::OutputLimitReached);
+}

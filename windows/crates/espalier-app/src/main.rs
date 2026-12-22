@@ -6,6 +6,7 @@
 #![windows_subsystem = "windows"]
 
 mod ai;
+mod assisted;
 mod ai_conflicts;
 mod branch_list;
 mod branch_place;
