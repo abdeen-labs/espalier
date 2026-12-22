@@ -292,7 +292,7 @@ impl AiSettings {
             azure_api_version: provider.azure_api_version.clone(),
             credential,
             effort: model.reasoning_effort,
-            timeout: Duration::from_secs_f64(provider.request_timeout_seconds.unwrap_or(60.).min(31_536_000.)),
+            timeout: Duration::from_secs_f64(provider.request_timeout_seconds.unwrap_or(if feature == Feature::ConflictResolution { 600. } else { 60. }).min(31_536_000.)),
         }))
     }
 }

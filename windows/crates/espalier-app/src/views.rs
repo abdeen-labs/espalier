@@ -87,6 +87,9 @@ pub struct MainWindow {
     pub(crate) changes: ChangesState,
     /// A field to focus at the next draw.
     pub(crate) pending_focus: Option<FocusHandle>,
+    /// A sheet without a field holds the keys here; what had them before.
+    pub(crate) sheet_focus: gpui::FocusHandle,
+    pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
     pub(crate) refresh: crate::refreshing::RefreshState,
@@ -212,6 +215,8 @@ impl MainWindow {
             place: Place::History,
             changes,
             pending_focus: None,
+            sheet_focus: cx.focus_handle(),
+            focus_before_sheet: None,
             is_glass: false,
             refresh: Default::default(),
             upkeep: None,
@@ -329,6 +334,7 @@ impl Render for MainWindow {
         if let Some(handle) = self.pending_focus.take() {
             window.focus(&handle, cx);
         }
+        self.hold_sheet_focus(window, cx);
         if let Some(message) = self.pending_message.take() {
             self.set_message(&message, cx);
         }

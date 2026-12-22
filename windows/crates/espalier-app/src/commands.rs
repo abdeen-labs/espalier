@@ -190,6 +190,11 @@ struct RunCommand(usize, usize);
 #[action(namespace = espalier, no_json)]
 struct CloseFront;
 
+/// Presses the default button of the sheet in front.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = espalier, no_json)]
+pub(crate) struct ConfirmFront;
+
 /// "ctrl-shift-n" as Windows writes it: "Ctrl+Shift+N".
 pub fn shortcut_label(key: &str) -> String {
     // A shortcut on the minus key ends in one of its own.
@@ -281,6 +286,7 @@ impl MainWindow {
             }
         }
         bindings.push(KeyBinding::new("escape", CloseFront, None));
+        bindings.push(KeyBinding::new("enter", ConfirmFront, Some("Sheet")));
         cx.bind_keys(bindings);
         let (this, handle) = (cx.entity().downgrade(), window.window_handle());
         // Escape closes what's in front in this window.

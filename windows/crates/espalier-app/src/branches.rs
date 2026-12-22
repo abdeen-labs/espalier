@@ -340,6 +340,25 @@ impl MainWindow {
         }
     }
 
+    /// Keeps the keys with a sheet that has no field of its own, and gives
+    /// them back to what had them once it closes.
+    pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.sheet {
+            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::AiConsent(_) | Sheet::CherryPick { .. }) => {
+                if self.focus_before_sheet.is_none() {
+                    self.focus_before_sheet = Some(window.focused(cx));
+                    window.focus(&self.sheet_focus, cx);
+                }
+            }
+            Some(_) => {}
+            None => {
+                if let Some(Some(handle)) = self.focus_before_sheet.take() {
+                    window.focus(&handle, cx);
+                }
+            }
+        }
+    }
+
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
         let is_model = match &mut self.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
@@ -906,6 +925,9 @@ impl MainWindow {
         Some(
             div()
                 .id("scrim")
+                .key_context("Sheet")
+                .track_focus(&self.sheet_focus)
+                .on_action(cx.listener(|this, _: &crate::commands::ConfirmFront, _, cx| this.confirm_sheet(cx)))
                 .absolute()
                 .inset_0()
                 .flex()

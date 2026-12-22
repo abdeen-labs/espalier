@@ -57,6 +57,12 @@ impl AiError {
         Self { kind, message: message.into() }
     }
 
+    /// Whether every other request would fail the same way.
+    pub(crate) fn affects_all_requests(&self) -> bool {
+        use ErrorKind::*;
+        matches!(self.kind, Authentication | PermissionDenied | NotFound | Billing | QuotaExceeded | RateLimited | Network | InvalidConfiguration)
+    }
+
     /// Whether the provider's settings are at fault.
     pub fn is_fixed_in_settings(&self) -> bool {
         matches!(self.kind, ErrorKind::Authentication | ErrorKind::PermissionDenied | ErrorKind::NotFound | ErrorKind::InvalidConfiguration)

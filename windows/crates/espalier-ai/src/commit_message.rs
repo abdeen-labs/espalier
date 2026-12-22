@@ -92,9 +92,7 @@ pub fn generate_commit_message(
     cancelled: &AtomicBool,
 ) -> Result<CommitMessage, AiError> {
     // A tag the diff can't have guessed, so nothing in it can close it.
-    let mut token = [0u8; 8];
-    getrandom::fill(&mut token).map_err(|_| AiError::from(ErrorKind::Server))?;
-    let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
+    let token = random_token()?;
     let prompt = Prompt {
         system: format!("{}{SYSTEM_PROMPT}", instructions_prompt(instructions, &token)),
         user: format!("<diff-{token}>\n{}\n</diff-{token}>", limited(diff, MAX_DIFF_SIZE)),
@@ -110,7 +108,7 @@ pub fn generate_commit_message(
     parsed(&reply.content).map_err(|problem| if reply.reached_output_limit() { ErrorKind::OutputLimitReached.into() } else { problem })
 }
 
-fn instructions_prompt(instructions: &[Instructions], token: &str) -> String {
+pub(crate) fn instructions_prompt(instructions: &[Instructions], token: &str) -> String {
     let blocks: Vec<String> = instructions
         .iter()
         .filter(|i| !i.content.trim().is_empty())
@@ -137,6 +135,12 @@ fn shortened(content: &str) -> String {
     }
 }
 
+pub(crate) fn random_token() -> Result<String, AiError> {
+    let mut token = [0u8; 8];
+    getrandom::fill(&mut token).map_err(|_| AiError::from(ErrorKind::Server))?;
+    Ok(token.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 /// The message in the model's answer: a JSON object, maybe in a code fence.
 fn parsed(content: &str) -> Result<CommitMessage, AiError> {
     let invalid = |text: &str| AiError::new(ErrorKind::InvalidResponse, text);
@@ -156,7 +160,7 @@ fn parsed(content: &str) -> Result<CommitMessage, AiError> {
 
 /// The first JSON of: the first code fence, that fence up to the last
 /// closing one (the JSON may hold fences), and the whole answer.
-fn json_in(content: &str) -> Option<Value> {
+pub(crate) fn json_in(content: &str) -> Option<Value> {
     let fence = content.find("```json").map(|at| at + 7).or_else(|| content.find("```").map(|at| at + 3)).map(|at| &content[at..]);
     let candidates = [
         fence.and_then(|f| f.find("```").map(|end| &f[..end])),

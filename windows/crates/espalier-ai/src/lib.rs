@@ -1,7 +1,11 @@
 //! AI features with the user's own providers (AIKit): the providers and
-//! their keys, what may be sent to them, and writing commit messages.
+//! their keys, what may be sent to them, and writing commit messages and
+//! resolving conflicts.
 
 mod commit_message;
+mod conflict_chunks;
+mod conflict_context;
+mod conflict_resolution;
 mod errors;
 mod http;
 mod providers;
@@ -9,6 +13,8 @@ mod settings;
 mod wire;
 
 pub use commit_message::{generate_commit_message, repository_instructions, CommitMessage, Instructions, INSTRUCTIONS_PATHS};
+pub use conflict_context::{ConflictCommit, ConflictContents, ConflictContext, ConflictFile, ConflictPullRequest, ConflictSide, MAX_FILE_SIZE};
+pub use conflict_resolution::{resolve_conflicts, ConflictOutcome, FileResolution, Reference, Resolution, Summary};
 pub use errors::{AiError, ErrorKind};
 pub use http::{HttpTransport, RetryPolicy, Transport, TransportError, WireRequest, WireResponse};
 pub use providers::{
