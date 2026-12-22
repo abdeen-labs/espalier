@@ -352,3 +352,25 @@ fn the_fingerprint_follows_the_changed_files_alone() {
     let all = [changed, again, staged, deleted];
     assert_eq!(all.iter().collect::<std::collections::HashSet<_>>().len(), 4);
 }
+
+#[test]
+fn tells_where_branches_are_pushed_and_which_are_gone() {
+    let env = Env::new();
+    let origin = Repo::new(&env);
+    for branch in ["tides", "tides-old", "team/x"] {
+        origin.git(&["branch", branch]);
+    }
+    let repo = Repo::clone_of(&env, origin.path());
+    repo.git(&["branch", "mine", "origin/tides"]);
+    repo.git(&["branch", "old", "origin/tides-old"]);
+    repo.git(&["branch", "team/x", "origin/team/x"]);
+    repo.git(&["branch", "local", "--track", "main"]);
+    repo.git(&["branch", "alone", "--no-track"]);
+    origin.git(&["branch", "-D", "tides-old"]);
+    repo.git(&["fetch", "--prune"]);
+    // "team" is a folder of branches, not one.
+    let mut found = espalier_git::branch_upstreams(&env.rt, repo.path(), &["mine", "old", "team", "local", "alone", "missing"], &env.opts).unwrap();
+    found.sort_by(|a, b| a.branch.cmp(&b.branch));
+    let found: Vec<_> = found.iter().map(|u| (u.branch.as_str(), u.remote.as_str(), u.remote_branch.as_str(), u.is_gone)).collect();
+    assert_eq!(found, [("mine", "origin", "tides", false), ("old", "origin", "tides-old", true)]);
+}

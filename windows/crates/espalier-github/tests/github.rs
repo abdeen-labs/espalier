@@ -16,7 +16,7 @@ impl Mock {
     fn answering(answers: &[(u16, &str)]) -> Self {
         let mock = Self::default();
         for (status, body) in answers {
-            mock.answers.lock().unwrap().push_back(Ok(Response { status: *status, link: None, body: body.as_bytes().to_vec() }));
+            mock.answers.lock().unwrap().push_back(Ok(Response { status: *status, body: body.as_bytes().to_vec(), ..Default::default() }));
         }
         mock
     }
@@ -213,7 +213,7 @@ fn loads_every_page_and_sends_the_token_only_to_its_server() {
     let mock = Mock::default();
     // The next page's link names another host; only its path is used.
     let link = r#"<https://evil.example/api/v3/repositories/1/pulls?page=2>; rel="next", <https://x/y>; rel="last""#;
-    let page = |body: String, link: Option<&str>| Ok(Response { status: 200, link: link.map(Into::into), body: body.into_bytes() });
+    let page = |body: String, link: Option<&str>| Ok(Response { status: 200, link: link.map(Into::into), body: body.into_bytes(), ..Default::default() });
     mock.answers.lock().unwrap().extend([page(format!("[{}]", pull(3)), Some(link)), page(format!("[{},{}]", pull(9), pull(3)), None)]);
     let api = Api { endpoint: "https://ghe.example.com/api/v3", token: "t", transport: &mock };
     let pulls = api.open_pull_requests("octo", "app").unwrap();
@@ -308,4 +308,52 @@ fn creating_a_pull_request_says_why_it_was_refused() {
     assert_eq!(refused(422, r#"{"message":"Validation Failed","errors":["Something else"]}"#), "Something else");
     assert_eq!(refused(404, "{}"), "GitHub can't find octo/harbor, or your account can't open pull requests in it.");
     assert_eq!(refused(200, "nonsense"), "GitHub's answer couldn't be read. The pull request may have been created.");
+}
+
+#[test]
+fn asks_about_the_branches_of_many_repositories_at_once() {
+    let mock = Mock::answering(&[(
+        200,
+        r#"{"data":{"r0":{"defaultBranchRef":{"name":"main"},
+            "b0":{"nodes":[{"number":7,"title":"Tides","updatedAt":"1970-01-01T00:01:00Z","reviewDecision":"CHANGES_REQUESTED","headRefName":"tides",
+                "headRepository":{"name":"harbor","owner":{"login":"octo"}},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"ERROR"}}}]}},
+                {"number":6,"title":"From a deleted fork","headRefName":"tides","headRepository":null,"commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}]},
+            "m0":{"nodes":[{"number":5,"headRefName":"tides","headRefOid":"abc","baseRefName":"main","mergedAt":"1970-01-01T00:02:00Z","headRepository":null},{"number":4,"headRefOid":""}]},
+            "p0":{"state":"MERGED"}},"r1":null},"errors":[{"type":"NOT_FOUND","message":"No"}]}"#,
+    )]);
+    let api = Api { endpoint: "https://ghe.example.com/api/v3", token: "tok", transport: &mock };
+    let queries = [
+        BranchesQuery { owner: "octo".into(), name: "harbor".into(), heads: vec!["tides\"){x}".into()], numbers: vec![5] },
+        BranchesQuery { owner: "octo".into(), name: "gone".into(), ..Default::default() },
+    ];
+    let answers = api.branch_pull_requests(&queries).unwrap();
+    let answer = answers[0].as_ref().unwrap();
+    assert!(answers[1].is_none());
+    assert_eq!(answer.default_branch.as_deref(), Some("main"));
+    let [first, second] = &answer.open[0][..] else { panic!() };
+    assert_eq!((first.number, first.updated, first.review, first.checks), (7, 60, Some(Review::ChangesRequested), Some(CheckState::Failure)));
+    assert_eq!((second.head.repository.as_ref(), second.review, second.checks), (None, None, None));
+    assert_eq!(answer.merged[0].iter().map(|m| (m.number, m.commit.as_str(), m.merged)).collect::<Vec<_>>(), [(5, "abc", Some(120))]);
+    assert_eq!(answer.states[&5], PullRequestState::Merged);
+    let (url, _, body, _) = &mock.asked.lock().unwrap()[0];
+    assert_eq!(url, "https://ghe.example.com/api/graphql");
+    // Names go as variables, never into the query.
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(body["variables"]["h0_0"], "tides\"){x}");
+    assert!(!body["query"].as_str().unwrap().contains("{x}"));
+}
+
+#[test]
+fn a_rate_limit_says_how_long_to_wait() {
+    let minute = Some(Duration::from_secs(60));
+    let mock = Mock::answering(&[(200, r#"{"errors":[{"type":"RATE_LIMITED","message":"Slow down"}]}"#), (403, r#"{"message":"No"}"#)]);
+    mock.answers.lock().unwrap().push_front(Ok(Response { status: 429, rate_limit_wait: minute, ..Default::default() }));
+    let api = Api { endpoint: DOT_COM_API, token: "tok", transport: &mock };
+    let query = [BranchesQuery { owner: "o".into(), name: "n".into(), ..Default::default() }];
+    assert_eq!(api.branch_pull_requests(&query), Err(ApiError::RateLimited(minute)));
+    assert_eq!(api.branch_pull_requests(&query), Err(ApiError::RateLimited(None)));
+    assert!(matches!(api.branch_pull_requests(&query), Err(ApiError::Status { status: 403, .. })));
+    let minutes = |failures, asked: Option<u64>| backoff(failures, asked.map(Duration::from_secs)).as_secs() / 60;
+    assert_eq!([minutes(1, None), minutes(2, None), minutes(3, None), minutes(40, None)], [2, 4, 8, 60]);
+    assert_eq!([minutes(1, Some(5)), minutes(1, Some(600)), minutes(1, Some(90_000))], [1, 10, 60]);
 }

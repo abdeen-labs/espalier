@@ -75,7 +75,7 @@ impl Transport for CannedTransport {
         let kind = if request.method == espalier_github::Method::Post { "post.json" } else { "json" };
         let body = std::fs::read(self.0.join(format!("{name}.{kind}"))).or_else(|_| std::fs::read(self.0.join(format!("{name}.json"))));
         let status = if body.is_ok() { 200 } else { 404 };
-        Ok(espalier_github::Response { status, link: None, body: body.unwrap_or_else(|_| b"{\"message\":\"Not Found\"}".to_vec()) })
+        Ok(espalier_github::Response { status, body: body.unwrap_or_else(|_| b"{\"message\":\"Not Found\"}".to_vec()), ..Default::default() })
     }
 }
 
@@ -227,6 +227,7 @@ impl MainWindow {
                             this.github.checks.retain(|n, _| pulls.iter().any(|p| p.number == *n));
                             this.github.pulls = Some(pulls);
                             this.reconcile_pull_request();
+                            this.compare_open_pull(cx);
                             numbers
                         }
                         Err(error) => {
@@ -528,7 +529,7 @@ impl MainWindow {
 }
 
 /// The page and account of a remote on GitHub; None for one elsewhere.
-fn link_of(url: &str, accounts: &[Account]) -> Option<Link> {
+pub(crate) fn link_of(url: &str, accounts: &[Account]) -> Option<Link> {
     let remote = parse_remote(url)?;
     // SSH over the HTTPS port has a host of its own.
     let host = if remote.hostname.eq_ignore_ascii_case("ssh.github.com") { "github.com".to_string() } else { remote.hostname.to_lowercase() };

@@ -1,6 +1,6 @@
 //! Requests and what the API answers.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -25,6 +25,9 @@ pub struct Response {
     pub status: u16,
     /// The `Link` header, which names the next page.
     pub link: Option<String>,
+    /// How long to wait before asking again, when the server says so or no
+    /// requests are left.
+    pub rate_limit_wait: Option<Duration>,
     pub body: Vec<u8>,
 }
 
@@ -92,10 +95,24 @@ impl Transport for HttpTransport {
         };
         let mut response = sent.map_err(failure)?;
         let link = response.headers().get("link").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let rate_limit_wait = rate_limit_wait(|name| response.headers().get(name)?.to_str().ok()?.trim().parse().ok(), SystemTime::now());
         let status = response.status().as_u16();
         let body = response.body_mut().with_config().limit(64 * 1024 * 1024).read_to_vec().map_err(failure)?;
-        Ok(Response { status, link, body })
+        Ok(Response { status, link, rate_limit_wait, body })
     }
+}
+
+/// The wait the headers ask for: `retry-after`, or until the limit resets
+/// once no requests are left.
+fn rate_limit_wait(header: impl Fn(&str) -> Option<u64>, now: SystemTime) -> Option<Duration> {
+    if let Some(seconds) = header("retry-after") {
+        return Some(Duration::from_secs(seconds));
+    }
+    if header("x-ratelimit-remaining")? != 0 {
+        return None;
+    }
+    let now = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    Some(Duration::from_secs(header("x-ratelimit-reset").unwrap_or(now).saturating_sub(now)))
 }
 
 fn failure(error: ureq::Error) -> TransportError {
@@ -112,6 +129,9 @@ pub enum ApiError {
     Transport(#[from] TransportError),
     #[error("{message}")]
     Status { status: u16, message: String },
+    /// The wait it asked for, when it named one.
+    #[error("GitHub's rate limit was reached. Try again later.")]
+    RateLimited(Option<Duration>),
     #[error("GitHub's response couldn't be read.")]
     Unreadable,
 }

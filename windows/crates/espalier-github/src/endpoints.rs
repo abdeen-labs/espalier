@@ -39,6 +39,12 @@ pub fn enterprise_api_url(address: &str) -> String {
     if is_ghe(address) { format!("https://api.{host}") } else { format!("https://{host}/api/v3") }
 }
 
+/// Where the server's GraphQL API is.
+pub(crate) fn graphql_url(endpoint: &str) -> String {
+    let endpoint = endpoint.trim_end_matches('/');
+    format!("{}/graphql", endpoint.strip_suffix("/v3").unwrap_or(endpoint))
+}
+
 /// The address of an endpoint's pages, with no slash at the end.
 pub fn html_url(endpoint: &str) -> String {
     if is_dot_com(endpoint) {

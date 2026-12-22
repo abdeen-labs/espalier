@@ -23,6 +23,37 @@ pub struct PullRequestHead {
     pub branch: String,
 }
 
+/// Where a branch is pushed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BranchUpstream {
+    pub branch: String,
+    pub remote: String,
+    pub remote_branch: String,
+    /// Whether the remote's branch is gone.
+    pub is_gone: bool,
+}
+
+/// The upstreams of the branches that have one on a remote.
+pub fn branch_upstreams(runtime: &GitRuntime, path: &Path, branches: &[&str], base: &ExecOptions) -> Result<Vec<BranchUpstream>, GitError> {
+    if branches.is_empty() {
+        return Ok(Vec::new());
+    }
+    let references: Vec<String> = branches.iter().map(|b| format!("refs/heads/{b}")).collect();
+    let mut args = vec!["for-each-ref", "--format=%(refname)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:track)"];
+    args.extend(references.iter().map(String::as_str));
+    let output = runtime.git(&args, path, "getBranchUpstreams", base)?.stdout_text();
+    let upstreams = output.lines().filter_map(|line| {
+        let mut fields = line.trim_end_matches('\r').split('\0');
+        // A pattern also matches the branches in a folder of its name.
+        let branch = fields.next()?.strip_prefix("refs/heads/").filter(|b| branches.contains(b))?;
+        let (remote, reference, track) = (fields.next()?, fields.next()?, fields.next()?);
+        // "." is this repository itself.
+        let remote_branch = reference.strip_prefix("refs/heads/").filter(|b| !b.is_empty() && !remote.is_empty() && remote != ".")?;
+        Some(BranchUpstream { branch: branch.into(), remote: remote.into(), remote_branch: remote_branch.into(), is_gone: track == "[gone]" })
+    });
+    Ok(upstreams.collect())
+}
+
 /// Each remote's name and URL.
 pub fn remote_urls(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<Vec<(String, String)>, GitError> {
     let mut options = base.clone();

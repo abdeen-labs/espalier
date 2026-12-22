@@ -526,6 +526,7 @@ impl MainWindow {
             }
         });
         self.work.tasks = vec![reading, ticking];
+        self.start_work_pulls(cx);
     }
 
     fn read_all(&mut self, fetches: bool, cx: &mut Context<Self>) {
@@ -593,13 +594,28 @@ impl MainWindow {
             paths.push(path);
         }
         self.work.known.insert(repository, Known { worktrees: paths, default_branch: read.default_branch, watched: read.watched });
+        self.note_work_branches(cx);
         self.save_work_soon(cx);
         if self.work.reading.is_empty() && self.work.queue.is_empty() {
             self.watch_repositories(cx);
         }
     }
 
-    fn save_work_soon(&mut self, cx: &mut Context<Self>) {
+    /// The listed repositories read so far, with their worktrees.
+    pub(crate) fn read_worktrees(&self) -> Vec<(PathBuf, Vec<String>)> {
+        let listed = self.store.repositories.iter().map(|r| &r.path);
+        listed.filter_map(|path| Some((path.clone(), self.work.known.get(&key_of(path))?.worktrees.iter().map(|w| key_of(w)).collect()))).collect()
+    }
+
+    pub(crate) fn work_record(&self, worktree: &str) -> Option<&Record> {
+        self.work.saved.records.get(worktree)
+    }
+
+    pub(crate) fn work_record_mut(&mut self, worktree: &str) -> Option<&mut Record> {
+        self.work.saved.records.get_mut(worktree)
+    }
+
+    pub(crate) fn save_work_soon(&mut self, cx: &mut Context<Self>) {
         if std::mem::replace(&mut self.work.save_is_due, true) {
             return;
         }

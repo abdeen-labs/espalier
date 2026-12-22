@@ -143,6 +143,7 @@ pub struct MainWindow {
     pub(crate) store: crate::store::Store,
     /// Home, and the work in every repository.
     pub(crate) work: crate::work::WorkState,
+    pub(crate) work_pulls: crate::work_pulls::PullsState,
     pub(crate) work_focus: gpui::FocusHandle,
     pub(crate) shelf_scroll: gpui::ScrollHandle,
 }
@@ -267,6 +268,7 @@ impl MainWindow {
             pending_message: None,
             store,
             work: crate::work::WorkState::load(),
+            work_pulls: Default::default(),
             work_focus: cx.focus_handle(),
             shelf_scroll: gpui::ScrollHandle::new(),
         };

@@ -4,6 +4,7 @@
 
 mod accounts;
 mod api;
+mod branch_pull_requests;
 mod checks;
 mod create_pull_request;
 mod endpoints;
@@ -14,6 +15,9 @@ mod users;
 
 pub use accounts::{Account, AccountsStore, CredentialManager, MemorySecrets, SecretStore};
 pub use api::{Api, FullRepository, Owner, PullRequest, PullRequestRef, Repository};
+pub use branch_pull_requests::{
+    backoff, BranchesAnswer, BranchesQuery, CheckState, HeadBranch, MergedPullRequest, OpenPullRequest, PullRequestState, Review,
+};
 pub use checks::{
     checks_summary, checks_title, duration_text, group_checks, is_failure, Check, CheckConclusion, CheckGroup, CheckStatus, CombinedChecks, Step, Tone,
     WorkflowRun,

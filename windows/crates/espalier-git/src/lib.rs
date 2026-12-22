@@ -50,7 +50,7 @@ pub use branch_edits::{
     ahead_behind, delete_branch, delete_remote_branch, mergeability, recent_branch_names, rename_branch, Mergeability,
 };
 pub use names::{ref_name_conflict, sanitized_ref_name, RefNameConflict};
-pub use pull_requests::{is_fork_remote_marked, pull_request_branch, pull_request_changes, remote_urls, PullRequestHead, RangeChanges};
+pub use pull_requests::{branch_upstreams, BranchUpstream, is_fork_remote_marked, pull_request_branch, pull_request_changes, remote_urls, PullRequestHead, RangeChanges};
 pub use stashing::{apply_stash, drop_stash, pop_stash};
 pub use sync::{describe_sync_error, fast_forward_other_branches, fetch, fetch_and_fast_forward, force_push, get_remotes, is_ancestor, pull, push, remotes_to_fetch, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
