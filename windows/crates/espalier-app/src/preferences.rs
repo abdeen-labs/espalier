@@ -186,6 +186,15 @@ impl MainWindow {
         }
         cx.notify();
     }
+
+    /// Frost's window is glass: a blur of what's behind it.
+    pub(crate) fn apply_glass(&mut self, window: &mut gpui::Window) {
+        let is_glass = self.theme.definition.is_frost();
+        if self.is_glass != is_glass {
+            self.is_glass = is_glass;
+            window.set_background_appearance(if is_glass { gpui::WindowBackgroundAppearance::Blurred } else { gpui::WindowBackgroundAppearance::Opaque });
+        }
+    }
 }
 
 #[cfg(test)]

@@ -21,7 +21,6 @@ use crate::views::{MainWindow, Place};
 
 /// History loads no further than this to find a branch's or tag's commit.
 const REVEAL_LIMIT: usize = 51_200;
-const HEADER_HEIGHT: f32 = 46.;
 const HEADER_PADDING: f32 = 14.;
 
 /// What a branch's place lists.
@@ -344,7 +343,7 @@ impl MainWindow {
         let label = div()
             .flex_1()
             .min_w_0()
-            .h(px(HEADER_HEIGHT))
+            .h(px(t.definition.pane_header_height()))
             .flex()
             .items_center()
             .gap(px(4.))

@@ -18,12 +18,13 @@ impl Render for Tooltip {
             .max_w(px(320.))
             .px(px(8.))
             .py(px(4.))
-            .rounded(px(d.radii.small))
+            // A pill, or Frost's small card.
+            .rounded(px(if d.is_frost() { d.radii.row } else { 14. }))
             .bg(t.col(d.background))
             .border_1()
             .border_color(t.col(d.line))
             .shadow(card_shadow(t))
-            .text_color(t.col(d.text))
+            .text_color(t.col(if d.is_frost() { d.text2 } else { d.text }))
             .child(self.text.clone())
     }
 }

@@ -11,8 +11,8 @@ use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div};
 
 use crate::branches::{describe_branch_error, Notice};
-use crate::changes::{tinted_pill, ROW_HEIGHT, ROW_INSET, ROW_PADDING};
-use crate::detail::{split_path, HEADER_HEIGHT, HEADER_PADDING, TILE_SIZE};
+use crate::changes::{tinted_pill, ROW_PADDING};
+use crate::detail::{split_path, HEADER_PADDING, TILE_SIZE};
 use crate::discarding::Confirmed;
 use crate::diff_view::DiffPlace;
 use crate::icons::{icon, Icon};
@@ -177,16 +177,8 @@ impl MainWindow {
     pub(crate) fn stash_place(&self, s: &RepoSnapshot, sha: &str, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let place = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .gap(px(crate::views::CARD_GAP))
-            .pl(px(crate::views::AFTER_SIDEBAR))
-            .pr(px(crate::views::WINDOW_EDGE))
-            .pb(px(crate::views::WINDOW_EDGE));
         let Some(entry) = s.stashes.iter().find(|e| e.sha == sha) else {
-            return place.child(
+            return self.panes(vec![
                 self.card()
                     .flex_1()
                     .items_center()
@@ -195,7 +187,7 @@ impl MainWindow {
                     .child(icon(Icon::Stashes, 28., t.col(d.text3)))
                     .child(sans(div(), &t, 15.0, 700).child("No Stashed Changes"))
                     .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child("These stashed changes are no longer in the stash list.")),
-            );
+            ]);
         };
 
         let files = self.stash.files.as_ref().filter(|_| self.stash.sha.as_deref() == Some(sha));
@@ -217,8 +209,8 @@ impl MainWindow {
         }
         let header = div()
             .flex_shrink_0()
-            .min_h(px(HEADER_HEIGHT))
-            .pl(px(ROW_INSET + ROW_PADDING))
+            .min_h(px(t.definition.pane_header_height()))
+            .pl(px(crate::changes::row_inset(&t) + ROW_PADDING))
             .pr(px(12.))
             .py(px(9.))
             .flex()
@@ -275,15 +267,12 @@ impl MainWindow {
                     .child(button("discard-stash", "Discard…", false, self.busy.is_none(), Self::request_discard_stash, cx)),
             );
 
-        place
-            .child(
-                div()
-                    .w(px(crate::views::changes_column_width()))
-                    .flex_shrink_0()
-                    .h_full()
-                    .child(self.card().size_full().child(header).child(list).child(footer)),
-            )
-            .child(self.stash_diff_card(files.and_then(|f| f.as_ref().ok()), cx))
+        let column = div()
+            .w(px(crate::views::changes_column_width()))
+            .flex_shrink_0()
+            .h_full()
+            .child(self.card().size_full().child(header).child(list).child(footer));
+        self.panes(vec![column, self.stash_diff_card(files.and_then(|f| f.as_ref().ok()), cx)])
     }
 
     /// A file's row: the Changes list's, without its checkbox.
@@ -294,7 +283,7 @@ impl MainWindow {
         let selected = self.stash.selected == Some(ix);
         let row = div()
             .id(("stash-file", ix))
-            .h(px(ROW_HEIGHT))
+            .h(px(crate::changes::row_height(&t)))
             .w_full()
             .px(px(ROW_PADDING))
             .flex()
@@ -308,10 +297,10 @@ impl MainWindow {
                 cx.notify();
             }))
             .child(self.status_tile(file.kind, TILE_SIZE))
-            .child(sans(div().flex_shrink_0().max_w(px(220.)).truncate(), &t, 13.0, 600).child(name.to_string()))
+            .child(sans(div().flex_shrink_0().max_w(px(220.)).truncate(), &t, 13.0, crate::changes::row_name_weight(&t)).child(name.to_string()))
             .child(sans(div().flex_1().min_w_0().truncate(), &t, 12.0, 400).text_color(t.col(d.text3)).child(dir.to_string()))
             .child(self.row_count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)));
-        div().w_full().px(px(ROW_INSET)).child(row).into_any_element()
+        div().w_full().px(px(crate::changes::row_inset(&t))).child(row).into_any_element()
     }
 
     fn stash_diff_card(&self, files: Option<&Rc<Changeset>>, cx: &mut Context<Self>) -> Div {

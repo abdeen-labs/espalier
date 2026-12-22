@@ -4,7 +4,7 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_sync_error, fetch, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
+    create_branch, describe_sync_error, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
     SwitchOutcome, SyncAction,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
@@ -346,9 +346,9 @@ impl MainWindow {
     /// Fetches the current branch's remote, or the default one.
     pub(crate) fn fetch_now(&mut self, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
-        let upstream = s.status.current_upstream_branch.as_deref().map(|u| split_upstream(u, &s.remotes).0);
-        let Some(remote) = upstream.or_else(|| s.remotes.first().cloned()) else { return };
-        self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| fetch(rt, path, &remote, opts), |this, result| {
+        let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, false);
+        let Some(remote) = remotes.first().cloned() else { return };
+        self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| {
             if let Err(error) = result {
                 this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
             }
@@ -380,9 +380,9 @@ impl MainWindow {
                     let name = split().map(|(r, _)| r).unwrap_or(remote.clone());
                     (format!("Pulling {remote}"), Box::new(move |rt, path, opts| pull(rt, path, &name, opts)))
                 }
-                SyncAction::Fetch { remote } => {
-                    let name = split().map(|(r, _)| r).unwrap_or(remote.clone());
-                    (format!("Fetching {remote}"), Box::new(move |rt, path, opts| fetch(rt, path, &name, opts)))
+                SyncAction::Fetch { .. } => {
+                    self.fetch_now(cx);
+                    return;
                 }
             };
         self.run(label, cx, job, |this, result| {
@@ -442,6 +442,25 @@ impl MainWindow {
         let d = &t.definition;
         let color = crate::sidebar::STASHES;
         let tint = |(l, dk): (f32, f32)| hsla(t.c(color.at_alpha(l, dk)));
+        if d.is_frost() {
+            let row = div()
+                .id("stashed-changes")
+                .h(px(crate::changes::row_height(&t) + 8.))
+                .flex_shrink_0()
+                .px(px(crate::changes::row_inset(&t) + crate::changes::ROW_PADDING))
+                .flex()
+                .items_center()
+                .gap(px(crate::changes::row_spacing(&t)))
+                .border_t_1()
+                .border_color(t.col(d.line))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.show_place(crate::views::Place::Stash(newest.clone()), cx)))
+                .child(crate::icons::icon(crate::icons::Icon::Stashes, 15., t.col(d.text2)))
+                .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 500).child("Stashed Changes"))
+                .children((count > 1).then(|| crate::style::mono(div(), &t, 11., 500).text_color(t.col(d.text3)).child(count.to_string())))
+                .child(crate::icons::icon(crate::icons::Icon::ChevronRight, 10., t.col(d.text3)));
+            return Some(row.into_any_element());
+        }
         let mut row = div()
             .id("stashed-changes")
             .mx(px(8.))

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use espalier_git::{get_changed_files, SyncAction, Changeset, Commit, DiffSource, GitRuntime};
-use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
+use espalier_theme::{metrics, text_style, Color, Dynamic, Theme};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Div, FocusHandle, SharedString, Window,
     WindowControlArea,
@@ -31,21 +31,26 @@ pub(crate) fn changes_column_width() -> f32 {
     metrics::columns::CHANGES_FILE_LIST.ideal
 }
 /// Default's pane header and History row heights (roomy rows).
-const PANE_HEADER_HEIGHT: f32 = 46.0;
-const HISTORY_ROW_HEIGHT: f32 = 42.0;
-const HISTORY_AVATAR: f32 = 22.0;
+/// Frost's inset card: its margin and corner.
+pub(crate) const INSET_MARGIN: f32 = 8.0;
+const INSET_RADIUS: f32 = 10.0;
+/// The background's opacity in a card over the window's glass.
+const GLASS_CARD: f32 = 0.4;
+/// The backdrop's opacity over the blur, and the wash on it.
+const GLASS_BACKDROP: f32 = 0.8;
+const GLASS_WASH: Dynamic = Dynamic { light: Color::hex(0x1A1A1A).with_alpha(0.05), dark: Color::hex(0xEBEBEB).with_alpha(0.05) };
 /// Default's ref tags are pills (Metrics.Pill when not mono).
-const REF_CAPSULE_HEIGHT: f32 = 20.0;
 /// The pills' share of the title's line.
 const REFS_WIDTH_FRACTION: f32 = 0.6;
 /// Between a row's pills.
 const CAPSULE_SPACING: f32 = 4.;
 const MAXIMUM_CAPSULES: usize = 3;
-const REF_CAPSULE_PADDING: f32 = 8.0;
-const REF_CAPSULE_SYMBOL: f32 = 9.0;
 /// A remote branch's pill is a fainter tint (RefCapsuleStyle.remoteTintScale).
 const REMOTE_TINT_SCALE: f32 = 0.6;
 /// The unpushed arrow after a commit's title (Metrics.CommitRow).
+/// Frost's gray tag label, and its remote branches' outline.
+const NEUTRAL_TINT: f32 = 0.14;
+const REMOTE_OUTLINE: f32 = 0.45;
 const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
 /// The place the window shows.
@@ -75,6 +80,10 @@ pub struct MainWindow {
     pub(crate) changes: ChangesState,
     /// A field to focus at the next draw.
     pub(crate) pending_focus: Option<FocusHandle>,
+    /// Whether the window is drawn on glass.
+    pub(crate) is_glass: bool,
+    pub(crate) refresh: crate::refreshing::RefreshState,
+    pub(crate) upkeep: Option<crate::refreshing::Upkeep>,
     pub(crate) selected_commit: Option<usize>,
     /// The selected commit's files, and the selected file's diff.
     pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
@@ -141,8 +150,7 @@ impl MainWindow {
         // Coming back to the window picks up what changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
-                this.reload();
-                cx.notify();
+                this.refresh(cx);
             }
         })
         .detach();
@@ -159,6 +167,9 @@ impl MainWindow {
             place: Place::History,
             changes,
             pending_focus: None,
+            is_glass: false,
+            refresh: Default::default(),
+            upkeep: None,
             selected_commit: None,
             changeset: None,
             selected_file: None,
@@ -200,14 +211,20 @@ impl MainWindow {
         if self.path.as_os_str().is_empty() {
             return;
         }
+        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, self.store.history_scope, self.history_limit);
+        self.apply_snapshot(fresh.map(Rc::new).map_err(|e| e.to_string()));
+    }
+
+    /// Shows what was read, keeping what's selected where it still exists.
+    pub(crate) fn apply_snapshot(&mut self, fresh: Result<Rc<RepoSnapshot>, String>) {
+        self.refresh.generation += 1;
         let selected_sha = self
             .snapshot
             .as_ref()
             .ok()
             .and_then(|s| self.selected_commit.and_then(|i| self.listed_commits(s).get(i)).map(|c| c.sha.clone()));
-        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, self.store.history_scope, self.history_limit).map_err(|e| e.to_string());
         let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
-        self.snapshot = fresh.map(Rc::new);
+        self.snapshot = fresh;
         self.reconcile_branch();
         if !unchanged {
             let ix = self
@@ -263,6 +280,7 @@ impl Render for MainWindow {
             self.set_message(&message, cx);
         }
         self.check_merge(cx);
+        self.apply_glass(window);
         self.measure_code(window);
         self.read_diffs(cx);
         let t = self.theme;
@@ -270,7 +288,10 @@ impl Render for MainWindow {
             .size_full()
             .flex()
             .flex_col()
-            .bg(t.col(t.definition.backdrop))
+            .when(!t.definition.is_frost(), |root| root.bg(t.col(t.definition.backdrop)))
+            .when(t.definition.is_frost(), |root| {
+                root.bg(hsla(t.c(GLASS_WASH).over(t.c(t.definition.backdrop))).opacity(GLASS_BACKDROP))
+            })
             .text_color(t.col(t.definition.text));
         let root = sans(root, &t, text_style::BODY, 400);
 
@@ -308,16 +329,10 @@ impl Render for MainWindow {
         let content = match &self.place {
             Place::Stash(sha) => self.stash_place(&snapshot, sha, cx),
             Place::Changes => self.changes_place(window, cx),
-            Place::History | Place::Tag(_) | Place::Branch(_) => div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .gap(px(CARD_GAP))
-                        .pl(px(AFTER_SIDEBAR))
-                        .pr(px(WINDOW_EDGE))
-                        .pb(px(WINDOW_EDGE))
-                        .child(self.history_card(&snapshot, cx))
-                        .child(self.detail_card(&snapshot, cx)),
+            Place::History | Place::Tag(_) | Place::Branch(_) => {
+                let (history, detail) = (self.history_card(&snapshot, cx), self.detail_card(&snapshot, cx));
+                self.panes(vec![history, detail])
+            }
         };
         let toast = self.toast_layer(cx);
         let alert = self.alert_layer(cx);
@@ -332,7 +347,7 @@ impl Render for MainWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .map(|row| if self.store.sidebar_hidden { row.pl(px(WINDOW_EDGE - AFTER_SIDEBAR)) } else { row.child(self.sidebar(&snapshot, cx)) })
+                    .map(|row| if self.store.sidebar_hidden { row.pl(px(if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR })) } else { row.child(self.sidebar(&snapshot, cx)) })
                     .child(content),
             )
             .children(toast)
@@ -345,17 +360,66 @@ impl Render for MainWindow {
 
 // MARK: - Pieces
 
+/// A History row's height and avatar: roomy, or Frost's compact.
+fn history_row_height(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 32. } else { 42. }
+}
+
+fn history_avatar(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 20. } else { 22. }
+}
+
+/// A ref tag's height, padding, and symbol: a pill, or Frost's label.
+fn ref_height(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 18. } else { 20. }
+}
+
+fn ref_padding(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 7. } else { 8. }
+}
+
+fn ref_symbol(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 9.5 } else { 9. }
+}
+
+/// A ref tag's type: bold sans, or Frost's semibold mono.
+fn ref_type(el: Div, t: &Theme) -> Div {
+    if t.definition.is_frost() { mono(el, t, 10., 600) } else { sans(el, t, 11., 700) }
+}
+
 impl MainWindow {
-    /// A cream card floating on the backdrop.
+    /// A pane: a cream card floating on the backdrop, or clear in Frost's
+    /// one inset card.
     pub(crate) fn card(&self) -> Div {
         let t = &self.theme;
         div()
-            .bg(t.col(t.definition.background))
-            .rounded(px(t.definition.radii.card))
-            .shadow(card_shadow(t))
+            .when(!t.definition.is_frost(), |card| card.bg(t.col(t.definition.background)).rounded(px(t.definition.radii.card)).shadow(card_shadow(t)))
             .overflow_hidden()
             .flex()
             .flex_col()
+    }
+
+    /// The content beside the sidebar: its panes as floating cards, or edge
+    /// to edge in one card with hairlines between them (InsetCard.swift).
+    pub(crate) fn panes(&self, panes: Vec<Div>) -> Div {
+        let t = &self.theme;
+        let d = &t.definition;
+        let area = div().flex_1().min_w_0().flex();
+        if !d.is_frost() {
+            return area.gap(px(CARD_GAP)).pl(px(AFTER_SIDEBAR)).pr(px(WINDOW_EDGE)).pb(px(WINDOW_EDGE)).children(panes);
+        }
+        let mut card = div()
+            .size_full()
+            .flex()
+            .overflow_hidden()
+            .rounded(px(INSET_RADIUS))
+            .border_1()
+            .border_color(t.col(d.line))
+            .bg(t.col(d.background).opacity(GLASS_CARD));
+        for (ix, pane) in panes.into_iter().enumerate() {
+            card = card.children((ix > 0).then(|| div().w(px(1.)).h_full().flex_shrink_0().bg(t.col(d.line)))).child(pane);
+        }
+        area.pr(px(INSET_MARGIN)).pb(px(INSET_MARGIN)).child(card)
     }
 
     /// A candy pill: a fully rounded tint of `color` with its name.
@@ -371,26 +435,35 @@ impl MainWindow {
         } else {
             (hsla(t.ref_tag_fill(color)), hsla(t.ref_tag_text(color)))
         };
+        self.tag_shape(glyph, label, fill, text)
+    }
+
+    /// A ref tag's box: a capsule, or Frost's small rounded rectangle.
+    fn tag_shape(&self, glyph: Option<Icon>, label: impl Into<SharedString>, fill: gpui::Hsla, text: gpui::Hsla) -> Div {
+        let t = &self.theme;
         let pill = div()
             .flex_shrink_0()
-            .h(px(REF_CAPSULE_HEIGHT))
-            .px(px(REF_CAPSULE_PADDING))
+            .h(px(ref_height(&self.theme)))
+            .px(px(ref_padding(&self.theme)))
             .flex()
             .items_center()
-            .rounded_full()
+            .rounded(px(t.definition.radii.tag.min(ref_height(t) / 2.)))
             .gap(px(3.))
             .bg(fill)
             .text_color(text)
-            .children(glyph.map(|g| icon(g, REF_CAPSULE_SYMBOL, text)))
+            .children(glyph.map(|g| icon(g, ref_symbol(&self.theme), text)))
             .child(label.into());
-        // Typography.namePill: the sans at the subheadline size, bold.
-        sans(pill, t, 11.0, 700)
+        ref_type(pill, t)
     }
 
     pub(crate) fn capsule(&self, capsule: &Capsule) -> Div {
         match capsule {
             Capsule::Ref(r) => self.ref_pill(r),
-            Capsule::Tag(name) => self.candy_pill_with(Some(Icon::Tag), name.clone(), orchard::HONEY, false),
+            Capsule::Tag(name) if self.theme.definition.is_frost() => {
+                let neutral = self.theme.col(self.theme.definition.text2);
+                self.tag_shape(Some(Icon::Tag), name.clone(), neutral.opacity(NEUTRAL_TINT), neutral)
+            }
+            Capsule::Tag(name) => self.candy_pill_with(Some(Icon::Tag), name.clone(), crate::sidebar::TAGS, false),
         }
     }
 
@@ -403,11 +476,22 @@ impl MainWindow {
         text.chars().map(|c| system.advance(id, size, c).map_or(f32::from(size), |a| f32::from(a.width))).sum()
     }
 
+    fn ref_text_width(&self, text: &str, cx: &gpui::App) -> f32 {
+        let fonts = self.theme.definition.fonts;
+        if !self.theme.definition.is_frost() {
+            return self.text_width(text, 11., 700, cx);
+        }
+        let system = cx.text_system();
+        let id = system.resolve_font(&gpui::Font { weight: gpui::FontWeight(600.), ..gpui::font(fonts.code_family) });
+        let size = px(10. * fonts.code_scale);
+        text.chars().map(|c| system.advance(id, size, c).map_or(f32::from(size), |a| f32::from(a.width))).sum()
+    }
+
     /// How wide a pill draws.
     fn capsule_width(&self, capsule: &Capsule, cx: &gpui::App) -> f32 {
-        let text = |s: &str| self.text_width(s, 11., 700, cx);
-        let symbol = REF_CAPSULE_SYMBOL + 3.;
-        REF_CAPSULE_PADDING * 2.
+        let text = |s: &str| self.ref_text_width(s, cx);
+        let symbol = ref_symbol(&self.theme) + 3.;
+        ref_padding(&self.theme) * 2.
             + match capsule {
                 Capsule::Tag(name) => symbol + text(name),
                 Capsule::Ref(r) => {
@@ -427,6 +511,7 @@ impl MainWindow {
         let (fill, text) = match r.kind {
             RefKind::Current => (t.col(t.definition.palette.prominent), t.col(t.definition.palette.prominent_text)),
             RefKind::Local => (hsla(t.ref_tag_fill(r.color)), hsla(t.ref_tag_text(r.color))),
+            RefKind::Remote if t.definition.is_frost() => (gpui::transparent_black(), t.col(r.color)),
             RefKind::Remote => {
                 let (l, d) = t.definition.ref_tag_alpha;
                 (t.col(r.color.at_alpha(l * REMOTE_TINT_SCALE, d * REMOTE_TINT_SCALE)), hsla(t.ref_tag_text(r.color)))
@@ -434,23 +519,26 @@ impl MainWindow {
         };
         let mut pill = div()
             .flex_shrink_0()
-            .h(px(REF_CAPSULE_HEIGHT))
-            .px(px(REF_CAPSULE_PADDING))
+            .h(px(ref_height(&self.theme)))
+            .px(px(ref_padding(&self.theme)))
             .flex()
             .items_center()
-            .rounded_full()
+            .rounded(px(t.definition.radii.tag.min(ref_height(t) / 2.)))
             .gap(px(3.))
             .bg(fill)
             .text_color(text);
         if r.kind == RefKind::Remote {
-            pill = pill.child(icon(Icon::Remotes, REF_CAPSULE_SYMBOL, text));
+            if t.definition.is_frost() {
+                pill = pill.border_1().border_color(text.opacity(REMOTE_OUTLINE)).px(px(ref_padding(t) - 1.));
+            }
+            pill = pill.child(icon(Icon::Remotes, ref_symbol(&self.theme), text));
         }
         pill = pill.child(r.name.clone());
         if let Some(remote) = &r.remote {
             let secondary = text.opacity(if r.kind == RefKind::Current { 0.75 } else { 0.7 });
             pill = pill.child(div().text_color(secondary).child("│")).child(div().text_color(secondary).child(remote.clone()));
         }
-        sans(pill, t, 11.0, 700)
+        ref_type(pill, t)
     }
 
     /// The round monogram standing in for an author's avatar, in a tone
@@ -540,7 +628,8 @@ impl MainWindow {
             .gap(px(8.))
             .rounded_full()
             .bg(t.col(t.definition.quiet_control))
-            .shadow(card_shadow(t));
+            .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)));
+        let name_weight = if t.definition.is_frost() { t.definition.quiet_button_weight } else { 700 };
         let location = match snapshot {
             Some(s) => {
                 // A rebase detaches HEAD: the branch being rebased is named.
@@ -550,14 +639,14 @@ impl MainWindow {
                 };
                 let branch = s.status.current_branch.clone().or(rebasing).unwrap_or_else(|| "Detached HEAD".into());
                 location
-                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, 700).child(s.name.clone())))
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(s.name.clone())))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
                     .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
-                    .child(sans(div().min_w_0().truncate(), t, text_style::BODY, 700).child(branch))
+                    .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(branch))
                     .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
             }
             None => location
-                .child(repository.child(sans(div(), t, text_style::BODY, 700).text_color(t.col(t.definition.text2)).child("Repositories")))
+                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
         };
         bar = bar.child(location);
@@ -575,7 +664,7 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(t.definition.quiet_control))
                 .gap(px(8.))
-                .shadow(card_shadow(t))
+                .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                 .text_color(t.col(t.definition.text3))
                 .child(icon(Icon::Search, 14., t.col(t.definition.text3)))
                 .child("Search Commits");
@@ -611,7 +700,7 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(fill))
                 .when(is_prominent, |b| b.border_b(px(t.definition.control_lip)).border_color(hsla(lip)))
-                .when(!is_prominent, |b| b.shadow(card_shadow(t)))
+                .when(!is_prominent && !t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                 .text_color(t.col(text))
                 .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
                 .when(!enabled && self.busy.is_none(), |b| b.opacity(0.45))
@@ -626,11 +715,12 @@ impl MainWindow {
                 })
                 .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
             let count_pill = |count: String| {
-                mono(div(), t, 11.0, 600)
-                    .px(px(6.))
-                    .rounded_full()
-                    .bg(hsla(t.c(text).with_alpha(0.22)))
-                    .child(count)
+                let count = mono(div(), t, 11.0, 600).child(count);
+                if t.definition.is_frost() {
+                    count.opacity(0.9)
+                } else {
+                    count.px(px(6.)).rounded_full().bg(hsla(t.c(text).with_alpha(0.22)))
+                }
             };
             // Pull leads with what it brings in.
             let mut pills = [("↑", counts.0), ("↓", counts.1)];
@@ -688,7 +778,7 @@ impl MainWindow {
     fn history_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let header = div()
-            .h(px(PANE_HEADER_HEIGHT))
+            .h(px(t.definition.pane_header_height()))
             .flex_shrink_0()
             .flex()
             .items_center()
@@ -822,7 +912,7 @@ impl MainWindow {
         graph_view::RowContext {
             layout: Rc::new(layout.clone()),
             tracks: Rc::new(tracks.clone()),
-            geometry: graph_view::Geometry::new(&self.theme, layout.lane_count, HISTORY_ROW_HEIGHT),
+            geometry: graph_view::Geometry::new(&self.theme, layout.lane_count, history_row_height(&self.theme)),
             head_row,
             has_head: head.is_some(),
             working_copy_is_dirty: !s.status.files.is_empty(),
@@ -846,21 +936,26 @@ impl MainWindow {
         let title = if changed > 0 { "Uncommitted Changes" } else { "No Uncommitted Changes" };
         let row = div()
             .id("uncommitted")
-            .h(px(HISTORY_ROW_HEIGHT))
+            .h(px(history_row_height(&self.theme)))
             .w_full()
             .flex()
             .items_center()
             .gap(px(metrics::graph::SPACING))
             .child(self.graph_cell(graph, 0, false, false))
-            .child(sans(div(), t, text_style::BODY, 500).child(title));
+            .child(
+                sans(div(), t, text_style::BODY, if t.definition.is_frost() { 400 } else { 500 })
+                    .text_color(t.col(if changed > 0 { t.definition.text } else { t.definition.text3 }))
+                    .child(title),
+            );
         if changed == 0 {
             return row.into_any_element();
         }
-        row.child(self.candy_pill(
-            format!("{changed} changed file{}", if changed == 1 { "" } else { "s" }),
-            t.definition.palette.accent,
-            false,
-        ))
+        let detail = format!("{changed} changed file{}", if changed == 1 { "" } else { "s" });
+        row.child(if t.definition.is_frost() {
+            sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(detail)
+        } else {
+            self.candy_pill(detail, t.definition.palette.accent, false)
+        })
         .into_any_element()
     }
 
@@ -871,7 +966,7 @@ impl MainWindow {
         let is_comparing = self.listed_comparison().is_some();
         let mut row = div()
             .id(("commit", ix))
-            .h(px(HISTORY_ROW_HEIGHT))
+            .h(px(history_row_height(&self.theme)))
             .w_full()
             .pr(px(metrics::graph::TRAILING_PADDING))
             .flex()
@@ -895,7 +990,7 @@ impl MainWindow {
                 }),
             )
             .child(self.graph_cell(graph, graph_row, c.is_merge_commit(), selected))
-            .child(self.avatar(&c.author.name, &c.author.email, HISTORY_AVATAR));
+            .child(self.avatar(&c.author.name, &c.author.email, history_avatar(&self.theme)));
         if selected {
             row = row.bg(t.col(t.definition.selection));
         } else {
@@ -908,22 +1003,22 @@ impl MainWindow {
         if !capsules.is_empty() {
             let widths: Vec<f32> = capsules.iter().map(|c| self.capsule_width(c, cx)).collect();
             let row_width = self.history_scroll.0.borrow().last_item_size.map_or(metrics::columns::GRAPH_LIST.ideal, |s| f32::from(s.item.width));
-            let time = self.text_width(&short_time(c.author.seconds), 13., 400, cx);
-            let taken = graph.geometry.column_width - 8. + HISTORY_AVATAR + metrics::graph::SPACING * 3. + metrics::graph::TRAILING_PADDING + time;
+            let time = self.text_width(&short_time(c.author.seconds), 12., 400, cx);
+            let taken = graph.geometry.column_width - 8. + history_avatar(&self.theme) + metrics::graph::SPACING * 3. + metrics::graph::TRAILING_PADDING + time;
             let room = (row_width - taken).max(0.) * REFS_WIDTH_FRACTION;
-            let shown = visible_capsules(&widths, room, |n| self.text_width(&format!("+{n}"), 11., 700, cx) + REF_CAPSULE_PADDING * 2.);
+            let shown = visible_capsules(&widths, room, |n| self.ref_text_width(&format!("+{n}"), cx) + ref_padding(&self.theme) * 2.);
             let mut group = div().flex().flex_shrink_0().gap(px(CAPSULE_SPACING)).children(capsules[..shown].iter().map(|c| self.capsule(c)));
             if shown < capsules.len() {
                 let rest = capsules[shown..].to_vec();
                 group = group.child(
-                    sans(div(), t, 11., 700)
+                    ref_type(div(), t)
                         .id(("more-refs", ix))
                         .flex_shrink_0()
-                        .h(px(REF_CAPSULE_HEIGHT))
-                        .px(px(REF_CAPSULE_PADDING))
+                        .h(px(ref_height(&self.theme)))
+                        .px(px(ref_padding(&self.theme)))
                         .flex()
                         .items_center()
-                        .rounded_full()
+                        .rounded(px(t.definition.radii.tag.min(ref_height(t) / 2.)))
                         .bg(t.col(t.definition.field))
                         .text_color(t.col(t.definition.text2))
                         .child(format!("+{}", rest.len()))
@@ -936,9 +1031,15 @@ impl MainWindow {
             row = row.child(group);
         }
         // Medium titles; bold for HEAD's commit.
-        let weight = if Some(graph_row) == graph.head_row { 700 } else { 500 };
+        let is_head = Some(graph_row) == graph.head_row;
+        let weight = match (t.definition.is_frost(), is_head) {
+            (false, true) => 700,
+            (false, false) => 500,
+            (true, true) => 600,
+            (true, false) => 400,
+        };
         let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
-        let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text2)) } else { summary };
+        let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text3)) } else { summary };
         // The unpushed arrow: an accent arrow right after the title.
         let is_unpushed = self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha));
         let title = div()
@@ -953,8 +1054,8 @@ impl MainWindow {
         row.relative()
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             .child(title)
-            .child(div().flex_shrink_0().text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
-            .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, HISTORY_ROW_HEIGHT, cx)))
+            .child(sans(div().flex_shrink_0(), t, 12., 400).text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
+            .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, history_row_height(&self.theme), cx)))
             .into_any_element()
     }
 }

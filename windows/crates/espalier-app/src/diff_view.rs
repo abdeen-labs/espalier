@@ -22,7 +22,7 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 
 use crate::changes::{block_ranges, checkbox_sized, hunk_ranges, Check, INCLUDED, INCLUDED_NUMBER_CELL};
-use crate::detail::{split_path, tint, code_size, line_height, HEADER_HEIGHT, HEADER_PADDING, HEADER_TILE_SIZE};
+use crate::detail::{split_path, tint, code_size, line_height, HEADER_PADDING, HEADER_TILE_SIZE};
 use crate::diff_images::{ImageDiffType, Images};
 use crate::diff_text::{changed_ranges, columns, Laid};
 use crate::icons::{icon, Icon};
@@ -421,6 +421,8 @@ impl Table {
     fn number_color(&self, kind: DiffLineKind) -> Hsla {
         let d = &self.theme.definition;
         match kind {
+            // Frost's changed lines' numbers are the context's gray.
+            _ if d.is_frost() => self.theme.col(d.text3),
             DiffLineKind::Add => tint(&self.theme, d.add, (CHANGED_NUMBER, CHANGED_NUMBER)),
             DiffLineKind::Delete => tint(&self.theme, d.delete, (CHANGED_NUMBER, CHANGED_NUMBER)),
             _ => self.theme.col(d.text3),
@@ -715,6 +717,8 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let (name, dir) = split_path(path);
+        let shows_tile = !d.is_frost();
+        let (name_size, name_weight) = if shows_tile { (15., 700) } else { (13., 500) };
         let button = |id: &'static str, image: Icon, color: Hsla| {
             div()
                 .id(id)
@@ -729,13 +733,13 @@ impl MainWindow {
                 .child(icon(image, 15., color))
         };
         let row = div()
-            .h(px(HEADER_HEIGHT))
+            .h(px(d.pane_header_height()))
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(self.status_tile(kind, HEADER_TILE_SIZE))
-            .child(sans(div().min_w_0().truncate(), &t, 15.0, 700).child(name.to_string()))
+            .children(shows_tile.then(|| self.status_tile(kind, HEADER_TILE_SIZE)))
+            .child(sans(div().min_w_0().truncate(), &t, name_size, name_weight).child(name.to_string()))
             .child(sans(div().flex_1().min_w_0().truncate(), &t, 12.0, 400).text_color(t.col(d.text3)).child(dir.to_string()))
             .child(accessory)
             .child(
@@ -753,13 +757,13 @@ impl MainWindow {
             );
         let renamed = old_path.map(|old| {
             mono(div(), &t, 11.0, 400)
-                .pl(px(HEADER_TILE_SIZE + 8.))
+                .pl(px(if shows_tile { HEADER_TILE_SIZE + 8. } else { 0. }))
                 .pb(px(8.))
                 .truncate()
                 .text_color(t.col(d.text3))
                 .child(format!("{old} → {path}"))
         });
-        div().flex().flex_col().flex_shrink_0().w_full().pl(px(HEADER_PADDING)).pr(px(8.)).child(row).children(renamed)
+        div().flex().flex_col().flex_shrink_0().w_full().pl(px(if shows_tile { HEADER_PADDING } else { 12. })).pr(px(8.)).child(row).children(renamed)
     }
 
     fn open_diff_options(&mut self, place: DiffPlace, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {

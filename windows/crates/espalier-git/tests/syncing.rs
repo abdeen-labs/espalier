@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    check_branch_name, create_branch, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, push, switch_branch,
+    check_branch_name, create_branch, fast_forward_other_branches, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, push, switch_branch,
     ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
 };
 
@@ -309,4 +309,42 @@ fn a_bad_remote_is_described() {
     repo.git(&["remote", "add", "origin", missing.to_str().unwrap()]);
     let error = fetch(&env.rt, repo.path(), "origin", &env.opts).unwrap_err();
     assert_eq!(espalier_git::describe_sync_error(&error), "The remote repository wasn't found.");
+}
+
+#[test]
+fn fetching_moves_up_only_branches_that_are_just_behind() {
+    let env = Env::new();
+    let remote = tempfile::tempdir().unwrap();
+    let work = Repo::new(&env);
+    for name in ["behind", "diverged", "elsewhere"] {
+        work.git(&["branch", name]);
+    }
+    env.git(work.dir.path(), &["clone", "--bare", work.dir.path().to_str().unwrap(), remote.path().join("r.git").to_str().unwrap()]);
+    let remote = remote.path().join("r.git");
+    let clone = Repo::clone_of(&env, &remote);
+    let side = tempfile::tempdir().unwrap();
+    for name in ["behind", "diverged"] {
+        clone.git(&["branch", name, &format!("origin/{name}")]);
+    }
+    clone.git(&["worktree", "add", "-b", "elsewhere", side.path().join("w").to_str().unwrap(), "origin/elsewhere"]);
+    clone.git(&["checkout", "diverged"]);
+    clone.write("mine.txt", "mine\n");
+    clone.commit_all("Mine");
+    clone.git(&["checkout", "main"]);
+    // Every branch of the remote moves on.
+    for name in ["main", "behind", "diverged", "elsewhere"] {
+        work.git(&["checkout", name]);
+        work.write("new.txt", name);
+        work.commit_all("Theirs");
+        work.git(&["push", remote.to_str().unwrap(), name]);
+    }
+    let tip = |name: &str| clone.git(&["rev-parse", name]);
+    let before: Vec<String> = ["main", "diverged", "elsewhere"].map(tip).to_vec();
+    fetch(&env.rt, clone.dir.path(), "origin", &env.opts).unwrap();
+    fast_forward_other_branches(&env.rt, clone.dir.path(), &env.opts).unwrap();
+    assert_eq!(tip("behind"), tip("origin/behind"));
+    // The current branch, one with its own commit, and one another worktree
+    // has checked out stay.
+    assert_eq!(["main", "diverged", "elsewhere"].map(tip).to_vec(), before);
+    assert_eq!(clone.git(&["status", "--porcelain"]), "");
 }

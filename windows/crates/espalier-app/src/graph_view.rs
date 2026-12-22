@@ -16,13 +16,8 @@ use gpui::{
 
 use crate::style::hsla;
 
-/// Node sizes in roomy rows (Metrics.Graph).
-const DOT_RADIUS: f32 = 6.0;
-const HEAD_DOT_RADIUS: f32 = 7.5;
-const MERGE_HOLE_RADIUS: f32 = 2.5;
-const HEAD_HOLE_RADIUS: f32 = 3.0;
+/// Node sizes (Metrics.Graph).
 const DOT_GAP: f32 = 2.0;
-const WORKING_COPY_RADIUS: f32 = 6.0;
 const WORKING_COPY_STROKE: f32 = 2.0;
 const CLEAN_WORKING_COPY_OPACITY: f32 = 0.5;
 /// The 2-on-2 dash of the working copy's ring and edge, and unrouted edges.
@@ -33,6 +28,19 @@ const STUB_LENGTH: f32 = 9.0;
 const STUB_FADE_LENGTH: f32 = 5.0;
 const STUB_CHEVRON: f32 = 3.0;
 const STUB_CHEVRON_OPACITY: f32 = 0.6;
+
+/// Node radii: roomy rows', or Frost's compact ones'.
+#[derive(Clone, Copy)]
+struct Sizes {
+    dot: f32,
+    head_dot: f32,
+    merge_hole: f32,
+    head_hole: f32,
+    working_copy: f32,
+}
+
+const ROOMY: Sizes = Sizes { dot: 6.0, head_dot: 7.5, merge_hole: 2.5, head_hole: 3.0, working_copy: 6.0 };
+const COMPACT: Sizes = Sizes { dot: 5.0, head_dot: 6.5, merge_hole: 2.25, head_hole: 2.5, working_copy: 5.25 };
 
 /// How a row's node is drawn.
 #[derive(Clone, Copy, PartialEq)]
@@ -54,6 +62,7 @@ pub struct Geometry {
     bend: f32,
     node_scale: f32,
     line_width: f32,
+    sizes: Sizes,
 }
 
 impl Geometry {
@@ -69,6 +78,7 @@ impl Geometry {
             bend: (row_height * m::BEND_FRACTION).round(),
             node_scale: if compressed { m::COMPRESSED_NODE_SCALE } else { 1.0 },
             line_width: theme.definition.graph.line_width,
+            sizes: if theme.definition.is_frost() { COMPACT } else { ROOMY },
         }
     }
 
@@ -89,9 +99,9 @@ impl Geometry {
     /// How far from the node's center its gap (or the ring) reaches.
     fn clearance(&self, node: Node) -> f32 {
         match node {
-            Node::Commit | Node::Merge => (DOT_RADIUS + DOT_GAP) * self.node_scale,
-            Node::Head => (HEAD_DOT_RADIUS + DOT_GAP) * self.node_scale,
-            Node::WorkingCopy { .. } => WORKING_COPY_RADIUS * self.node_scale + WORKING_COPY_STROKE / 2.0,
+            Node::Commit | Node::Merge => (self.sizes.dot + DOT_GAP) * self.node_scale,
+            Node::Head => (self.sizes.head_dot + DOT_GAP) * self.node_scale,
+            Node::WorkingCopy { .. } => self.sizes.working_copy * self.node_scale + WORKING_COPY_STROKE / 2.0,
         }
     }
 
@@ -450,12 +460,12 @@ impl Painter<'_> {
         let color = self.color(track);
         let bg = hsla(background);
         let (radius, hole) = match node {
-            Node::Commit => (DOT_RADIUS, None),
-            Node::Merge => (DOT_RADIUS, Some(MERGE_HOLE_RADIUS)),
-            Node::Head => (HEAD_DOT_RADIUS, Some(HEAD_HOLE_RADIUS)),
+            Node::Commit => (g.sizes.dot, None),
+            Node::Merge => (g.sizes.dot, Some(g.sizes.merge_hole)),
+            Node::Head => (g.sizes.head_dot, Some(g.sizes.head_hole)),
             Node::WorkingCopy { is_dirty } => {
                 // The ring: the gap in the background, then the stroke.
-                let radius = WORKING_COPY_RADIUS * g.node_scale;
+                let radius = g.sizes.working_copy * g.node_scale;
                 self.circle(window, center, radius + WORKING_COPY_STROKE / 2.0, bg);
                 let style = StrokeOptions { line_width: WORKING_COPY_STROKE, line_cap: LineCap::Butt, ..Default::default() };
                 let mut builder = PathBuilder::stroke(px(WORKING_COPY_STROKE)).with_style(PathStyle::Stroke(style));

@@ -105,6 +105,7 @@ impl MainWindow {
         } else {
             crate::views::Place::History
         };
+        self.start_upkeep(cx);
         cx.notify();
     }
 

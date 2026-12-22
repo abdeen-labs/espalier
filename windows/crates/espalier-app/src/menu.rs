@@ -21,7 +21,8 @@ const COMMANDS_WIDTH: f32 = 300.;
 const DESCRIBED_WIDTH: f32 = 320.;
 /// A choice with its description on two lines.
 const DESCRIBED_HEIGHT: f32 = 62.;
-const ITEM_HEIGHT: f32 = 26.;
+const COMPACT_ITEM_HEIGHT: f32 = 24.;
+const ROOMY_ITEM_HEIGHT: f32 = 30.;
 const MENU_INSET: f32 = 5.;
 
 /// What a menu command does.
@@ -136,6 +137,11 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// A menu row's height: roomy, or Frost's compact.
+    fn item_height(&self) -> f32 {
+        if self.theme.definition.is_frost() { COMPACT_ITEM_HEIGHT } else { ROOMY_ITEM_HEIGHT }
+    }
+
     /// A menu's card, with its width and height.
     fn menu_card(&self, id: &'static str, entries: &[MenuEntry], open: Option<usize>, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, f32, f32) {
         let t = self.theme;
@@ -164,11 +170,11 @@ impl MainWindow {
         for (ix, entry) in entries.iter().enumerate() {
             match entry {
                 MenuEntry::Submenu { label, .. } => {
-                    height += ITEM_HEIGHT;
+                    height += self.item_height();
                     list = list.child(
                         sans(div(), &t, text_style::BODY, 400)
                             .id(SharedString::from(format!("{id}-{ix}")))
-                            .h(px(ITEM_HEIGHT))
+                            .h(px(self.item_height()))
                             .px(px(8.))
                             .flex()
                             .items_center()
@@ -192,12 +198,12 @@ impl MainWindow {
                     );
                 }
                 MenuEntry::Command { label, shortcut, is_on, enabled, command } => {
-                    height += ITEM_HEIGHT;
+                    height += self.item_height();
                     let command = *command;
                     list = list.child(
                         sans(div(), &t, text_style::BODY, 400)
                             .id(SharedString::from(format!("{id}-{ix}")))
-                            .h(px(ITEM_HEIGHT))
+                            .h(px(self.item_height()))
                             .px(px(8.))
                             .flex()
                             .items_center()
@@ -221,11 +227,11 @@ impl MainWindow {
                     list = list.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(t.col(d.line)));
                 }
                 MenuEntry::Capsule(capsule) => {
-                    height += ITEM_HEIGHT;
-                    list = list.child(div().h(px(ITEM_HEIGHT)).px(px(8.)).flex().items_center().child(self.capsule(capsule)));
+                    height += self.item_height();
+                    list = list.child(div().h(px(self.item_height())).px(px(8.)).flex().items_center().child(self.capsule(capsule)));
                 }
                 MenuEntry::Choice { label, description, checked, action } => {
-                    let row_height = if description.is_some() { DESCRIBED_HEIGHT } else { ITEM_HEIGHT };
+                    let row_height = if description.is_some() { DESCRIBED_HEIGHT } else { self.item_height() };
                     height += row_height;
                     let action = action.clone();
                     list = list.child(
@@ -255,12 +261,12 @@ impl MainWindow {
                     );
                 }
                 MenuEntry::Item { label, action, enabled } => {
-                    height += ITEM_HEIGHT;
+                    height += self.item_height();
                     let action = action.clone();
                     let enabled = *enabled;
                     let mut row = div()
                         .id(SharedString::from(format!("{id}-{ix}")))
-                        .h(px(ITEM_HEIGHT))
+                        .h(px(self.item_height()))
                         .px(px(8.))
                         .flex()
                         .items_center()
@@ -304,7 +310,7 @@ impl MainWindow {
         let submenu = menu.submenu.and_then(|ix| match menu.entries.get(ix)? {
             MenuEntry::Submenu { entries, .. } => {
                 let (card, _, height) = self.menu_card("submenu", entries, None, cx);
-                let top = (y + px(ITEM_HEIGHT * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
+                let top = (y + px(self.item_height() * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
                 Some(card.left(x + px(width - 3.)).top(top))
             }
             _ => None,

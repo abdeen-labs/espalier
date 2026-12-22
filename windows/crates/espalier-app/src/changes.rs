@@ -31,13 +31,9 @@ use crate::views::MainWindow;
 /// The header (ChangesHeader): its padding and the space above the pill.
 const HEADER_VERTICAL_PADDING: f32 = 9.0;
 const HEADER_PILL_SPACING: f32 = 3.0;
-const HEADER_MIN_HEIGHT: f32 = 46.0;
 /// Roomy file rows (FileRowMetrics): 38 high, inset 8, padded 8, the
 /// checkbox, badge, and name 10 apart.
-pub(crate) const ROW_HEIGHT: f32 = 38.0;
-pub(crate) const ROW_INSET: f32 = 8.0;
 pub(crate) const ROW_PADDING: f32 = 8.0;
-const ROW_SPACING: f32 = 10.0;
 const LABEL_SPACING: f32 = 6.0;
 const COUNTS_SPACING: f32 = 8.0;
 const PILL_SPACING: f32 = 4.0;
@@ -47,6 +43,9 @@ const PILL_HEIGHT: f32 = 18.0;
 const ROW_TILE: f32 = 20.0;
 /// The key checkbox (Metrics.Checkbox).
 const CHECKBOX: f32 = 18.0;
+/// Frost's flat checkbox, and its mark's width.
+const FLAT_CHECKBOX: f32 = 15.0;
+const FLAT_MARK: f32 = 1.75;
 const CHECKBOX_RADIUS: f32 = 6.0;
 const CHECKBOX_RIM: f32 = 1.5;
 const CHECKBOX_LIP: f32 = 1.5;
@@ -63,6 +62,8 @@ const COMPOSER_AVATAR: f32 = 20.0;
 const INSET_SMALL: f32 = 8.0;
 /// The pillow (Metrics.PillowButtons, Metrics.CommitButton).
 const PILLOW_HEIGHT: f32 = 44.0;
+/// Frost's Commit button, a capsule.
+const CAPSULE_HEIGHT: f32 = 34.0;
 const PILLOW_RADIUS: f32 = 15.0;
 const PILLOW_PADDING: f32 = 16.0;
 const BRANCH_PILL_PADDING: f32 = 9.0;
@@ -130,8 +131,8 @@ impl ChangesState {
         };
         let selection = theme.col(d.palette.accent.at_alpha(d.text_selection_alpha.0, d.text_selection_alpha.1));
         let summary_look = FieldLook {
-            font: font(700.),
-            size: px(15.0 * fonts.text_scale),
+            font: font(if d.is_frost() { 600. } else { 700. }),
+            size: px(if d.is_frost() { 13. } else { 15. } * fonts.text_scale),
             line_height: px(22.),
             color: theme.col(d.text),
             placeholder: theme.col(d.text3),
@@ -453,16 +454,8 @@ fn carry(old: &FileDiff, selection: &LineSelection, new: &FileDiff) -> LineSelec
 
 impl MainWindow {
     pub(crate) fn changes_place(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .gap(px(crate::views::CARD_GAP))
-            .pl(px(crate::views::AFTER_SIDEBAR))
-            .pr(px(crate::views::WINDOW_EDGE))
-            .pb(px(crate::views::WINDOW_EDGE))
-            .child(self.changes_column(window, cx))
-            .child(self.changes_diff_card(cx))
+        let (column, diff) = (self.changes_column(window, cx), self.changes_diff_card(cx));
+        self.panes(vec![column, diff])
     }
 
     fn changes_column(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -482,15 +475,17 @@ impl MainWindow {
         // The header: the include-all checkbox and the title, the filter
         // at the end, and under them what's in the commit.
         let mut header = div()
-            .min_h(px(HEADER_MIN_HEIGHT))
+            .min_h(px(t.definition.pane_header_height()))
             .flex_shrink_0()
             .flex()
             .flex_col()
             .justify_center()
             .gap(px(HEADER_PILL_SPACING))
-            .pl(px(ROW_INSET + ROW_PADDING))
+            .when(t.definition.is_frost(), |h| h.border_b_1().border_color(t.col(t.definition.line)))
+            .pl(px(row_inset(&t) + ROW_PADDING))
             .pr(px(INSET_SMALL))
             .py(px(HEADER_VERTICAL_PADDING));
+        let (title_size, title_weight) = if t.definition.is_frost() { (13., 600) } else { (15., 700) };
         let title_row = div()
             .flex()
             .items_center()
@@ -500,12 +495,17 @@ impl MainWindow {
                     .id("include-all")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
             )
-            .child(sans(div().flex_1().min_w_0().truncate(), &t, 15.0, 700).child(header_title(files.len())))
+            .child(sans(div().flex_1().min_w_0().truncate(), &t, title_size, title_weight).child(header_title(files.len())))
             .child(div().p(px(4.)).child(icon(Icon::Filter, 15., t.col(t.definition.text2))));
         header = header.child(title_row);
         if !files.is_empty() {
             let color = if included > 0 { t.definition.palette.accent } else { t.definition.text3 };
-            header = header.child(div().pl(px(CHECKBOX + CHECKBOX_TITLE_SPACING)).flex().child(tinted_pill(&t, &included_label(included, files.len()), color)));
+            let label = included_label(included, files.len());
+            header = header.child(div().pl(px(checkbox_side(&t) + CHECKBOX_TITLE_SPACING)).flex().child(if t.definition.is_frost() {
+                sans(div(), &t, 12., 500).text_color(t.col(color)).child(label)
+            } else {
+                tinted_pill(&t, &label, color)
+            }));
         }
 
         let rows = files.len();
@@ -561,7 +561,7 @@ impl MainWindow {
         let select_path = file.path.clone();
         let mut row = div()
             .id(gpui::ElementId::Name(format!("change-{}", file.path).into()))
-            .h(px(ROW_HEIGHT))
+            .h(px(row_height(&t)))
             .w_full()
             .px(px(ROW_PADDING))
             .flex()
@@ -575,10 +575,10 @@ impl MainWindow {
                         this.toggle_file(&toggle_path, cx);
                     })),
             )
-            .child(div().w(px(ROW_SPACING)))
+            .child(div().w(px(row_spacing(&t))))
             .child(self.status_tile(file.status.kind(), ROW_TILE))
-            .child(div().w(px(ROW_SPACING)))
-            .child(sans(div().flex_shrink_0().max_w(px(220.)).truncate(), &t, 13.0, 600).child(name.to_string()));
+            .child(div().w(px(row_spacing(&t))))
+            .child(sans(div().flex_shrink_0().max_w(px(220.)).truncate(), &t, 13.0, row_name_weight(&t)).child(name.to_string()));
         if let Some(old) = &file.old_path {
             row = row.child(
                 sans(div().ml(px(LABEL_SPACING)).min_w_0().truncate(), &t, 12.0, 400)
@@ -628,12 +628,15 @@ impl MainWindow {
                 this.open_menu(event.position, entries, cx);
             }),
         );
-        div().w_full().px(px(ROW_INSET)).child(row).into_any_element()
+        div().w_full().px(px(row_inset(&t))).child(row).into_any_element()
     }
 
     /// The row's "+12" and "−4" pills, removed lines last.
     pub(crate) fn row_count_pills(&self, added: u32, deleted: u32) -> Div {
         let t = self.theme;
+        if t.definition.is_frost() {
+            return self.line_counts(Some(added), Some(deleted));
+        }
         let pill = |text: String, color: Dynamic| {
             mono(div(), &t, 11.0, 600)
                 .h(px(PILL_HEIGHT))
@@ -669,8 +672,9 @@ impl MainWindow {
             .ok()
             .and_then(|s| s.author.clone())
             .unwrap_or_default();
+        let is_split = t.definition.is_frost();
         let card = div()
-            .rounded(px(NOTE_CARD_RADIUS))
+            .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
             .bg(t.col(t.definition.background))
             .border_1()
             .border_color(t.col(t.definition.raised_ring))
@@ -682,8 +686,8 @@ impl MainWindow {
                     .items_center()
                     .gap(px(INSET_SMALL))
                     .px(px(NOTE_CARD_PADDING))
-                    .pt(px(SUMMARY_TOP))
-                    .pb(px(SUMMARY_BOTTOM))
+                    .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
+                    .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
                     .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
                     .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
                         row.child(
@@ -696,6 +700,7 @@ impl MainWindow {
                     })
                     .child(self.avatar(&author_name, &author_email, COMPOSER_AVATAR)),
             )
+            .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
             .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).pb(px(NOTE_CARD_PADDING)).child(self.changes.description.clone()));
 
         let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
@@ -724,8 +729,9 @@ impl MainWindow {
             .gap(px(INSET_SMALL))
             .px(px(COMPOSER_PADDING))
             .pb(px(COMPOSER_PADDING))
-            .pt(px(4.))
-            .when(!merging, |c| c.children(self.last_commit_row(cx)).children(self.amend_banner(cx)))
+            .pt(px(if is_split { 12. } else { 8. }))
+            .when(is_split, |c| c.border_t_1().border_color(t.col(t.definition.line)))
+            .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
             .child(
                 self.pillow(lead, if amending || merging { None } else { branch }, self.changes.committing, enabled)
@@ -745,6 +751,12 @@ impl MainWindow {
                         }),
                     ),
             );
+        // The last commit, with its Undo, under the button.
+        if let Some(row) = self.last_commit_row(cx).filter(|_| !merging) {
+            column = column
+                .children(is_split.then(|| div().mx(px(-COMPOSER_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
+                .child(row);
+        }
         if let Some(error) = &self.changes.error {
             column = column.child(sans(div(), &t, 12.0, 500).text_color(t.col(t.definition.delete)).child(error.clone()));
         }
@@ -760,7 +772,10 @@ impl MainWindow {
         let lip = fill.blended(if t.appearance == espalier_theme::Appearance::Dark { 0.45 } else { 0.3 }, Color::hex(0x000000));
         let text = t.col(d.palette.prominent_text);
         let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(div().flex_shrink_0().child(lead.clone() + if working { "…" } else { "" }));
-        if let (Some(branch), false) = (branch, working) {
+        let is_capsule = d.is_frost();
+        if let (Some(branch), false, true) = (&branch, working, is_capsule) {
+            label = label.child(div().flex_shrink_0().child("to")).child(sans(div(), &t, 13., 700).min_w_0().truncate().child(branch.clone()));
+        } else if let (Some(branch), false) = (branch, working) {
             label = label.child(div().flex_shrink_0().child("to")).child(
                 div()
                     .min_w_0()
@@ -776,10 +791,11 @@ impl MainWindow {
             );
         }
         let shortcut = || sans(div().flex_shrink_0(), &t, 10.0, 500).text_color(text.opacity(0.7));
+        let radius = if is_capsule { CAPSULE_HEIGHT / 2. } else { PILLOW_RADIUS };
         let face = div()
-            .h(px(PILLOW_HEIGHT))
+            .h(px(if is_capsule { CAPSULE_HEIGHT } else { PILLOW_HEIGHT }))
             .px(px(PILLOW_PADDING))
-            .rounded(px(PILLOW_RADIUS))
+            .rounded(px(radius))
             .bg(hsla(fill))
             .flex()
             .items_center()
@@ -791,7 +807,7 @@ impl MainWindow {
         let lip_height = d.control_lip * 1.5;
         let pillow = div()
             .pb(px(lip_height))
-            .rounded(px(PILLOW_RADIUS))
+            .rounded(px(radius))
             .bg(hsla(lip))
             .child(face);
         if enabled || working {
@@ -872,16 +888,39 @@ pub(crate) fn block_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
 
 // MARK: - Controls
 
+/// A file row's height, inset, and the space between its parts: roomy, or
+/// Frost's compact.
+pub(crate) fn row_height(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 30. } else { 38. }
+}
+
+pub(crate) fn row_inset(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 6. } else { 8. }
+}
+
+pub(crate) fn row_spacing(t: &Theme) -> f32 {
+    if t.definition.is_frost() { 9. } else { 10. }
+}
+
+pub(crate) fn row_name_weight(t: &Theme) -> espalier_theme::Weight {
+    if t.definition.is_frost() { 500 } else { 600 }
+}
+
+fn checkbox_side(t: &Theme) -> f32 {
+    if t.definition.is_frost() { FLAT_CHECKBOX } else { CHECKBOX }
+}
+
 /// The key checkbox: an empty box a rim of `line2` around the background
 /// with a lip along the bottom; checked or mixed, the accent face on a lip
 /// a shade deeper, with the check or the dash in the marks' color.
 pub(crate) fn checkbox(t: &Theme, state: Check, enabled: bool) -> Div {
-    checkbox_sized(t, state, enabled, CHECKBOX)
+    checkbox_sized(t, state, enabled, checkbox_side(t))
 }
 
 pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) -> Div {
     let d = t.definition;
-    let scale = side / CHECKBOX;
+    let is_flat = d.is_frost();
+    let scale = side / checkbox_side(t);
     let accent = t.c(d.palette.accent);
     let lip = accent.blended(if t.appearance == espalier_theme::Appearance::Dark { 0.45 } else { 0.3 }, Color::hex(0x000000));
     let (rim, face) = match state {
@@ -889,20 +928,22 @@ pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) 
         _ => (hsla(lip), hsla(accent)),
     };
     let marks = t.col(d.palette.marks);
-    let radius = CHECKBOX_RADIUS * scale;
+    let radius = if is_flat { d.radii.small } else { CHECKBOX_RADIUS } * scale;
+    // A flat box is a 1-point border, or the accent alone.
+    let (rim_width, lip_height, mark_width) = if is_flat { (1., 0., FLAT_MARK) } else { (CHECKBOX_RIM, CHECKBOX_LIP, CHECKBOX_MARK) };
     let paint = move |bounds: Bounds<Pixels>, window: &mut Window| {
         let o = bounds.origin;
         let s = |v: f32| px(v * scale);
         window.paint_quad(gpui::fill(bounds, rim).corner_radii(px(radius)));
         let (inset, lip_h) = match state {
-            Check::Off => (CHECKBOX_RIM, CHECKBOX_LIP),
-            _ => (0.0, CHECKBOX_LIP),
+            Check::Off => (rim_width, lip_height),
+            _ => (0.0, lip_height),
         };
         let face_bounds = Bounds::new(
             point(o.x + s(inset), o.y + s(inset)),
             gpui::size(px(side) - s(inset * 2.), px(side) - s(inset * 2. + lip_h)),
         );
-        let face_radius = if state == Check::Off { (radius - CHECKBOX_RIM * scale).max(1.) } else { radius };
+        let face_radius = if state == Check::Off { (radius - rim_width * scale).max(1.) } else { radius };
         window.paint_quad(gpui::fill(face_bounds, face).corner_radii(px(face_radius)));
         let points: &[(f32, f32)] = match state {
             Check::On => &[(0.29, 0.52), (0.44, 0.67), (0.72, 0.35)],
@@ -914,8 +955,8 @@ pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) 
         }
         let f = face_bounds;
         let at = |(x, y): (f32, f32)| point(f.origin.x + f.size.width * x, f.origin.y + f.size.height * y);
-        let mut builder = PathBuilder::stroke(px(CHECKBOX_MARK * scale)).with_style(gpui::PathStyle::Stroke(gpui::StrokeOptions {
-            line_width: CHECKBOX_MARK * scale,
+        let mut builder = PathBuilder::stroke(px(mark_width * scale)).with_style(gpui::PathStyle::Stroke(gpui::StrokeOptions {
+            line_width: mark_width * scale,
             line_cap: gpui::LineCap::Round,
             line_join: gpui::LineJoin::Round,
             ..Default::default()

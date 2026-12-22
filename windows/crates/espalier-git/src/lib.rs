@@ -41,7 +41,7 @@ pub use branch_edits::{
 };
 pub use names::{ref_name_conflict, sanitized_ref_name, RefNameConflict};
 pub use stashing::{apply_stash, drop_stash, pop_stash};
-pub use sync::{describe_sync_error, fetch, force_push, get_remotes, is_ancestor, pull, push, split_upstream, SyncAction};
+pub use sync::{describe_sync_error, fast_forward_other_branches, fetch, fetch_and_fast_forward, force_push, get_remotes, is_ancestor, pull, push, remotes_to_fetch, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;

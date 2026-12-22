@@ -297,6 +297,7 @@ impl MainWindow {
             .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.request_undo(sha.clone(), cx))))
             .child(icon(Icon::Undo, 12., t.col(d.text2)))
             .child(sans(div(), &t, 12.0, 500).text_color(t.col(d.text)).child("Undo"));
+        let is_card = !d.is_frost();
         Some(
             div()
                 .pl(px(9.))
@@ -307,7 +308,7 @@ impl MainWindow {
                 .gap(px(10.))
                 .rounded(px(d.radii.card))
                 .bg(t.col(d.field))
-                .child(div().w(px(18.)).flex().justify_center().child(icon(Icon::History, 14., t.col(d.text2))))
+                .children(is_card.then(|| div().w(px(18.)).flex().justify_center().child(icon(Icon::History, 14., t.col(d.text2)))))
                 .child(
                     div()
                         .flex_1()
@@ -316,9 +317,10 @@ impl MainWindow {
                         .flex_col()
                         .gap(px(2.))
                         .child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child(format!("Committed {}", crate::formatting::relative_time(commit.author.seconds))))
-                        .child(sans(div().truncate(), &t, text_style::BODY, 600).text_color(t.col(d.text)).child(commit.summary.clone())),
+                        .child(sans(div().truncate(), &t, text_style::BODY, if is_card { 600 } else { 500 }).text_color(t.col(d.text)).child(commit.summary.clone())),
                 )
                 .child(undo)
+                .when(!is_card, |r| r.pl(px(0.)).pr(px(0.)).py(px(0.)).gap(px(8.)).bg(gpui::transparent_black()))
                 .into_any_element(),
         )
     }

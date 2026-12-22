@@ -1,4 +1,6 @@
 //! Espalier's state layer for Windows, ported from the Mac app's
-//! EspalierCore: so far the History graph's lane layout.
+//! EspalierCore: the History graph's lane layout, and which file events
+//! change a repository.
 
 pub mod graph;
+pub mod watch;

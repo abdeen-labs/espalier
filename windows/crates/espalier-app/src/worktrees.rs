@@ -10,7 +10,7 @@ use espalier_git::{
     add_worktree, is_ancestor, remove_worktree, rename_worktree, same_folder, sanitized_ref_name, split_upstream, ExecOptions, GitError, Worktree,
     WorktreeBranch,
 };
-use espalier_theme::{orchard, text_style};
+use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, Focusable, SharedString, Window};
 
 use crate::branches::{describe_branch_error, Notice, Sheet};
@@ -50,6 +50,8 @@ pub struct RewriteStart {
     upstream_tip: String,
 }
 
+/// The worktrees' leaf.
+const WORKTREES: espalier_theme::Dynamic = espalier_theme::Dynamic::fixed(0x3E9A57, 0x338448);
 const SUGGESTIONS: usize = 10;
 
 impl MainWindow {
@@ -428,7 +430,7 @@ impl MainWindow {
             let mark = if worktree.is_missing() {
                 div().w(px(15.)).flex().justify_center().child(icon(Icon::StatusUnknown, 13., t.col(d.text3)))
             } else {
-                self.branch_dot(orchard::LEAF, is_current)
+                self.branch_dot(WORKTREES, is_current)
             };
             let detail_text = div().flex_shrink(2.).min_w_0().truncate();
             let detail_text = if worktree.branch.is_some() { sans(detail_text, &t, 12., 400) } else { mono(detail_text, &t, 11., 400) };

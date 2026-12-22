@@ -80,6 +80,68 @@ pub fn fetch(runtime: &GitRuntime, path: &Path, remote: &str, base: &ExecOptions
     Ok(())
 }
 
+/// The remotes a fetch fetches, each once: the current branch's, then the
+/// default one; with `including_others`, then the rest. `remotes` has the
+/// default one first.
+pub fn remotes_to_fetch(upstream: Option<&str>, remotes: &[String], including_others: bool) -> Vec<String> {
+    let current = upstream.map(|u| split_upstream(u, remotes).0).filter(|r| remotes.contains(r));
+    let others = if including_others { remotes } else { &[] };
+    let mut unique: Vec<String> = Vec::new();
+    for remote in current.iter().chain(remotes.first()).chain(others) {
+        if !unique.contains(remote) {
+            unique.push(remote.clone());
+        }
+    }
+    unique
+}
+
+/// Fetches `remotes`, then moves the other branches up to their upstreams.
+/// A remote that fails doesn't stop the rest; the first failure is
+/// returned.
+pub fn fetch_and_fast_forward(runtime: &GitRuntime, path: &Path, remotes: &[String], base: &ExecOptions) -> Result<(), GitError> {
+    let mut result = Ok(());
+    for remote in remotes {
+        let fetched = fetch(runtime, path, remote, base);
+        if result.is_ok() {
+            result = fetched;
+        }
+    }
+    // The fetch is what was asked for; a branch that stays behind is no
+    // failure of it.
+    let _ = fast_forward_other_branches(runtime, path, base);
+    result
+}
+
+/// Moves every local branch that's only behind its upstream up to it, but
+/// the ones checked out, here or in another worktree. Git itself leaves a
+/// branch with commits of its own alone.
+pub fn fast_forward_other_branches(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
+    let output = runtime.git(
+        &["for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)%00%(worktreepath)", "refs/heads", "refs/remotes"],
+        path,
+        "getBranchesDifferingFromUpstream",
+        base,
+    )?;
+    let text = output.stdout_text();
+    let refs: Vec<Vec<&str>> = text.lines().map(|l| l.split('\0').collect::<Vec<_>>()).filter(|f| f.len() == 5 && f[3].is_empty()).collect();
+    let pairs: Vec<String> = refs
+        .iter()
+        .filter(|f| f[0].starts_with("refs/heads/") && !f[2].is_empty() && f[4].is_empty())
+        .filter(|f| refs.iter().any(|r| r[0] == f[2] && r[0].starts_with("refs/remotes/") && r[1] != f[1]))
+        .map(|f| format!("{}:{}", f[2], f[0]))
+        .collect();
+    if pairs.is_empty() {
+        return Ok(());
+    }
+    let mut options = base.clone();
+    // The reflog reads as a pull; 1 says a branch couldn't move.
+    options.env.insert("GIT_REFLOG_ACTION".into(), Some("pull".into()));
+    options.stdin = Some(pairs.join("\n").into_bytes());
+    options.success_exit_codes = vec![0, 1];
+    runtime.git(&["fetch", ".", "--show-forced-updates", "--no-write-fetch-head", "--stdin"], path, "fastForwardBranches", &options)?;
+    Ok(())
+}
+
 /// Pulls the current branch's upstream from `remote`. A merge is the
 /// default for diverged branches unless `pull.ff` or `pull.rebase` say
 /// otherwise; a rebase uses the merge backend.

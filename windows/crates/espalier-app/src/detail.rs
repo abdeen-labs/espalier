@@ -23,7 +23,6 @@ const TITLE_SPACING: f32 = 6.0;
 const BODY_SPACING: f32 = 12.0;
 const SHA_PILL_HEIGHT: f32 = 26.0;
 /// The pane headers over the files and the diff (Default's).
-pub(crate) const HEADER_HEIGHT: f32 = 46.0;
 pub(crate) const HEADER_PADDING: f32 = 14.0;
 /// File rows (Metrics.FileList: 34 at the default text size) and their tile.
 const FILE_ROW_HEIGHT: f32 = 34.0;
@@ -80,21 +79,24 @@ impl MainWindow {
     pub(crate) fn status_tile(&self, kind: AppFileStatusKind, size: f32) -> Div {
         let t = &self.theme;
         let (letter, color) = status_look(t, kind);
+        // Frost's is a smaller, fainter square.
+        let is_square = t.definition.is_frost();
+        let (size, radius, letter_size, fill) = if is_square { (size * 0.85, 6. / 17. * 20., 9.5 / 17. * 20., (0.15, 0.15)) } else { (size, TILE_RADIUS, TILE_LETTER, TILE_TINT) };
         let tile = div()
             .flex_shrink_0()
             .size(px(size))
-            .rounded(px(TILE_RADIUS * size / TILE_SIZE))
-            .bg(tint(t, color, TILE_TINT))
+            .rounded(px(radius * size / TILE_SIZE))
+            .bg(tint(t, color, fill))
             .flex()
             .items_center()
             .justify_center()
             .text_color(t.col(color))
             .child(letter);
-        mono(tile, t, TILE_LETTER * size / TILE_SIZE, 700)
+        mono(tile, t, letter_size * size / TILE_SIZE, 700)
     }
 
     /// "+12 −4", bold counts in the add and delete colors.
-    fn line_counts(&self, added: Option<u32>, deleted: Option<u32>) -> Div {
+    pub(crate) fn line_counts(&self, added: Option<u32>, deleted: Option<u32>) -> Div {
         let t = &self.theme;
         let mut row = div().flex().gap(px(6.)).flex_shrink_0();
         if let Some(a) = added.filter(|a| *a > 0) {
@@ -109,6 +111,9 @@ impl MainWindow {
     /// The joined pills over the diff: added on the leading end, deleted
     /// on the trailing.
     pub(crate) fn count_pills(&self, added: u32, deleted: u32) -> Div {
+        if self.theme.definition.is_frost() {
+            return self.line_counts(Some(added), Some(deleted));
+        }
         let t = &self.theme;
         let part = |text: String, color: Dynamic| {
             mono(div(), t, 11.0, 700)
@@ -140,7 +145,18 @@ impl MainWindow {
 
         let files = self.files_column(cx);
         let diff = self.diff_column(cx);
-        card.child(div().w_full().flex_shrink_0().p(px(OUTER_PADDING)).child(self.commit_header(commit)))
+        let header = if t.definition.is_frost() {
+            div()
+                .px(px(16.))
+                .pt(px(16.))
+                .pb(px(14.))
+                .border_b_1()
+                .border_color(t.col(t.definition.line))
+                .child(self.plain_commit_header(commit))
+        } else {
+            div().p(px(OUTER_PADDING)).child(self.commit_header(commit))
+        };
+        card.child(header.w_full().flex_shrink_0())
             .child(
                 div()
                     .flex_1()
@@ -155,6 +171,51 @@ impl MainWindow {
 
     fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
         self.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
+    }
+
+    /// Frost's header, straight on the pane: the title, who wrote it and
+    /// when beside the SHA's chip, then the body.
+    fn plain_commit_header(&self, c: &Commit) -> Div {
+        let t = &self.theme;
+        let d = &t.definition;
+        let sha = c.sha.clone();
+        let chip = mono(div(), t, 11., 400)
+            .id("copy-sha")
+            .cursor_pointer()
+            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone())))
+            .flex_shrink_0()
+            .px(px(8.))
+            .py(px(2.))
+            .flex()
+            .items_center()
+            .gap(px(5.))
+            .rounded_full()
+            .bg(t.col(d.field))
+            .text_color(t.col(d.text2))
+            .child(c.short_sha.clone())
+            .child(icon(Icon::Copy, 10., t.col(d.text2)));
+        let metadata = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .child(self.avatar(&c.author.name, &c.author.email, 18.))
+            .child(sans(div().flex_shrink_0(), t, 12., 500).child(c.author.name.clone()))
+            .child(sans(div().min_w_0().truncate(), t, 12., 400).text_color(t.col(d.text3)).child(format!("authored {}", relative_time(c.author.seconds))))
+            .children(c.tags.iter().map(|tag| self.capsule(&crate::views::Capsule::Tag(tag.clone()))))
+            .child(div().flex_1())
+            .child(chip);
+        let title = sans(div(), t, d.commit_title_size, d.commit_title_weight).w_full().line_clamp(3);
+        let title = if c.summary.is_empty() { title.text_color(t.col(d.text3)).child("Empty commit message") } else { title.child(c.summary.clone()) };
+        let body = c.body.trim();
+        div().w_full().flex().flex_col().child(title).child(metadata.pt(px(8.))).children((!body.is_empty()).then(|| {
+            sans(div().w_full().mt(px(10.)), t, 12., 400)
+                .line_height(px(18.))
+                .max_h(px(36.))
+                .overflow_hidden()
+                .text_color(t.col(d.text2))
+                .line_clamp(2)
+                .child(body.to_string())
+        }))
     }
 
     /// The header card: avatar, title and byline, the SHA pill, then the
@@ -245,7 +306,7 @@ impl MainWindow {
             Err(e) => return column.p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()),
         };
         let header = div()
-            .h(px(HEADER_HEIGHT))
+            .h(px(t.definition.pane_header_height()))
             .flex_shrink_0()
             .px(px(HEADER_PADDING))
             .flex()
@@ -268,7 +329,7 @@ impl MainWindow {
                         let (name, _) = split_path(&file.path);
                         let mut row = div()
                             .id(("file", ix))
-                            .h(px(FILE_ROW_HEIGHT))
+                            .h(px(if t.definition.is_frost() { 30. } else { FILE_ROW_HEIGHT }))
                             .w_full()
                             .px(px(8.))
                             .flex()

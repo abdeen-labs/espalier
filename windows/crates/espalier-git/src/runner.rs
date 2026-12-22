@@ -89,6 +89,10 @@ impl GitRuntime {
         // Git never asks on a terminal the app doesn't have.
         vars.push(("GIT_TERMINAL_PROMPT".into(), Some("0".into())));
 
+        // Reading the repository never writes its index, which would look like
+        // a change to whoever watches it.
+        vars.push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
+
         for (key, value) in extra {
             vars.push((key.into(), value.as_ref().map(Into::into)));
         }

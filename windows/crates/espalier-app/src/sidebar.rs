@@ -14,9 +14,17 @@ use crate::style::{mono, sans, ThemeExt};
 use crate::views::{MainWindow, Place, WINDOW_EDGE};
 
 /// Metrics.SidebarRows and Metrics.Sidebar, roomy.
-const ROW_HEIGHT: f32 = 34.;
-const HEADER_TOP: f32 = 8.;
-const HEADER_BOTTOM: f32 = 3.;
+
+/// A row's height, and the room over and under a section's header: roomy,
+/// or Frost's compact.
+fn row_height(t: &espalier_theme::Theme) -> f32 {
+    if t.definition.is_frost() { 28. } else { 34. }
+}
+
+fn header_room(t: &espalier_theme::Theme) -> (f32, f32) {
+    if t.definition.is_frost() { (0., 0.) } else { (8., 3.) }
+}
+
 const SYMBOL_WIDTH: f32 = 16.;
 const COUNT_PILL_HEIGHT: f32 = 18.;
 /// Between the branches at the top and their groups.
@@ -26,7 +34,7 @@ const INDENT: f32 = 14.;
 const DISCLOSURE_WIDTH: f32 = 19.;
 const DOT_HALO: f32 = 3.;
 /// The places' colors (PlaceIdentity).
-const TAGS: Dynamic = Dynamic::fixed(0xE0A21B, 0xC48A10);
+pub(crate) const TAGS: Dynamic = Dynamic::fixed(0xE0A21B, 0xC48A10);
 pub(crate) const STASHES: Dynamic = Dynamic::fixed(0x9061D6, 0x7D52C2);
 
 /// Names in the order Windows and the Finder sort them: runs of digits by
@@ -106,13 +114,18 @@ impl MainWindow {
                 cx.notify();
             }))
             .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(d.text3)))
-            .child(sans(div(), t, 14., 700).text_color(t.col(d.text)).child(title.to_string()))
+            .child(if d.is_frost() {
+                sans(div(), t, d.section_label_size, d.section_label_weight).text_color(t.col(d.text2)).child(title.to_string())
+            } else {
+                sans(div(), t, 14., 700).text_color(t.col(d.text)).child(title.to_string())
+            })
             .children((!open).then(|| self.count_pill(count)));
+        let (top, bottom) = header_room(t);
         div()
             .mx(px(WINDOW_EDGE - 2.))
-            .pt(px(HEADER_TOP))
-            .pb(px(HEADER_BOTTOM))
-            .h(px(28. + HEADER_TOP + HEADER_BOTTOM))
+            .pt(px(top))
+            .pb(px(bottom))
+            .h(px(28. + top + bottom))
             .flex_shrink_0()
             .pl(px(metrics::sidebar::ROW_INSET - 6.))
             .pr(px(metrics::sidebar::ROW_INSET))
@@ -125,6 +138,9 @@ impl MainWindow {
     /// A count on the field's fill (CountPill).
     fn count_pill(&self, count: usize) -> Div {
         let t = &self.theme;
+        if t.definition.is_frost() {
+            return mono(div(), t, 11., 500).text_color(t.col(t.definition.text3)).child(count.to_string());
+        }
         sans(div(), t, 11., 700)
             .h(px(COUNT_PILL_HEIGHT))
             .min_w(px(COUNT_PILL_HEIGHT))
@@ -145,15 +161,16 @@ impl MainWindow {
         let d = &t.definition;
         let selected = self.place == place;
         let color = match tint {
-            _ if selected => d.palette.accent,
-            Some(tint) => tint,
-            None => d.text2,
+            _ if selected => d.sidebar_selection_icon,
+            // Frost's symbols are plain.
+            Some(tint) if !d.is_frost() => tint,
+            _ => d.text2,
         };
         let weight = if selected && d.sidebar_selection_is_bold { 700 } else { 500 };
         div()
             .id(SharedString::from(id))
             .mx(px(WINDOW_EDGE - 2.))
-            .h(px(ROW_HEIGHT))
+            .h(px(row_height(&self.theme)))
             .flex_shrink_0()
             .px(px(metrics::sidebar::ROW_INSET))
             .flex()
@@ -225,14 +242,22 @@ impl MainWindow {
                 (Some(name), None) if matches(name) => rows.push(
                     self.row_frame(0)
                         .child(self.branch_dot(t.definition.palette.accent, true))
-                        .child(self.candy_pill(name.clone(), t.definition.palette.accent, false))
+                        .child(if t.definition.is_frost() {
+                            sans(div(), t, text_style::BODY, 600).child(name.clone())
+                        } else {
+                            self.candy_pill(name.clone(), t.definition.palette.accent, false)
+                        })
                         .into_any_element(),
                 ),
                 _ => {}
             }
             rows.extend(content.leading.iter().map(|row| self.branch_row(s, row, 0, cx)));
             if !rows.is_empty() && !(content.other.is_empty() && content.remotes.is_empty()) {
-                rows.push(div().h(px(GROUP_GAP)).flex_shrink_0().into_any_element());
+                rows.push(if t.definition.is_frost() {
+                    div().mx(px(WINDOW_EDGE)).my(px(4.)).h(px(1.)).flex_shrink_0().bg(t.col(t.definition.line)).into_any_element()
+                } else {
+                    div().h(px(GROUP_GAP)).flex_shrink_0().into_any_element()
+                });
             }
             if !content.other.is_empty() {
                 let open = is_filtering || self.section_is_open("branches.other", true);
@@ -319,7 +344,7 @@ impl MainWindow {
     fn row_frame(&self, depth: usize) -> Div {
         div()
             .mx(px(WINDOW_EDGE - 2.))
-            .h(px(ROW_HEIGHT))
+            .h(px(row_height(&self.theme)))
             .flex_shrink_0()
             .pl(px(metrics::sidebar::ROW_INSET + INDENT * depth as f32))
             .pr(px(metrics::sidebar::ROW_INSET))
@@ -372,7 +397,7 @@ impl MainWindow {
     pub(crate) fn branch_dot(&self, color: Dynamic, is_current: bool) -> Div {
         let t = &self.theme;
         let dot = div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(color));
-        let halo = div().p(px(DOT_HALO)).rounded_full().when(is_current, |h| h.bg(crate::style::hsla(t.ref_tag_fill(color)))).child(dot);
+        let halo = div().p(px(DOT_HALO)).rounded_full().when(is_current && !t.definition.is_frost(), |h| h.bg(crate::style::hsla(t.ref_tag_fill(color)))).child(dot);
         div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(halo)
     }
 
@@ -387,7 +412,9 @@ impl MainWindow {
         let weight = if selected && d.sidebar_selection_is_bold { 700 } else { 500 };
         let count_color = t.col(if selected { d.sidebar_selection_text } else { d.text3 });
         let (reference, menu_reference) = (row.reference.clone(), row.reference.clone());
-        let name = if row.is_current {
+        let name = if row.is_current && d.is_frost() {
+            sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 600).child(row.title.clone())
+        } else if row.is_current {
             div().flex_1().min_w_0().overflow_hidden().flex().child(self.candy_pill(row.title.clone(), color, false))
         } else {
             sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, weight).child(row.title.clone())
@@ -399,8 +426,8 @@ impl MainWindow {
                     .flex()
                     .flex_shrink_0()
                     .gap(px(4.))
-                    .children((ahead > 0).then(|| self.candy_pill(format!("↑{ahead}"), d.palette.accent, false)))
-                    .children((behind > 0).then(|| self.candy_pill(format!("↓{behind}"), d.text2, false))),
+                    .children((ahead > 0).then(|| self.tracking_count(format!("↑{ahead}"), d.palette.accent, 600)))
+                    .children((behind > 0).then(|| self.tracking_count(format!("↓{behind}"), d.text2, 500))),
             ),
             Tracking::NotPublished => Some(div().child(icon(Icon::NoUpstream, 12., count_color))),
             Tracking::UpstreamGone => Some(div().child(icon(Icon::UpstreamGone, 12., count_color))),
@@ -425,6 +452,12 @@ impl MainWindow {
             .child(name)
             .children(tracking)
             .into_any_element()
+    }
+
+    /// Commits ahead or behind: in a pill, or as text in Frost.
+    fn tracking_count(&self, text: String, color: Dynamic, weight: espalier_theme::Weight) -> Div {
+        let t = &self.theme;
+        if t.definition.is_frost() { mono(div(), t, 11., weight).text_color(t.col(color)).child(text) } else { self.candy_pill(text, color, false) }
     }
 
     fn tag_row(&self, name: &str, sha: &str, cx: &mut Context<Self>) -> AnyElement {

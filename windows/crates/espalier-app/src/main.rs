@@ -24,6 +24,7 @@ mod icons;
 mod integrations;
 mod menu;
 mod preferences;
+mod refreshing;
 mod settings;
 mod repo;
 mod sidebar;
