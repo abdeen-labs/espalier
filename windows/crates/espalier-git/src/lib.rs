@@ -18,6 +18,7 @@ mod rewriting;
 pub mod runner;
 mod pull_request_form;
 mod stashing;
+mod work;
 pub mod status;
 pub mod sync;
 pub mod working;
@@ -55,6 +56,10 @@ pub use sync::{describe_sync_error, fast_forward_other_branches, fetch, fetch_an
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;
+pub use work::{
+    clean_up, plan_clean_up, push_target, push_worktree, snapshot_worktree, CleanUpKind, CleanUpOutcome, CleanUpPlan, CleanUpRequest, PushRefusal,
+    PushTarget, WorktreeSnapshot,
+};
 pub use worktrees::{add_worktree, list_worktrees, remove_worktree, rename_worktree, same_folder, worktree_holding, Worktree, WorktreeBranch};
 pub use working::{commit_files, create_commit, oversized_files, parse_author, split_co_authors, CommitOptions, files_diff_text, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
