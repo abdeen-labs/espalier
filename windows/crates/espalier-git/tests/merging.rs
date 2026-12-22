@@ -364,3 +364,122 @@ fn undoing_a_side_brings_the_conflict_back() {
     };
     assert_eq!(sides(repo.read("a.txt")), sides(marked));
 }
+
+// MARK: Resolutions made elsewhere
+
+use espalier_git::{apply_resolutions, commits_of_sides, merge_head_branch, read_conflicted, resolution_diff, ConflictedText, FileChange, NotApplied};
+
+/// main and feature conflict in every file of `names`, and in "gone.txt",
+/// which main deleted.
+fn conflicting_in(names: &[&str]) -> Repo {
+    let repo = Repo::new();
+    let write = |text: &[u8]| names.iter().for_each(|n| repo.write(n, text));
+    write(b"base\n");
+    repo.write("gone.txt", b"base\n");
+    repo.commit_all("Start");
+    repo.branch("feature");
+    write(b"feature\n");
+    repo.write("gone.txt", b"feature\n");
+    repo.commit_all("Feature work");
+    repo.checkout("main");
+    write(b"main\n");
+    fs::remove_file(repo.path().join("gone.txt")).unwrap();
+    repo.commit_all("Main work");
+    assert_eq!(merge(&repo.rt, repo.path(), "feature", false, &repo.opts).unwrap(), OperationResult::Conflicts);
+    repo
+}
+
+fn text(repo: &Repo, name: &str) -> String {
+    match read_conflicted(repo.path(), &repo.file(name), 1_000) {
+        ConflictedText::Text(text) => text,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn apply(repo: &Repo, changes: &[(&str, FileChange)]) -> Vec<(String, NotApplied)> {
+    let changes: Vec<_> = changes.iter().map(|(path, change)| (path.to_string(), change.clone())).collect();
+    apply_resolutions(&repo.rt, repo.path(), &changes, &repo.opts).unwrap()
+}
+
+#[test]
+fn resolutions_are_written_and_staged_only_over_what_was_resolved() {
+    let repo = conflicting_in(&["[a].txt", "a", "edited.txt", "fixed.txt", "staged.txt", "side.txt"]);
+    let resolved = |name: &str| FileChange::Text { expected: text(&repo, name), resolved: "both\r\n".into() };
+    let names = ["[a].txt", "edited.txt", "fixed.txt", "staged.txt"];
+    let mut changes: Vec<_> = names.iter().map(|n| (*n, resolved(n))).collect();
+    changes.extend([("side.txt", FileChange::Side(Side::Theirs)), ("gone.txt", FileChange::Keep), ("a", FileChange::Delete)]);
+    let edited = [text(&repo, "edited.txt").as_bytes(), b"more\n"].concat();
+    repo.write("edited.txt", &edited);
+    repo.write("fixed.txt", b"mine\n");
+    repo.write("staged.txt", b"mine\n");
+    repo.git(&["add", "staged.txt"]);
+    let left = apply(&repo, &changes);
+    assert_eq!(
+        left,
+        [
+            ("edited.txt".into(), NotApplied::ChangedSinceResolution),
+            ("fixed.txt".into(), NotApplied::AlreadyResolved),
+            ("staged.txt".into(), NotApplied::AlreadyResolved),
+            // Neither side deleted it.
+            ("a".into(), NotApplied::AlreadyResolved),
+        ]
+    );
+    assert_eq!(conflicted_files(&repo.rt, repo.path(), &repo.opts).unwrap(), ["a", "edited.txt", "fixed.txt"]);
+    assert_eq!(repo.git(&["show", ":[a].txt"]), "both\r\n");
+    assert_eq!(repo.read("[a].txt"), b"both\r\n");
+    assert_eq!(repo.read("edited.txt"), edited);
+    assert_eq!((repo.read("fixed.txt"), repo.read("staged.txt")), (b"mine\n".to_vec(), b"mine\n".to_vec()));
+    assert_eq!(repo.read("side.txt"), b"feature\n");
+    assert_eq!(repo.read("gone.txt"), b"feature\n");
+}
+
+#[test]
+fn a_deletion_can_be_accepted() {
+    let repo = conflicting_in(&["a.txt"]);
+    assert_eq!(read_conflicted(repo.path(), &repo.file("gone.txt"), 1_000), ConflictedText::DeletedBy(Side::Ours));
+    assert_eq!(apply(&repo, &[("gone.txt", FileChange::Delete)]), []);
+    assert!(!repo.exists("gone.txt"));
+    assert_eq!(conflicted_files(&repo.rt, repo.path(), &repo.opts).unwrap(), ["a.txt"]);
+}
+
+#[test]
+fn conflicted_files_that_cannot_be_written_back_are_not_read() {
+    let repo = conflicting_in(&["a.txt"]);
+    let mut file = repo.file("a.txt");
+    assert_eq!(read_conflicted(repo.path(), &file, 5), ConflictedText::TooLarge);
+    repo.write("a.txt", b"caf\xe9\n<<<<<<< a\n=======\n>>>>>>> b\n");
+    assert_eq!(read_conflicted(repo.path(), &file, 1_000), ConflictedText::Unreadable);
+    let outside = tempfile::NamedTempFile::new().unwrap();
+    file.path = format!("../{}", outside.path().file_name().unwrap().to_string_lossy());
+    let found = read_conflicted(repo.path(), &file, 1_000);
+    assert_eq!(found, ConflictedText::OutsideRepository);
+    file.path = "missing.txt".into();
+    assert_eq!(read_conflicted(repo.path(), &file, 1_000), ConflictedText::UnresolvablePath);
+}
+
+#[test]
+fn a_resolution_is_shown_against_the_file_on_disk() {
+    let repo = conflicting_in(&["a.txt"]);
+    repo.git(&["config", "core.autocrlf", "true"]);
+    let lines = |change: Result<&str, Side>, path: &str| {
+        let shown = resolution_diff(&repo.rt, repo.path(), path, change, false, &repo.opts).unwrap();
+        let changed = shown.diff.lines.iter().filter(|l| matches!(l.kind, espalier_git::DiffLineKind::Add | espalier_git::DiffLineKind::Delete)).count();
+        (shown.new, changed)
+    };
+    assert_eq!(lines(Ok("main\n"), "a.txt"), ("main\n".into(), 4));
+    // As a checkout would write it.
+    assert_eq!(lines(Err(Side::Theirs), "a.txt").0, "feature\r\n");
+    assert_eq!(lines(Err(Side::Ours), "gone.txt").0, "");
+}
+
+#[test]
+fn each_sides_commits_are_the_ones_since_they_parted() {
+    let repo = conflicting_in(&["a.txt"]);
+    assert_eq!(merge_head_branch(&repo.rt, repo.path(), &repo.opts).as_deref(), Some("feature"));
+    let commits = |theirs: &str| commits_of_sides(&repo.rt, repo.path(), "main", theirs, 10, &repo.opts);
+    let summaries = commits("feature").map(|(a, b)| [a, b].map(|c| c.into_iter().map(|c| c.summary).collect::<Vec<_>>()));
+    assert_eq!(summaries.unwrap(), [["Main work"], ["Feature work"]]);
+    assert!(commits("nowhere").is_none());
+    repo.git(&["branch", "twin", "feature"]);
+    assert_eq!(merge_head_branch(&repo.rt, repo.path(), &repo.opts), None);
+}

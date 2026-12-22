@@ -12,7 +12,8 @@ pub mod merging;
 mod names;
 mod pull_requests;
 pub mod repository;
-pub mod rewriting;
+pub mod resolutions;
+mod rewriting;
 pub mod runner;
 mod stashing;
 pub mod status;
@@ -28,6 +29,10 @@ pub use merging::{
     abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, in_progress, is_conflicted,
     is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase, resolve_block, resolve_block_in_file, resolve_with_side,
     undo_resolution, BlockChoice, ConflictBlock, InProgress, OperationResult, Side,
+};
+pub use resolutions::{
+    apply_resolutions, commits_of_sides, deleted_side, merge_head_branch, read_conflicted, resolution_diff, ConflictedText, FileChange, NotApplied,
+    ResolutionDiff,
 };
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{

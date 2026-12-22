@@ -2,6 +2,9 @@
 //! and the commits and pull requests behind them (ConflictContext.swift).
 
 use std::fmt::Write;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 /// Larger files aren't read.
 pub const MAX_FILE_SIZE: u64 = 10_485_760;
@@ -116,6 +119,20 @@ impl ConflictContext {
     pub fn restricted(&self, paths: &[String]) -> Self {
         Self { files: self.files.iter().filter(|f| paths.contains(&f.path)).cloned().collect(), ..self.clone() }
     }
+}
+
+/// The pull requests commit messages mention by number ("#7", "GH-7"),
+/// leaving out other repositories' ("owner/name#7").
+pub fn pull_request_numbers<'a>(messages: impl IntoIterator<Item = &'a str>) -> Vec<u64> {
+    static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)([\w./-]*)(?:#|gh-)([0-9]+)\b").unwrap());
+    let mut numbers = Vec::new();
+    for mention in messages.into_iter().flat_map(|m| MENTION.captures_iter(m)) {
+        match mention[2].parse() {
+            Ok(number) if number > 0 && !mention[1].contains(char::is_alphanumeric) && !numbers.contains(&number) => numbers.push(number),
+            _ => {}
+        }
+    }
+    numbers
 }
 
 pub(crate) fn utf16(text: &str) -> usize {
@@ -346,6 +363,12 @@ mod tests {
         assert_eq!(skipped(long).unwrap(), "Conflict contains lines too long to resolve automatically");
         // A heading's underline and longer runs aren't markers.
         assert_eq!(skipped(format!("Title\n========\n<<<<<<<<\n{one}")), None);
+    }
+
+    #[test]
+    fn mentions_are_of_this_repositorys_pull_requests() {
+        let messages = ["Draw tides (#7)", "Fixes #12, gh-3 and #7.\nSee owner/name#8, name#9, #0, #4a and https://example.com/pull/5"];
+        assert_eq!(pull_request_numbers(messages), [7, 12, 3]);
     }
 
     #[test]

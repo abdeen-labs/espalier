@@ -13,7 +13,7 @@ mod settings;
 mod wire;
 
 pub use commit_message::{generate_commit_message, repository_instructions, CommitMessage, Instructions, INSTRUCTIONS_PATHS};
-pub use conflict_context::{ConflictCommit, ConflictContents, ConflictContext, ConflictFile, ConflictPullRequest, ConflictSide, MAX_FILE_SIZE};
+pub use conflict_context::{pull_request_numbers, ConflictCommit, ConflictContents, ConflictContext, ConflictFile, ConflictPullRequest, ConflictSide, MAX_FILE_SIZE};
 pub use conflict_resolution::{resolve_conflicts, ConflictOutcome, FileResolution, Reference, Resolution, Summary};
 pub use errors::{AiError, ErrorKind};
 pub use http::{HttpTransport, RetryPolicy, Transport, TransportError, WireRequest, WireResponse};
