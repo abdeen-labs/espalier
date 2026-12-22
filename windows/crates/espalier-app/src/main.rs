@@ -11,6 +11,7 @@ mod assisted;
 mod ai_conflicts;
 mod branch_list;
 mod branch_place;
+mod branch_popover;
 mod branches;
 mod changes;
 mod co_authors;

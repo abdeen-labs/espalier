@@ -55,6 +55,8 @@ pub enum Sheet {
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
     CherryPick { shas: Vec<String>, label: String, target: Option<String> },
+    /// "Compare to Branch".
+    CompareBranch(crate::branch_popover::BranchPick),
     /// "Clone a Repository".
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
@@ -289,6 +291,11 @@ impl MainWindow {
                 };
                 self.cherry_pick_onto(shas, target, cx);
             }
+            Some(Sheet::CompareBranch(pick)) => {
+                if let Some(reference) = pick.selected {
+                    self.compare_branch(reference, Default::default(), cx);
+                }
+            }
             Some(Sheet::AddWorktree(sheet)) => self.add_worktree_now(sheet, cx),
             Some(Sheet::RenameWorktree { name, path }) => {
                 let name = name.read(cx).text().to_string();
@@ -344,6 +351,7 @@ impl MainWindow {
             Some(Sheet::NewBranch { name, .. }) => valid(name, None),
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
+            Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
             Some(Sheet::RenameWorktree { name, path }) => {
                 let name = name.read(cx).text();
                 let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
@@ -729,6 +737,9 @@ impl MainWindow {
             Sheet::CherryPick { label, target, .. } => {
                 let content = self.cherry_pick_targets(target.as_deref(), cx);
                 ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
+            }
+            Sheet::CompareBranch(pick) => {
+                ("Compare to Branch".into(), None, SHEET_STANDARD_WIDTH, "Compare".into(), Some(self.compare_branch_content(pick, cx)))
             }
             Sheet::AddWorktree(sheet) => {
                 ("Add Worktree".into(), None, SHEET_STANDARD_WIDTH, "Create Worktree".into(), Some(self.add_worktree_content(sheet, cx)))

@@ -5,6 +5,7 @@
 use espalier_git::SyncAction;
 use gpui::{div, prelude::*, px, Context, Div, Focusable, KeyBinding, Window};
 
+use crate::branch_place::MergeMethod;
 use crate::branches::{Notice, Question, Sheet};
 use crate::discarding::Confirmed;
 use crate::integrations;
@@ -80,6 +81,11 @@ pub enum Command {
     Home,
     WatchFolder,
     CommandPalette,
+    SwitchBranch,
+    UpdateFromDefault,
+    CompareToBranch,
+    Integrate(MergeMethod),
+    StashedChanges,
 }
 
 use Command as C;
@@ -133,6 +139,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::Scope(HistoryScope::CurrentBranch)),
             row(C::Scope(HistoryScope::LocalBranches)),
             row(C::Scope(HistoryScope::AllBranches)),
+            keyed(C::StashedChanges, "ctrl-h"),
             keyed(C::MarkViewed, "ctrl-alt-v"),
             LINE,
             keyed(C::Bigger, "ctrl-="),
@@ -165,7 +172,27 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ShowWorktrees, "ctrl-alt-w"),
         ],
     ),
-    ("Branch", &[keyed(C::NewBranch, "ctrl-shift-n"), keyed(C::RenameBranch, "ctrl-shift-r"), keyed(C::DeleteBranch, "ctrl-shift-d"), LINE, keyed(C::CompareOnGitHub, "ctrl-shift-c"), keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"), LINE, keyed(C::AllWork, "ctrl-alt-a"), keyed(C::CreatePullRequest, "ctrl-r")]),
+    (
+        "Branch",
+        &[
+            keyed(C::SwitchBranch, "ctrl-b"),
+            keyed(C::NewBranch, "ctrl-shift-n"),
+            keyed(C::RenameBranch, "ctrl-shift-r"),
+            keyed(C::DeleteBranch, "ctrl-shift-d"),
+            LINE,
+            keyed(C::UpdateFromDefault, "ctrl-shift-u"),
+            keyed(C::CompareToBranch, "ctrl-shift-b"),
+            keyed(C::Integrate(MergeMethod::Merge), "ctrl-shift-m"),
+            keyed(C::Integrate(MergeMethod::Squash), "ctrl-shift-h"),
+            keyed(C::Integrate(MergeMethod::Rebase), "ctrl-shift-e"),
+            LINE,
+            keyed(C::CompareOnGitHub, "ctrl-shift-c"),
+            keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"),
+            LINE,
+            keyed(C::AllWork, "ctrl-alt-a"),
+            keyed(C::CreatePullRequest, "ctrl-r"),
+        ],
+    ),
     (
         "Commit",
         &[
@@ -283,6 +310,13 @@ impl Command {
             C::Home => "Home",
             C::WatchFolder => "Watch Folder…",
             C::CommandPalette => "Command Palette…",
+            C::SwitchBranch => "Switch Branch…",
+            C::UpdateFromDefault => "Update from Default Branch",
+            C::CompareToBranch => "Compare to Branch…",
+            C::Integrate(MergeMethod::Merge) => "Merge into Current Branch…",
+            C::Integrate(MergeMethod::Squash) => "Squash and Merge into Current Branch…",
+            C::Integrate(MergeMethod::Rebase) => "Rebase Current Branch…",
+            C::StashedChanges => "Show Stashed Changes",
         }
     }
 }
@@ -375,6 +409,11 @@ impl MainWindow {
             C::CreatePullRequest if self.current_pull_request().is_some() => Some("View Pull Request on GitHub".into()),
             C::AllWork if self.place == Place::Changes && self.shows_all_work() => Some("Hide All Work".into()),
             C::MarkViewed if self.selected_is_viewed() == Some(true) => Some("Mark Not Viewed".into()),
+            C::StashedChanges if matches!(self.place, Place::Stash(_)) => Some("Hide Stashed Changes".into()),
+            C::UpdateFromDefault => self.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| {
+                let name = if b.name.chars().count() > 25 { b.name.chars().take(24).chain(['…']).collect() } else { b.name.clone() };
+                format!("Update from {name}")
+            }),
             C::OpenInEditor => named(self.editor()),
             C::OpenInTerminal => named(self.shell()),
             _ => None,
@@ -431,6 +470,10 @@ impl MainWindow {
         }
         let current = self.snapshot.as_ref().ok()?.status.current_branch.as_ref()?;
         Some(format!("refs/heads/{current}"))
+    }
+
+    pub(crate) fn can_switch_branches(&self) -> bool {
+        self.command_action(C::SwitchBranch).is_some()
     }
 
     /// What a command does now, or None while it can't.
@@ -494,7 +537,10 @@ impl MainWindow {
             C::Fetch => done(self.busy.is_none() && snapshot.is_some_and(|s| !s.remotes.is_empty())),
             C::StashAll => done(idle && self.changed_count() > 0 && self.stash_refusal().is_none()),
             C::DiscardAll => done(idle && self.changed_count() > 0),
-            C::NewWorktree | C::NewBranch => done(idle),
+            C::NewWorktree | C::NewBranch | C::SwitchBranch => done(idle),
+            C::UpdateFromDefault => done(idle && snapshot.is_some_and(|s| s.status.current_branch.is_some() && s.base.is_some()) && !self.is_on_default_branch()),
+            C::CompareToBranch | C::Integrate(_) => done(idle && snapshot.is_some_and(|s| s.status.current_branch.is_some())),
+            C::StashedChanges => done(snapshot.is_some_and(|s| s.current_stashes().next().is_some())),
             C::RenameBranch => {
                 let reference = self.chosen_branch().filter(|_| idle)?;
                 Some(Some(MenuAction::RenameBranch(reference.strip_prefix("refs/heads/")?.to_string())))
@@ -609,6 +655,19 @@ impl MainWindow {
             C::NewWorktree => self.open_add_worktree(None, window, cx),
             C::ShowWorktrees => self.show_worktrees(self.path.clone(), window, cx),
             C::NewBranch => self.open_new_branch(window, cx),
+            C::SwitchBranch => self.toggle_branch_popover(None, window, cx),
+            C::Integrate(method) => self.toggle_branch_popover(Some(method), window, cx),
+            C::CompareToBranch => self.open_compare_to_branch(window, cx),
+            C::UpdateFromDefault => {
+                if let Some(name) = self.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| b.name.clone()) {
+                    self.request_merge(name, false, cx);
+                }
+            }
+            C::StashedChanges => {
+                let stash = self.snapshot.as_ref().ok().and_then(|s| s.current_stashes().next()).map(|e| Place::Stash(e.sha.clone()));
+                let place = stash.filter(|_| !matches!(self.place, Place::Stash(_))).unwrap_or(Place::Changes);
+                self.show_place(place, cx);
+            }
             C::CreatePullRequest => self.create_pull_request(cx),
             C::Commit => self.commit(cx),
             C::AllWork => self.toggle_all_work(cx),

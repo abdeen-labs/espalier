@@ -357,6 +357,9 @@ impl MainWindow {
     }
 
     pub(crate) fn run_menu_action(&mut self, action: MenuAction, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if matches!(self.popover, Some(crate::home::Popover::Branches(_))) {
+            self.popover = None;
+        }
         match action {
             MenuAction::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
             MenuAction::ShowInExplorer(path) => {

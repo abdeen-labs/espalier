@@ -56,6 +56,7 @@ const RECENT_THRESHOLD: usize = 7;
 /// The location control's popovers.
 pub enum Popover {
     Repositories { filter: Entity<TextField>, adding: bool, reveals_worktrees: bool },
+    Branches(crate::branch_popover::BranchPick),
 }
 
 impl MainWindow {
@@ -197,9 +198,7 @@ impl MainWindow {
     // MARK: The repository popover
 
     pub(crate) fn toggle_repository_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popover.is_some() {
-            self.popover = None;
-        } else {
+        if !matches!(self.popover.take(), Some(Popover::Repositories { .. })) {
             let filter = cx.new(|cx| TextField::new(cx, "Filter", false, FieldLook::body(&self.theme)));
             cx.observe(&filter, |_, _, cx| cx.notify()).detach();
             cx.subscribe(&filter, |this, _, event, cx| {
@@ -231,7 +230,7 @@ impl MainWindow {
     fn filtered_repositories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
         let filter = match &self.popover {
             Some(Popover::Repositories { filter, .. }) => filter.read(cx).text().to_lowercase(),
-            None => String::new(),
+            _ => String::new(),
         };
         self.grouped_repositories()
             .into_iter()
@@ -278,7 +277,10 @@ impl MainWindow {
     /// The popover, under the location control, over a layer that closes
     /// it on a click elsewhere.
     pub(crate) fn popover_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let Some(Popover::Repositories { filter, adding, reveals_worktrees }) = &self.popover else { return None };
+        let (filter, adding, reveals_worktrees) = match self.popover.as_ref()? {
+            Popover::Repositories { filter, adding, reveals_worktrees } => (filter, adding, reveals_worktrees),
+            Popover::Branches(pick) => return self.branch_popover(pick, cx),
+        };
         let t = self.theme;
         let d = &t.definition;
         let text = filter.read(cx).text().to_lowercase();

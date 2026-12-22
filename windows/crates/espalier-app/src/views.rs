@@ -740,7 +740,7 @@ impl MainWindow {
             );
 
         let t2 = self.theme;
-        let open = self.popover.is_some();
+        let open = matches!(self.popover, Some(crate::home::Popover::Repositories { .. }));
         let repository = div()
             .id("location-repository")
             .min_w_0()
@@ -770,13 +770,51 @@ impl MainWindow {
                     Some(espalier_git::InProgress::Rebase { branch, .. }) => branch.clone(),
                     _ => None,
                 };
-                let branch = s.status.current_branch.clone().or(rebasing).unwrap_or_else(|| "Detached HEAD".into());
+                let current = s.status.current_branch.clone();
+                let (title, tip) = match (&current, &rebasing) {
+                    (Some(name), _) => (name.clone(), name.clone()),
+                    (None, Some(name)) => (format!("Rebasing {name}"), format!("Rebasing {name}")),
+                    (None, None) => {
+                        let tip = s.status.current_tip.as_deref().unwrap_or_default();
+                        (format!("On {}", tip.get(..7).unwrap_or(tip)), "Currently on a detached HEAD".into())
+                    }
+                };
+                let is_detached = current.is_none() && rebasing.is_none();
+                let color = if is_detached {
+                    t.definition.text2
+                } else {
+                    current.as_deref().and_then(|name| s.branch_color(name)).unwrap_or(t.definition.palette.accent)
+                };
+                let can_switch = self.can_switch_branches();
+                let shows_branches = matches!(self.popover, Some(crate::home::Popover::Branches(_)));
+                let menu_reference = current.map(|name| format!("refs/heads/{name}"));
+                let branch = div()
+                    .id("location-branch")
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(can_switch, |b| {
+                        b.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::SwitchBranch, window, cx)))
+                    })
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                            if let Some(reference) = &menu_reference {
+                                let entries = this.branch_menu(reference);
+                                this.open_menu(event.position, entries, cx);
+                            }
+                        }),
+                    )
+                    .when(!shows_branches && self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(t, SharedString::from(tip))))
+                    .child(icon(if is_detached { Icon::DetachedHead } else { Icon::Branch }, 15., t.col(color)))
+                    .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(title))
+                    .when(can_switch, |b| b.child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))));
                 location
                     .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(s.name.clone())))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
-                    .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
-                    .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(branch))
-                    .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
+                    .child(branch)
             }
             None if self.is_on_home() => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
