@@ -4,6 +4,7 @@
 mod branch_edits;
 pub mod branching;
 pub mod changes;
+pub mod diffs;
 pub mod discard;
 pub mod log;
 pub mod merging;
@@ -17,6 +18,7 @@ pub mod sync;
 pub mod working;
 mod worktrees;
 
+pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
 pub use merging::{

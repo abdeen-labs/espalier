@@ -6,14 +6,15 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use espalier_git::{apply_stash, create_stash_entry, drop_stash, get_changed_files, get_commit_diff, pop_stash, Changeset, FileDiff, GitError};
+use espalier_git::{apply_stash, create_stash_entry, drop_stash, get_changed_files, pop_stash, Changeset, DiffSource, GitError};
 use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div};
 
 use crate::branches::{describe_branch_error, Notice, Sheet};
 use crate::changes::{tinted_pill, ROW_HEIGHT, ROW_INSET, ROW_PADDING};
-use crate::detail::{split_path, HEADER_HEIGHT, HEADER_PADDING, HEADER_TILE_SIZE, TILE_SIZE};
+use crate::detail::{split_path, HEADER_HEIGHT, HEADER_PADDING, TILE_SIZE};
 use crate::discarding::Confirmed;
+use crate::diff_view::DiffPlace;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{sans, ThemeExt};
@@ -29,7 +30,7 @@ pub struct StashView {
     sha: Option<String>,
     files: Option<Result<Rc<Changeset>, String>>,
     selected: Option<usize>,
-    diff: Option<Result<Rc<FileDiff>, String>>,
+    pub(crate) diff: crate::diff_view::DiffPane,
     /// Each entry's file count; an entry never changes, so it's read once.
     pub counts: HashMap<String, usize>,
 }
@@ -68,17 +69,18 @@ impl MainWindow {
         self.stash.sha = Some(sha.to_string());
         self.stash.files = Some(files);
         self.stash.selected = None;
-        self.stash.diff = None;
+        self.stash.diff.clear();
         if has_files {
             self.select_stash_file(0);
         }
     }
 
     fn select_stash_file(&mut self, ix: usize) {
-        let (Some(runtime), Some(sha), Some(Ok(files))) = (&self.runtime, &self.stash.sha, &self.stash.files) else { return };
+        let (Some(sha), Some(Ok(files))) = (&self.stash.sha, &self.stash.files) else { return };
         let Some(file) = files.files.get(ix) else { return };
-        self.stash.diff = Some(get_commit_diff(runtime, &self.path, sha, file).map(Rc::new).map_err(|e| e.to_string()));
+        let source = DiffSource::Commit { sha: sha.clone(), file: file.clone() };
         self.stash.selected = Some(ix);
+        self.load_diff(DiffPlace::Stash, source);
     }
 
     // MARK: Intents
@@ -282,7 +284,7 @@ impl MainWindow {
                     .h_full()
                     .child(self.card().size_full().child(header).child(list).child(footer)),
             )
-            .child(self.stash_diff_card(files.and_then(|f| f.as_ref().ok())))
+            .child(self.stash_diff_card(files.and_then(|f| f.as_ref().ok()), cx))
     }
 
     /// A file's row: the Changes list's, without its checkbox.
@@ -313,24 +315,11 @@ impl MainWindow {
         div().w_full().px(px(ROW_INSET)).child(row).into_any_element()
     }
 
-    fn stash_diff_card(&self, files: Option<&Rc<Changeset>>) -> Div {
+    fn stash_diff_card(&self, files: Option<&Rc<Changeset>>, cx: &mut Context<Self>) -> Div {
         let card = self.card().flex_1().min_w_0();
         let Some(file) = files.zip(self.stash.selected).and_then(|(f, ix)| f.files.get(ix)) else { return card };
-        let t = self.theme;
-        let d = &t.definition;
-        let (name, dir) = split_path(&file.path);
-        let header = div()
-            .h(px(HEADER_HEIGHT))
-            .flex_shrink_0()
-            .px(px(HEADER_PADDING))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(self.status_tile(file.kind, HEADER_TILE_SIZE))
-            .child(sans(div().flex_shrink_0(), &t, 15.0, 700).child(name.to_string()))
-            .child(sans(div().min_w_0().truncate(), &t, 13.0, 400).text_color(t.col(d.text3)).child(dir.to_string()))
-            .child(div().flex_1())
-            .child(self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)));
-        card.child(header).children(self.stash.diff.as_ref().map(|diff| self.read_only_diff(diff)))
+        let counts = self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)).into_any_element();
+        let header = self.diff_header(DiffPlace::Stash, (&file.path, file.old_path.as_deref(), file.kind), counts, None, cx);
+        card.child(header).child(self.diff_body(DiffPlace::Stash, None, cx))
     }
 }

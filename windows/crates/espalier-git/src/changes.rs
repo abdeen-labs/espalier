@@ -5,7 +5,8 @@
 
 use std::path::Path;
 
-use crate::runner::{ExecOptions, GitRuntime};
+use crate::diffs::DiffContent;
+use crate::runner::{ExecOptions, GitOutput, GitRuntime};
 use crate::status::AppFileStatusKind;
 use crate::GitError;
 
@@ -19,6 +20,8 @@ pub struct CommittedFile {
     /// Lines added and deleted; None for a binary file (`-` in numstat).
     pub added: Option<u32>,
     pub deleted: Option<u32>,
+    /// A submodule on either side.
+    pub is_submodule: bool,
 }
 
 /// The files a commit changed, and its lines added and deleted.
@@ -74,6 +77,7 @@ pub fn parse_raw_log_with_numstat(stdout: &str) -> Result<Changeset, GitError> {
         let field = fields[i];
         if let Some(raw) = field.strip_prefix(':') {
             let status = raw.rsplit(' ').next().unwrap_or_default();
+            let is_submodule = raw.split(' ').take(2).any(|mode| mode == "160000");
             // `/^R|C/`: starts with R, or contains C.
             let renamed_or_copied = status.starts_with('R') || status.contains('C');
             let old_path = if renamed_or_copied {
@@ -84,7 +88,7 @@ pub fn parse_raw_log_with_numstat(stdout: &str) -> Result<Changeset, GitError> {
             };
             i += 1;
             let path = fields.get(i).ok_or_else(|| invalid("Missing path"))?.to_string();
-            set.files.push(CommittedFile { path, old_path, kind: map_raw_status(status), added: None, deleted: None });
+            set.files.push(CommittedFile { path, old_path, kind: map_raw_status(status), added: None, deleted: None, is_submodule });
             i += 1;
         } else {
             // `(\d+|-)\t(\d+|-)\t<path>`; a rename's paths follow in two fields.
@@ -155,27 +159,49 @@ impl DiffLine {
     }
 }
 
-/// A file's diff: its lines, or that it's binary.
+/// A file's diff: its lines, or what it shows instead of them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileDiff {
     pub lines: Vec<DiffLine>,
-    pub is_binary: bool,
+    pub content: DiffContent,
+    /// The line endings git will convert, from and to.
+    pub line_endings: Option<(String, String)>,
+    /// The lines have invisible characters that change the order text is
+    /// read in.
+    pub has_hidden_bidi_chars: bool,
 }
 
 /// The diff of `file` in `sha` against its first parent.
 pub fn get_commit_diff(runtime: &GitRuntime, path: &Path, sha: &str, file: &CommittedFile) -> Result<FileDiff, GitError> {
+    Ok(parse_unified_diff(&commit_diff_output(runtime, path, sha, file, &[])?.stdout_text()))
+}
+
+/// Git's output for that diff, with `extra` options.
+pub(crate) fn commit_diff_output(
+    runtime: &GitRuntime,
+    path: &Path,
+    sha: &str,
+    file: &CommittedFile,
+    extra: &[&str],
+) -> Result<GitOutput, GitError> {
     let mut args = vec![
         "log".to_string(), sha.into(), "-C".into(), "-M".into(), "-m".into(), "-1".into(),
         "--first-parent".into(), "--patch".into(), "--format=".into(), "--no-color".into(),
-        "--no-ext-diff".into(), "--no-show-signature".into(), "--".into(),
+        "--no-ext-diff".into(), "--no-show-signature".into(),
     ];
+    args.extend(extra.iter().map(|a| a.to_string()));
+    args.push("--".into());
     if let Some(old) = &file.old_path {
         args.push(literal_pathspec(old));
     }
     args.push(literal_pathspec(&file.path));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = runtime.git(&args, path, "getCommitDiff", &ExecOptions::default())?;
-    Ok(parse_unified_diff(&output.stdout_text()))
+    runtime.git(&args, path, "getCommitDiff", &ExecOptions::default())
+}
+
+/// An invisible character that changes the order text is read in.
+fn is_hidden_bidi_char(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
 /// Reads a unified diff's hunks. Header lines before the first hunk are
@@ -201,7 +227,7 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
         }
         if !in_hunk {
             if line.starts_with("Binary files ") {
-                diff.is_binary = true;
+                diff.content = DiffContent::Binary;
             }
             continue;
         }
@@ -232,6 +258,7 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
         if kind != DiffLineKind::Delete {
             new += 1;
         }
+        diff.has_hidden_bidi_chars |= !rest.is_ascii() && rest.contains(is_hidden_bidi_char);
         diff.lines.push(DiffLine { kind, text: rest.into(), old_number, new_number, no_trailing_newline: false });
     }
     diff
@@ -277,6 +304,6 @@ mod tests {
 
     #[test]
     fn marks_binary_diffs() {
-        assert!(parse_unified_diff("diff --git a/i b/i\nBinary files a/i and b/i differ\n").is_binary);
+        assert_eq!(parse_unified_diff("diff --git a/i b/i\nBinary files a/i and b/i differ\n").content, DiffContent::Binary);
     }
 }

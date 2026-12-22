@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use espalier_git::{get_changed_files, SyncAction, get_commit_diff, Changeset, Commit, FileDiff, GitRuntime};
+use espalier_git::{get_changed_files, SyncAction, Changeset, Commit, DiffSource, GitRuntime};
 use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Div, FocusHandle, SharedString, Window,
@@ -15,6 +15,7 @@ use gpui::{
 };
 
 use crate::changes::ChangesState;
+use crate::diff_view::DiffPlace;
 use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
@@ -74,7 +75,9 @@ pub struct MainWindow {
     /// The selected commit's files, and the selected file's diff.
     pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
     pub(crate) selected_file: Option<usize>,
-    pub(crate) diff: Option<Result<Rc<FileDiff>, String>>,
+    pub(crate) diff: crate::diff_view::DiffPane,
+    /// The width of a character of the diff's code.
+    pub(crate) code_width: f32,
     /// The branch or sync operation running, as the toolbar names it.
     pub(crate) busy: Option<String>,
     /// What the last operation needs to tell.
@@ -145,7 +148,8 @@ impl MainWindow {
             selected_commit: None,
             changeset: None,
             selected_file: None,
-            diff: None,
+            diff: Default::default(),
+            code_width: 7.,
             busy: None,
             notice: None,
             toast_shown: None,
@@ -212,7 +216,7 @@ impl MainWindow {
         self.selected_commit = Some(ix);
         self.changeset = None;
         self.selected_file = None;
-        self.diff = None;
+        self.diff.clear();
         let (Ok(snapshot), Some(runtime)) = (&self.snapshot, &self.runtime) else { return };
         let Some(commit) = self.listed_commits(snapshot).get(ix) else { return };
         let changeset = get_changed_files(runtime, &self.path, &commit.sha).map(Rc::new).map_err(|e| e.to_string());
@@ -226,13 +230,13 @@ impl MainWindow {
     /// Selects a file of the selected commit and loads its diff.
     pub(crate) fn select_file(&mut self, ix: usize) {
         self.selected_file = Some(ix);
-        let (Ok(snapshot), Some(runtime), Some(Ok(changeset)), Some(commit_ix)) =
-            (&self.snapshot, &self.runtime, &self.changeset, self.selected_commit)
+        let (Ok(snapshot), Some(Ok(changeset)), Some(commit_ix)) = (&self.snapshot, &self.changeset, self.selected_commit)
         else {
             return;
         };
         let (Some(commit), Some(file)) = (self.listed_commits(snapshot).get(commit_ix), changeset.files.get(ix)) else { return };
-        self.diff = Some(get_commit_diff(runtime, &self.path, &commit.sha, file).map(Rc::new).map_err(|e| e.to_string()));
+        let source = DiffSource::Commit { sha: commit.sha.clone(), file: file.clone() };
+        self.load_diff(DiffPlace::History, source);
     }
 }
 
@@ -245,6 +249,8 @@ impl Render for MainWindow {
             self.set_message(&message, cx);
         }
         self.check_merge(cx);
+        self.measure_code(window);
+        self.read_diffs(cx);
         let t = self.theme;
         let root = div()
             .size_full()

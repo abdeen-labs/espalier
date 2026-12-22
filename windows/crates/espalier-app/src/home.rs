@@ -90,7 +90,8 @@ impl MainWindow {
         self.selected_commit = None;
         self.changeset = None;
         self.selected_file = None;
-        self.diff = None;
+        self.diff.clear();
+        self.stash.diff.clear();
         self.changes.reset(cx);
         self.stash = Default::default();
         self.branch = Default::default();

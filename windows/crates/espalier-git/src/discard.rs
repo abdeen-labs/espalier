@@ -29,7 +29,7 @@ fn is_restored_from_index(status: &FileEntry) -> bool {
     }
 }
 
-fn is_submodule(file: &WorkingDirectoryFile) -> bool {
+pub(crate) fn is_submodule(file: &WorkingDirectoryFile) -> bool {
     match &file.status {
         FileEntry::Ordinary { submodule, .. }
         | FileEntry::Renamed { submodule, .. }

@@ -102,6 +102,19 @@ icons! {
     PullRequest => "git-pull-request", "arrow.triangle.pull";
     Check => "check", "checkmark";
     Undo => "undo-2", "arrow.uturn.backward";
+    // Diffs and their messages.
+    File => "file", "doc";
+    FileSearch => "file-search", "doc.text.magnifyingglass";
+    FileMore => "file-plus", "doc.badge.ellipsis";
+    Rename => "file-pen-line", "rectangle.and.pencil.and.ellipsis";
+    TextLines => "text-align-start", "text.alignleft";
+    Equal => "equal", "equal";
+    Photo => "image", "photo";
+    Submodule => "package", "shippingbox";
+    SquarePlus => "square-plus", "plus.square";
+    SquareMinus => "square-minus", "minus.square";
+    NoNewline => "ban", "nosign";
+    Ellipsis => "ellipsis", "ellipsis";
     Pencil => "pencil", "pencil";
     // Windows' caption buttons.
     Minimize => "minus", "minus";

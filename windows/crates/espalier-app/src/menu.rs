@@ -80,6 +80,9 @@ pub enum MenuAction {
     ApplyStash(String),
     /// Asks, then drops a stash.
     DiscardStash(String),
+    SetSplitDiff(bool),
+    ToggleWrapLines,
+    ToggleHideWhitespace(crate::diff_view::DiffPlace),
     /// Opens a file in its default app.
     OpenFile(PathBuf),
     /// Settles one conflict of the shown file.
@@ -249,7 +252,7 @@ impl MainWindow {
         )
     }
 
-    fn run_menu_action(&mut self, action: MenuAction, window: &mut gpui::Window, cx: &mut Context<Self>) {
+    pub(crate) fn run_menu_action(&mut self, action: MenuAction, window: &mut gpui::Window, cx: &mut Context<Self>) {
         match action {
             MenuAction::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
             MenuAction::ShowInExplorer(path) => {
@@ -293,6 +296,15 @@ impl MainWindow {
             MenuAction::RestoreStash(sha) => self.restore_stash(sha, cx),
             MenuAction::ApplyStash(sha) => self.apply_stash_now(sha, cx),
             MenuAction::DiscardStash(sha) => self.request_discard_stash(sha, cx),
+            MenuAction::SetSplitDiff(split) => self.change_diff_preferences(|p| p.is_split = split, cx),
+            MenuAction::ToggleWrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
+            MenuAction::ToggleHideWhitespace(place) => self.change_diff_preferences(
+                |p| match place {
+                    crate::diff_view::DiffPlace::Changes => p.hides_whitespace_in_changes = !p.hides_whitespace_in_changes,
+                    _ => p.hides_whitespace_in_history = !p.hides_whitespace_in_history,
+                },
+                cx,
+            ),
             MenuAction::OpenFile(path) => {
                 // Explorer opens a file in its default app; no shell reads the name.
                 let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();

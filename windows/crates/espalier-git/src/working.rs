@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::changes::{literal_pathspec, parse_unified_diff, DiffLine, DiffLineKind, FileDiff};
-use crate::runner::{ExecOptions, GitRuntime};
+use crate::discard::is_submodule;
+use crate::runner::{ExecOptions, GitOutput, GitRuntime};
 use crate::status::{AppFileStatusKind, WorkingDirectoryFile};
 use crate::GitError;
 
@@ -24,9 +25,25 @@ pub fn get_working_directory_diff(
     file: &WorkingDirectoryFile,
     base: &ExecOptions,
 ) -> Result<FileDiff, GitError> {
+    Ok(parse_unified_diff(&working_diff_output(runtime, path, file, base, &[])?.stdout_text()))
+}
+
+/// Git's output for that diff, with `extra` options.
+pub(crate) fn working_diff_output(
+    runtime: &GitRuntime,
+    path: &Path,
+    file: &WorkingDirectoryFile,
+    base: &ExecOptions,
+    extra: &[&str],
+) -> Result<GitOutput, GitError> {
     let mut args: Vec<String> = ["diff", "--no-ext-diff", "--no-textconv", "--no-color"].map(String::from).to_vec();
+    args.extend(extra.iter().map(|a| a.to_string()));
     let mut options = base.clone();
     match file.status.kind() {
+        // A submodule's commits are in the plain diff against HEAD.
+        AppFileStatusKind::New | AppFileStatusKind::Untracked if is_submodule(file) => {
+            args.extend(["HEAD".into(), "--".into(), literal_pathspec(&file.path)])
+        }
         AppFileStatusKind::New | AppFileStatusKind::Untracked => {
             // `diff --no-index` exits 1 when the files differ. Its paths are
             // plain paths, not pathspecs.
@@ -37,8 +54,7 @@ pub fn get_working_directory_diff(
         _ => args.extend(["HEAD".into(), "--".into(), literal_pathspec(&file.path)]),
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let output = runtime.git(&args, path, "getWorkingDirectoryDiff", &options)?;
-    Ok(parse_unified_diff(&output.stdout_text()))
+    runtime.git(&args, path, "getWorkingDirectoryDiff", &options)
 }
 
 /// The tree of a repository with nothing in it, to diff against before

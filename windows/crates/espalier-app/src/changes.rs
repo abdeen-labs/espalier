@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use espalier_git::{
-    commit_files, get_working_directory_diff, AppFileStatusKind, DiffLineKind, ExecOptions, FileDiff, FileToCommit, LineSelection,
+    commit_files, AppFileStatusKind, DiffLineKind, DiffSource, ExecOptions, FileDiff, FileToCommit, LineSelection,
     SelectionKind, WorkingDirectoryFile,
 };
 use espalier_theme::{Color, Dynamic, Theme};
@@ -18,9 +18,9 @@ use gpui::{
 };
 
 use crate::detail::{
-    split_path, tint, ADDED_LINE, CHANGED_NUMBER, DELETED_LINE, DIFF_CODE_SIZE, DIFF_LINE_HEIGHT, GUTTER_NUMBER_PADDING,
-    GUTTER_NUMBER_SCALE, GUTTER_TEXT_INSET, HEADER_HEIGHT, HEADER_PADDING, HEADER_TILE_SIZE,
+    split_path, tint,
 };
+use crate::diff_view::{DiffPlace, Staging};
 use crate::icons::{icon, Icon};
 use crate::style::{hsla, mono, sans, ThemeExt};
 use crate::text_field::{FieldEvent, FieldLook, TextField};
@@ -67,14 +67,9 @@ const PILLOW_RADIUS: f32 = 15.0;
 const PILLOW_PADDING: f32 = 16.0;
 const BRANCH_PILL_PADDING: f32 = 9.0;
 const BRANCH_PILL_OPACITY: f32 = 0.2;
-/// The diff's staging gutter (DiffTableMetrics, DiffColors).
-const HANDLE_WIDTH: f32 = 8.0;
-const EXCLUDED_TEXT_OPACITY: f32 = 0.4;
-const EXCLUDED_ADDED_LINE: (f32, f32) = (0.03, 0.04);
-const EXCLUDED_DELETED_LINE: (f32, f32) = (0.025, 0.04);
 /// The blue that marks included lines, the same in every palette.
-const INCLUDED: Dynamic = Dynamic::fixed(0x3D5BD9, 0x8FA2FF);
-const INCLUDED_NUMBER_CELL: (f32, f32) = (0.18, 0.26);
+pub(crate) const INCLUDED: Dynamic = Dynamic::fixed(0x3D5BD9, 0x8FA2FF);
+pub(crate) const INCLUDED_NUMBER_CELL: (f32, f32) = (0.18, 0.26);
 
 // MARK: - State
 
@@ -99,7 +94,7 @@ pub(crate) struct ChangesState {
     /// Each file's inclusion, by path; a file not here is included whole.
     pub inclusion: HashMap<String, Inclusion>,
     pub selected: Option<String>,
-    pub diff: Option<Result<Rc<FileDiff>, String>>,
+    pub diff: crate::diff_view::DiffPane,
     pub summary: Entity<TextField>,
     pub description: Entity<TextField>,
     pub committing: bool,
@@ -115,7 +110,7 @@ impl ChangesState {
     pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
         self.inclusion.clear();
         self.selected = None;
-        self.diff = None;
+        self.diff.clear();
         self.committing = false;
         self.error = None;
         self.amending = None;
@@ -155,7 +150,7 @@ impl ChangesState {
         let description = cx.new(|cx| TextField::new(cx, "Add more detail (optional)", true, description_look));
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
-        Self { inclusion: HashMap::new(), selected: None, diff: None, summary, description, committing: false,
+        Self { inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -238,22 +233,17 @@ impl MainWindow {
     fn load_change_diff(&mut self) {
         let files = self.changed_files();
         let (Some(_), Some(path)) = (&self.runtime, self.changes.selected.clone()) else {
-            self.changes.diff = None;
+            self.changes.diff.clear();
             self.conflicts.text = None;
             return;
         };
         let Some(file) = files.iter().find(|f| f.path == path) else {
-            self.changes.diff = None;
+            self.changes.diff.clear();
             return;
         };
         let file = file.clone();
         self.load_conflict_text(&file);
-        let Some(runtime) = &self.runtime else { return };
-        self.changes.diff = Some(
-            get_working_directory_diff(runtime, &self.path, &file, &ExecOptions::default())
-                .map(Rc::new)
-                .map_err(|e| e.to_string()),
-        );
+        self.load_diff(DiffPlace::Changes, DiffSource::Working(file));
     }
 
     /// After a refresh: drops what's no longer changed, keeps chosen lines
@@ -265,9 +255,13 @@ impl MainWindow {
             self.changes.selected = files.first().map(|f| f.path.clone());
         }
         self.load_change_diff();
+        if self.store.diff.hides_whitespace_in_changes {
+            // Lines are chosen in the whole diff, not this one.
+            return;
+        }
         // Lines chosen in a diff that changed are chosen again by their
         // text in the new one.
-        if let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.clone()) {
+        if let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) {
             if let Some(Inclusion::Lines(old, selection)) = self.changes.inclusion.get(&path).cloned() {
                 if *old != *diff {
                     let carried = carry(&old, &selection, &diff);
@@ -316,9 +310,9 @@ impl MainWindow {
 
     /// Includes or leaves out `lines` of the selected file: all of them if
     /// any is left out, else none.
-    fn toggle_lines(&mut self, lines: Vec<usize>, cx: &mut Context<Self>) {
-        let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.clone()) else { return };
-        if self.changes.committing {
+    pub(crate) fn toggle_lines(&mut self, lines: Vec<usize>, cx: &mut Context<Self>) {
+        let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) else { return };
+        if self.changes.committing || self.store.diff.hides_whitespace_in_changes {
             return;
         }
         let mut selection = self.selection_in(&path, &diff);
@@ -788,189 +782,36 @@ impl MainWindow {
     // MARK: The diff
 
     fn changes_diff_card(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
         let card = self.card().flex_1().min_w_0();
         let files = self.changed_files();
         let Some(file) = self.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else {
             return card;
         };
-        let (name, dir) = split_path(&file.path);
         let counts = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied().unwrap_or((0, 0));
-        let header = div()
-            .h(px(HEADER_HEIGHT))
-            .flex_shrink_0()
-            .px(px(HEADER_PADDING))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(self.status_tile(file.status.kind(), HEADER_TILE_SIZE))
-            .child(sans(div().flex_shrink_0(), &t, 15.0, 700).child(name.to_string()))
-            .child(sans(div().min_w_0().truncate(), &t, 13.0, 400).text_color(t.col(t.definition.text3)).child(dir.to_string()))
-            .child(div().flex_1())
-            .child(match self.resolve_capsule(file, cx) {
-                Some(capsule) => capsule,
-                None => self.count_pills(counts.0, counts.1).into_any_element(),
-            })
-            .child(icon(Icon::OpenExternally, 15., t.col(t.definition.text2)))
-            .child(icon(Icon::More, 15., t.col(t.definition.text2)));
-        let path = file.path.clone();
-        let blocks = self.conflict_blocks(&path, cx);
-        let body: AnyElement = match &self.changes.diff {
-            _ if blocks.is_some() => blocks.unwrap(),
-            Some(Ok(diff)) if diff.is_binary => {
-                div().flex_1().flex().items_center().justify_center().text_color(t.col(t.definition.text2)).child("Binary File").into_any_element()
-            }
-            Some(Ok(diff)) => self.staging_diff(&file.path, diff.clone(), cx).into_any_element(),
-            Some(Err(e)) => div().p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()).into_any_element(),
-            None => div().into_any_element(),
+        let accessory = match self.resolve_capsule(file, cx) {
+            Some(capsule) => capsule,
+            None => self.count_pills(counts.0, counts.1).into_any_element(),
         };
-        card.child(header).child(body)
-    }
-
-    /// The diff with its staging gutter: the handle down the left edge
-    /// (the blue beside included lines, `line2` beside those left out),
-    /// included lines' numbers on a blue band, left-out lines faded, and
-    /// each hunk's checkbox before its "@@" line.
-    fn staging_diff(&self, path: &str, diff: Rc<FileDiff>, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = self.theme;
-        let (strength_l, strength_d) = t.definition.diff_line_strength;
-        let added_band = tint(&t, t.definition.add, (ADDED_LINE.0 * strength_l, ADDED_LINE.1 * strength_d));
-        let deleted_band = tint(&t, t.definition.delete, (DELETED_LINE.0 * strength_l, DELETED_LINE.1 * strength_d));
-        let excluded_added = tint(&t, t.definition.add, (EXCLUDED_ADDED_LINE.0 * strength_l, EXCLUDED_ADDED_LINE.1 * strength_d));
-        let excluded_deleted = tint(&t, t.definition.delete, (EXCLUDED_DELETED_LINE.0 * strength_l, EXCLUDED_DELETED_LINE.1 * strength_d));
-        let added_number = tint(&t, t.definition.add, (CHANGED_NUMBER, CHANGED_NUMBER));
-        let deleted_number = tint(&t, t.definition.delete, (CHANGED_NUMBER, CHANGED_NUMBER));
-        let included_handle = t.col(INCLUDED);
-        let excluded_handle = t.col(t.definition.line2);
-        let number_cell = {
-            let cell = t.c(INCLUDED.at_alpha(INCLUDED_NUMBER_CELL.0, INCLUDED_NUMBER_CELL.1));
-            hsla(cell.over(t.c(t.definition.background)))
-        };
-        let digits = diff.lines.iter().filter_map(|l| l.old_number.max(l.new_number)).max().unwrap_or(0).to_string().len().max(2) as f32;
-        let number_width = digits * DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE * 0.62 + GUTTER_NUMBER_PADDING * 2.0;
-        let selection = self.selection_in(path, &diff);
-        let hunks = hunk_ranges(&diff);
-        let blocks = block_ranges(&diff);
-        let interactive = !self.changes.committing;
-        let menu_path = path.to_string();
-
-        uniform_list(
-            "staging-diff",
-            diff.lines.len(),
-            cx.processor(move |_this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .map(|ix| {
-                        let line = &diff.lines[ix];
-                        if line.kind == DiffLineKind::Hunk {
-                            // The hunk's checkbox, then git's header line.
-                            let changes: Vec<usize> = hunks.get(&ix).cloned().unwrap_or_default();
-                            let on = changes.iter().filter(|i| selection.is_selected(**i)).count();
-                            let state = if on == 0 { Check::Off } else if on == changes.len() { Check::On } else { Check::Mixed };
-                            let row = mono(div(), &t, DIFF_CODE_SIZE, 400)
-                                .id(("hunk", ix))
-                                .h(px(DIFF_LINE_HEIGHT))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .bg(t.col(t.definition.hunk))
-                                .text_color(t.col(t.definition.text2))
-                                .whitespace_nowrap()
-                                .child(div().w(px(HANDLE_WIDTH + number_width * 2.0 + GUTTER_TEXT_INSET)).flex_shrink_0())
-                                .child(checkbox_sized(&t, state, interactive, 14.))
-                                .child(div().w(px(GUTTER_TEXT_INSET * 2.)))
-                                .child(line.display_text().to_string());
-                            return row
-                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_lines(changes.clone(), cx)))
-                                .into_any_element();
-                        }
-                        let included = line.is_change() && selection.is_selected(ix);
-                        let (band, number_color, marker) = match line.kind {
-                            DiffLineKind::Add => (Some(if included { added_band } else { excluded_added }), added_number, "+"),
-                            DiffLineKind::Delete => (Some(if included { deleted_band } else { excluded_deleted }), deleted_number, "−"),
-                            _ => (None, t.col(t.definition.text3), ""),
-                        };
-                        let number = |n: Option<u32>| {
-                            mono(div(), &t, DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE, 400)
-                                .w(px(number_width))
-                                .h_full()
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .px(px(GUTTER_NUMBER_PADDING))
-                                .text_color(number_color)
-                                .children(n.map(|n| n.to_string()))
-                        };
-                        // The handle, and the numbers on their band.
-                        let handle = div()
-                            .id(("handle", ix))
-                            .w(px(HANDLE_WIDTH))
-                            .h_full()
-                            .flex_shrink_0()
-                            .when(line.is_change(), |h| h.bg(if included { included_handle } else { excluded_handle }).cursor_pointer());
-                        let mut numbers = div()
-                            .id(("numbers", ix))
-                            .h_full()
-                            .flex()
-                            .flex_shrink_0()
-                            .child(number(line.old_number))
-                            .child(number(line.new_number));
-                        if line.is_change() && interactive {
-                            numbers = numbers.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_lines(vec![ix], cx)));
-                        }
-                        let numbers = if included { numbers.bg(number_cell) } else { numbers };
-                        let handle = if line.is_change() && interactive {
-                            let block: Vec<usize> = blocks.get(&ix).cloned().unwrap_or_else(|| vec![ix]);
-                            handle.on_click(cx.listener(move |this, _, _, cx| this.toggle_lines(block.clone(), cx)))
-                        } else {
-                            handle
-                        };
-                        let text = div()
-                            .pl(px(GUTTER_TEXT_INSET))
-                            .child(line.display_text().replace('\t', "    "))
-                            .when(line.is_change() && !included, |d| d.opacity(EXCLUDED_TEXT_OPACITY));
-                        let mut row = mono(div(), &t, DIFF_CODE_SIZE, 400)
-                            .h(px(DIFF_LINE_HEIGHT))
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .whitespace_nowrap()
-                            .child(handle)
-                            .child(numbers)
-                            .child(div().w(px(12.)).flex_shrink_0().text_color(number_color).child(marker))
-                            .child(text);
-                        if let Some(band) = band {
-                            row = row.bg(band);
-                        }
-                        if line.is_change() && interactive {
-                            let block: Vec<usize> = blocks.get(&ix).cloned().unwrap_or_else(|| vec![ix]);
-                            let menu_path = menu_path.clone();
-                            row = row.on_mouse_down(
-                                gpui::MouseButton::Right,
-                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                    use crate::menu::{MenuAction, MenuEntry};
-                                    let mut entries = vec![MenuEntry::item("Discard Line…", MenuAction::DiscardLines { path: menu_path.clone(), lines: vec![ix] })];
-                                    if block.len() > 1 {
-                                        entries.push(MenuEntry::item(
-                                            format!("Discard {} Lines…", block.len()),
-                                            MenuAction::DiscardLines { path: menu_path.clone(), lines: block.clone() },
-                                        ));
-                                    }
-                                    this.open_menu(event.position, entries, cx);
-                                }),
-                            );
-                        }
-                        row.into_any_element()
-                    })
-                    .collect()
+        let full = self.path.join(&file.path);
+        let open = full.exists().then_some(full);
+        let header = self.diff_header(DiffPlace::Changes, (&file.path, file.old_path.as_deref(), file.status.kind()), accessory, open, cx);
+        if let Some(blocks) = self.conflict_blocks(&file.path, cx) {
+            return card.child(header).child(blocks);
+        }
+        let staging = match &self.changes.diff.value {
+            Some(Ok(diff)) if file.status.kind() != AppFileStatusKind::Conflicted => Some(Staging {
+                path: file.path.clone(),
+                selection: self.selection_in(&file.path, diff),
+                is_enabled: !self.changes.committing && !self.store.diff.hides_whitespace_in_changes,
             }),
-        )
-        .flex_1()
+            _ => None,
+        };
+        card.child(header).child(self.diff_body(DiffPlace::Changes, staging, cx))
     }
 }
 
 /// Each hunk's changed lines, by its header's index.
-fn hunk_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
+pub(crate) fn hunk_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
     let mut hunks = HashMap::new();
     let mut current = None;
     for (i, line) in diff.lines.iter().enumerate() {
@@ -987,7 +828,7 @@ fn hunk_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
 }
 
 /// Each changed line's block: the run of changed lines it's in.
-fn block_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
+pub(crate) fn block_ranges(diff: &FileDiff) -> HashMap<usize, Vec<usize>> {
     let mut blocks = HashMap::new();
     let mut run: Vec<usize> = Vec::new();
     let flush = |run: &mut Vec<usize>, blocks: &mut HashMap<usize, Vec<usize>>| {
@@ -1016,7 +857,7 @@ pub(crate) fn checkbox(t: &Theme, state: Check, enabled: bool) -> Div {
     checkbox_sized(t, state, enabled, CHECKBOX)
 }
 
-fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) -> Div {
+pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) -> Div {
     let d = t.definition;
     let scale = side / CHECKBOX;
     let accent = t.c(d.palette.accent);

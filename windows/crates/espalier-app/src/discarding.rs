@@ -95,7 +95,7 @@ impl MainWindow {
 
     pub(crate) fn request_discard_lines(&mut self, path: String, lines: Vec<usize>, cx: &mut Context<Self>) {
         let Some(file) = self.changed().into_iter().find(|f| f.path == path) else { return };
-        let Some(Ok(diff)) = self.changes.diff.clone() else { return };
+        let Some(Ok(diff)) = self.changes.diff.value.clone() else { return };
         if self.changes.selected.as_deref() != Some(path.as_str()) {
             return;
         }

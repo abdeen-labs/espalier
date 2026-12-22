@@ -3,12 +3,11 @@
 // then the body), and under it the changed files beside the selected
 // file's diff.
 
-use std::rc::Rc;
-
-use espalier_git::{AppFileStatusKind, Commit, DiffLineKind, FileDiff};
+use espalier_git::{AppFileStatusKind, Commit};
 use espalier_theme::{Dynamic, Theme};
-use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div, Hsla};
+use gpui::{div, prelude::*, px, uniform_list, Context, Div, Hsla};
 
+use crate::diff_view::DiffPlace;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{card_shadow, mono, sans, ThemeExt};
@@ -39,13 +38,6 @@ const COUNT_PILL_SPACING: f32 = 2.0;
 /// Diffs: code at 11.5 in lines 20 high (Metrics.Diff), and the gutter.
 pub(crate) const DIFF_CODE_SIZE: f32 = 11.5;
 pub(crate) const DIFF_LINE_HEIGHT: f32 = 20.0;
-pub(crate) const GUTTER_NUMBER_PADDING: f32 = 8.0;
-pub(crate) const GUTTER_NUMBER_SCALE: f32 = 11.0 / 11.5;
-pub(crate) const GUTTER_TEXT_INSET: f32 = 4.0;
-/// Diff line tints (DiffColors), before the theme's strength.
-pub(crate) const ADDED_LINE: (f32, f32) = (0.075, 0.08);
-pub(crate) const DELETED_LINE: (f32, f32) = (0.065, 0.08);
-pub(crate) const CHANGED_NUMBER: f32 = 0.7;
 
 /// The status tile's letter and color.
 pub(crate) fn status_look(t: &Theme, kind: AppFileStatusKind) -> (&'static str, Dynamic) {
@@ -137,7 +129,7 @@ impl MainWindow {
         };
 
         let files = self.files_column(cx);
-        let diff = self.diff_column();
+        let diff = self.diff_column(cx);
         card.child(div().w_full().flex_shrink_0().p(px(OUTER_PADDING)).child(self.commit_header(commit)))
             .child(
                 div()
@@ -160,6 +152,7 @@ impl MainWindow {
     fn commit_header(&self, c: &Commit) -> Div {
         let t = &self.theme;
         let byline = div()
+            .w_full()
             .flex()
             .min_w_0()
             .whitespace_nowrap()
@@ -168,9 +161,14 @@ impl MainWindow {
             .child(sans(div(), t, 12.0, 400).text_color(t.col(t.definition.text3)).child("\u{a0}authored this\u{a0}"))
             .child(sans(div(), t, 12.0, 400).text_color(t.col(t.definition.text2)).child(relative_time(c.author.seconds)));
         let title = sans(div(), t, t.definition.commit_title_size, t.definition.commit_title_weight)
+            .w_full()
             .line_clamp(3)
             .child(if c.summary.is_empty() { "No message".to_string() } else { c.summary.clone() });
+        let sha = c.sha.clone();
         let sha_pill = mono(div(), t, 11.0, 600)
+            .id("copy-sha")
+            .cursor_pointer()
+            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone())))
             .flex_shrink_0()
             .h(px(SHA_PILL_HEIGHT))
             .px(px(12.))
@@ -290,111 +288,12 @@ impl MainWindow {
 
     /// The selected file's header (its tile, name, folder, and line count
     /// pills) over its diff.
-    fn diff_column(&self) -> Div {
-        let t = self.theme;
+    fn diff_column(&self, cx: &mut Context<Self>) -> Div {
         let column = div().flex_1().min_w_0().h_full().flex().flex_col();
         let (Some(Ok(changeset)), Some(ix)) = (&self.changeset, self.selected_file) else { return column };
         let Some(file) = changeset.files.get(ix) else { return column };
-        let (name, dir) = split_path(&file.path);
-        let header = div()
-            .h(px(HEADER_HEIGHT))
-            .flex_shrink_0()
-            .px(px(HEADER_PADDING))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(self.status_tile(file.kind, HEADER_TILE_SIZE))
-            .child(sans(div().flex_shrink_0(), &t, 15.0, 700).child(name.to_string()))
-            .child(sans(div().min_w_0().truncate(), &t, 13.0, 400).text_color(t.col(t.definition.text3)).child(dir.to_string()))
-            .child(div().flex_1())
-            .child(self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)))
-            .child(icon(Icon::OpenExternally, 15., t.col(t.definition.text2)))
-            .child(icon(Icon::More, 15., t.col(t.definition.text2)));
-        column.child(header).children(self.diff.as_ref().map(|diff| self.read_only_diff(diff)))
-    }
-
-    /// A diff that can't be staged from: its lines, or why there are none.
-    pub(crate) fn read_only_diff(&self, diff: &Result<Rc<FileDiff>, String>) -> AnyElement {
-        let t = self.theme;
-        match diff {
-            Ok(diff) if diff.is_binary => {
-                div().flex_1().flex().items_center().justify_center().text_color(t.col(t.definition.text2)).child("Binary File").into_any_element()
-            }
-            Ok(diff) => self.diff_lines(diff.clone()).into_any_element(),
-            Err(e) => div().p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()).into_any_element(),
-        }
-    }
-
-    /// The diff's lines: full-width bands for changes, numbers in the
-    /// gutter (old, new), and the hunk's own "@@" line on the hunk fill.
-    fn diff_lines(&self, diff: Rc<FileDiff>) -> impl IntoElement {
-        let t = self.theme;
-        let (strength_l, strength_d) = t.definition.diff_line_strength;
-        let added_band = tint(&t, t.definition.add, (ADDED_LINE.0 * strength_l, ADDED_LINE.1 * strength_d));
-        let deleted_band = tint(&t, t.definition.delete, (DELETED_LINE.0 * strength_l, DELETED_LINE.1 * strength_d));
-        let added_number = tint(&t, t.definition.add, (CHANGED_NUMBER, CHANGED_NUMBER));
-        let deleted_number = tint(&t, t.definition.delete, (CHANGED_NUMBER, CHANGED_NUMBER));
-        // Numbers are as wide as the largest, at least two digits.
-        let digits = diff
-            .lines
-            .iter()
-            .filter_map(|l| l.old_number.max(l.new_number))
-            .max()
-            .unwrap_or(0)
-            .to_string()
-            .len()
-            .max(2) as f32;
-        let number_width = digits * DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE * 0.62 + GUTTER_NUMBER_PADDING * 2.0;
-
-        uniform_list("diff", diff.lines.len(), move |range, _, _| {
-            range
-                .map(|ix| {
-                    let line = &diff.lines[ix];
-                    if line.kind == DiffLineKind::Hunk {
-                        return mono(div(), &t, DIFF_CODE_SIZE, 400)
-                            .h(px(DIFF_LINE_HEIGHT))
-                            .w_full()
-                            .pl(px(number_width * 2.0 + GUTTER_TEXT_INSET + 12.))
-                            .flex()
-                            .items_center()
-                            .bg(t.col(t.definition.hunk))
-                            .text_color(t.col(t.definition.text2))
-                            .whitespace_nowrap()
-                            .child(line.display_text().to_string())
-                            .into_any_element();
-                    }
-                    let (band, number_color, marker) = match line.kind {
-                        DiffLineKind::Add => (Some(added_band), added_number, "+"),
-                        DiffLineKind::Delete => (Some(deleted_band), deleted_number, "−"),
-                        _ => (None, t.col(t.definition.text3), ""),
-                    };
-                    let number = |n: Option<u32>| {
-                        mono(div(), &t, DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE, 400)
-                            .w(px(number_width))
-                            .flex_shrink_0()
-                            .flex()
-                            .justify_end()
-                            .px(px(GUTTER_NUMBER_PADDING))
-                            .text_color(number_color)
-                            .children(n.map(|n| n.to_string()))
-                    };
-                    let mut row = mono(div(), &t, DIFF_CODE_SIZE, 400)
-                        .h(px(DIFF_LINE_HEIGHT))
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .whitespace_nowrap()
-                        .child(number(line.old_number))
-                        .child(number(line.new_number))
-                        .child(div().w(px(12.)).flex_shrink_0().text_color(number_color).child(marker))
-                        .child(div().pl(px(GUTTER_TEXT_INSET)).child(line.display_text().replace('\t', "    ")));
-                    if let Some(band) = band {
-                        row = row.bg(band);
-                    }
-                    row.into_any_element()
-                })
-                .collect()
-        })
-        .flex_1()
+        let counts = self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)).into_any_element();
+        let header = self.diff_header(DiffPlace::History, (&file.path, file.old_path.as_deref(), file.kind), counts, None, cx);
+        column.child(header).child(self.diff_body(DiffPlace::History, None, cx))
     }
 }

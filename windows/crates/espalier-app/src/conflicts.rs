@@ -17,7 +17,8 @@ use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString};
 
 use crate::branches::Notice;
-use crate::detail::{tint, DIFF_CODE_SIZE, DIFF_LINE_HEIGHT, GUTTER_NUMBER_PADDING, GUTTER_NUMBER_SCALE};
+use crate::detail::{tint, DIFF_CODE_SIZE, DIFF_LINE_HEIGHT};
+use crate::diff_view::{NUMBER_PADDING, NUMBER_SCALE};
 use crate::icons::{icon, Icon};
 use crate::menu::{MenuAction, MenuEntry};
 use crate::style::{hsla, mono, sans, ThemeExt};
@@ -546,7 +547,7 @@ impl MainWindow {
         let rows = Rc::new(block_rows(&text, &names));
         let count = rows.len();
         let digits = rows.iter().filter_map(|r| if let BlockRow::Line { number, .. } = r { Some(*number) } else { None }).max().unwrap_or(0);
-        let number_width = digits.to_string().len().max(2) as f32 * DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE * 0.62 + GUTTER_NUMBER_PADDING * 2.0;
+        let number_width = digits.to_string().len().max(2) as f32 * DIFF_CODE_SIZE * NUMBER_SCALE * 0.62 + NUMBER_PADDING * 2.0;
         let path = file_path.to_string();
         let list = uniform_list(
             "conflict-blocks",
@@ -616,12 +617,12 @@ impl MainWindow {
                                 .items_center()
                                 .when_some(band, |row, band| row.bg(band))
                                 .child(
-                                    mono(div(), &t, DIFF_CODE_SIZE * GUTTER_NUMBER_SCALE, 400)
+                                    mono(div(), &t, DIFF_CODE_SIZE * NUMBER_SCALE, 400)
                                         .w(px(number_width))
                                         .flex_shrink_0()
                                         .flex()
                                         .justify_end()
-                                        .px(px(GUTTER_NUMBER_PADDING))
+                                        .px(px(NUMBER_PADDING))
                                         .text_color(t.col(d.text3))
                                         .child(number.to_string()),
                                 )
