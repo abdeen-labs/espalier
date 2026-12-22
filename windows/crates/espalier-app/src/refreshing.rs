@@ -69,6 +69,7 @@ impl MainWindow {
                 }
                 if this.refresh.generation == generation {
                     this.apply_snapshot(fresh.map(Rc::new));
+                    this.continue_search(cx);
                     cx.notify();
                 }
                 if this.refresh.is_stale {

@@ -25,6 +25,7 @@ mod integrations;
 mod menu;
 mod preferences;
 mod refreshing;
+mod searching;
 mod settings;
 mod repo;
 mod sidebar;

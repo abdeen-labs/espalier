@@ -139,6 +139,7 @@ impl MainWindow {
         self.branch.view = view;
         self.branch.unreached = None;
         self.load_comparison();
+        self.update_search();
         if view == BranchView::History {
             if let Place::Branch(reference) = self.place.clone() {
                 self.open_branch(&reference);

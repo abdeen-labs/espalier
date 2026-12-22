@@ -92,6 +92,8 @@ pub(crate) enum Check {
 }
 
 pub(crate) struct ChangesState {
+    /// The filter's options that are on.
+    pub filter: Vec<crate::searching::FilterOption>,
     /// Each file's inclusion, by path; a file not here is included whole.
     pub inclusion: HashMap<String, Inclusion>,
     pub selected: Option<String>,
@@ -109,6 +111,7 @@ pub(crate) struct ChangesState {
 impl ChangesState {
     /// Starts afresh for another repository.
     pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
+        self.filter.clear();
         self.inclusion.clear();
         self.selected = None;
         self.diff.clear();
@@ -164,7 +167,7 @@ impl ChangesState {
         let description = cx.new(|cx| TextField::new(cx, "Add more detail (optional)", true, description_look));
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
-        Self { inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
+        Self { filter: Vec::new(), inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -196,11 +199,13 @@ fn placeholder_summary(file: &WorkingDirectoryFile) -> String {
 }
 
 /// "3 files changed", or "No changes".
-fn header_title(count: usize) -> String {
+fn header_title(shown: usize, count: usize) -> String {
+    let number = crate::formatting::count;
     match count {
+        n if shown != n => format!("{} of {} {} changed", number(shown), number(n), if n == 1 { "file" } else { "files" }),
         0 => "No changes".into(),
         1 => "1 file changed".into(),
-        n => format!("{n} files changed"),
+        n => format!("{} files changed", number(n)),
     }
 }
 
@@ -220,7 +225,7 @@ fn included_label(count: usize, total: usize) -> String {
 // MARK: - Intents
 
 impl MainWindow {
-    fn changed_files(&self) -> Vec<WorkingDirectoryFile> {
+    pub(crate) fn changed_files(&self) -> Vec<WorkingDirectoryFile> {
         self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
     }
 
@@ -244,7 +249,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn load_change_diff(&mut self) {
+    pub(crate) fn load_change_diff(&mut self) {
         let files = self.changed_files();
         let (Some(_), Some(path)) = (&self.runtime, self.changes.selected.clone()) else {
             self.changes.diff.clear();
@@ -295,7 +300,7 @@ impl MainWindow {
     }
 
     fn toggle_all(&mut self, cx: &mut Context<Self>) {
-        let files = self.changed_files();
+        let files = self.visible_files();
         let all_on = files.iter().all(|f| self.changes.check(&f.path) == Check::On);
         for f in files {
             self.changes.inclusion.insert(f.path, if all_on { Inclusion::None } else { Inclusion::All });
@@ -349,7 +354,29 @@ impl MainWindow {
     }
 
     /// Commits the included files and lines with the composer's message.
+    /// Commits, asking first when the filter hides files that go in.
     pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
+        if self.hidden_included_files() > 0 && self.can_commit(cx) {
+            let question = crate::branches::Question {
+                title: "Commit Filtered Changes?".into(),
+                message: "A filter is hiding some of the changes that will be committed.".into(),
+                button: "Commit Anyway".into(),
+                action: crate::discarding::Confirmed::CommitFiltered,
+            };
+            self.ask(question, cx);
+        } else {
+            self.commit_now(cx);
+        }
+    }
+
+    /// Whether there's something to commit and a summary for it.
+    fn can_commit(&self, cx: &Context<Self>) -> bool {
+        let (included, placeholder, summary) = self.composer_facts(cx);
+        let has_summary = !summary.is_empty() || placeholder.is_some_and(|p| !p.is_empty());
+        (!included.is_empty() || self.changes.amending.is_some()) && has_summary && !self.changes.committing
+    }
+
+    pub(crate) fn commit_now(&mut self, cx: &mut Context<Self>) {
         if self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) {
             self.continue_operation(cx);
             return;
@@ -401,6 +428,7 @@ impl MainWindow {
                         this.changes.inclusion.clear();
                         this.changes.amending = None;
                         this.changes.set_aside = None;
+                        this.clear_search(cx);
                         for field in [&this.changes.summary, &this.changes.description] {
                             field.update(cx, |f, cx| f.set_text("", cx));
                         }
@@ -460,7 +488,8 @@ impl MainWindow {
 
     fn changes_column(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let files = self.changed_files();
+        let total = self.changed_files().len();
+        let files = self.visible_files();
         let included = files.iter().filter(|f| self.changes.check(&f.path) != Check::Off).count();
         let all = if files.is_empty() {
             Check::Off
@@ -495,8 +524,8 @@ impl MainWindow {
                     .id("include-all")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
             )
-            .child(sans(div().flex_1().min_w_0().truncate(), &t, title_size, title_weight).child(header_title(files.len())))
-            .child(div().p(px(4.)).child(icon(Icon::Filter, 15., t.col(t.definition.text2))));
+            .child(sans(div().flex_1().min_w_0().truncate(), &t, title_size, title_weight).child(header_title(files.len(), total)))
+            .child(self.filter_button(cx));
         header = header.child(title_row);
         if !files.is_empty() {
             let color = if included > 0 { t.definition.palette.accent } else { t.definition.text3 };
@@ -513,7 +542,7 @@ impl MainWindow {
             "changes-files",
             rows,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                let files = this.changed_files();
+                let files = this.visible_files();
                 range.filter_map(|ix| files.get(ix).map(|f| this.file_row(f, cx))).collect()
             }),
         )
@@ -528,7 +557,14 @@ impl MainWindow {
                     .size_full()
                     .children(self.operation_panel(cx))
                     .child(header)
-                    .child(if files.is_empty() { self.no_changes().into_any_element() } else { list.into_any_element() })
+                    .child(if total == 0 {
+                        self.no_changes().into_any_element()
+                    } else if files.is_empty() {
+                        self.no_matching_changes(cx).into_any_element()
+                    } else {
+                        list.into_any_element()
+                    })
+                    .children(self.hidden_files_note(cx))
                     .children(self.stashed_changes_row(cx))
                     .child(match self.operation_slot(cx) {
                         Some(slot) => slot,

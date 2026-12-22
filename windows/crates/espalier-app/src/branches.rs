@@ -224,6 +224,7 @@ impl MainWindow {
             Confirmed::RemoveRepository(_) => confirm.remove_repository,
             Confirmed::ForcePush => confirm.force_push,
             Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
+            Confirmed::CommitFiltered => confirm.commit_filtered,
             _ => true,
         }
     }

@@ -40,6 +40,8 @@ pub enum MenuAction {
     ShowInExplorer(PathBuf),
     /// Starts or stops amending the last commit.
     ToggleAmend,
+    ToggleFilter(crate::searching::FilterOption),
+    ClearFilters,
     /// Asks, then undoes the last commit.
     UndoCommit(String),
     /// Checks out a branch, by its full ref.
@@ -348,6 +350,8 @@ impl MainWindow {
             }
             MenuAction::DiscardFiles(paths) => self.request_discard_files(paths, cx),
             MenuAction::DiscardAll => self.request_discard_all(cx),
+            MenuAction::ToggleFilter(option) => self.toggle_filter(option, cx),
+            MenuAction::ClearFilters => self.clear_filters(cx),
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),
             MenuAction::ToggleAmend => self.toggle_amend(window, cx),
             MenuAction::UndoCommit(sha) => self.request_undo(sha, cx),

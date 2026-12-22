@@ -28,8 +28,8 @@ const BRANCHES: Dynamic = Dynamic::fixed(0x4767E0, 0x4A63D6);
 pub struct StashView {
     /// The entry whose files are loaded.
     sha: Option<String>,
-    files: Option<Result<Rc<Changeset>, String>>,
-    selected: Option<usize>,
+    pub files: Option<Result<Rc<Changeset>, String>>,
+    pub selected: Option<usize>,
     pub(crate) diff: crate::diff_view::DiffPane,
     /// Each entry's file count; an entry never changes, so it's read once.
     pub counts: HashMap<String, usize>,
@@ -75,7 +75,7 @@ impl MainWindow {
         }
     }
 
-    fn select_stash_file(&mut self, ix: usize) {
+    pub(crate) fn select_stash_file(&mut self, ix: usize) {
         let (Some(sha), Some(Ok(files))) = (&self.stash.sha, &self.stash.files) else { return };
         let Some(file) = files.files.get(ix) else { return };
         let source = DiffSource::Commit { sha: sha.clone(), file: file.clone() };
@@ -219,14 +219,18 @@ impl MainWindow {
             .child(sans(div(), &t, 15.0, 700).child("Stashed Changes"))
             .child(origin);
 
+        let shown = self.shown_stash_files();
         let list: AnyElement = match files {
+            Some(Ok(set)) if shown.is_empty() && !set.files.is_empty() => {
+                self.no_matching_files(format!("No stashed files match \u{201c}{}\u{201d}.", self.search.text), cx).into_any_element()
+            }
             Some(Ok(set)) => {
-                let set = set.clone();
+                let (set, shown) = (set.clone(), shown);
                 uniform_list(
                     "stash-files",
-                    set.files.len(),
+                    shown.len(),
                     cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|ix| this.stash_file_row(&set.files[ix], ix, cx)).collect()
+                        range.map(|at| this.stash_file_row(&set.files[shown[at]], shown[at], cx)).collect()
                     }),
                 )
                 .flex_1()

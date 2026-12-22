@@ -191,8 +191,9 @@ pub struct RowContext {
 }
 
 /// The graph cell of row `index`, `is_merge` when its commit has more than
-/// one parent. `background` fills the nodes' gaps and holes.
-pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, background: Color) -> impl gpui::IntoElement {
+/// one parent. `background` fills the nodes' gaps and holes, and
+/// `node_opacity` draws the node alone fainter.
+pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, background: Color, node_opacity: f32) -> impl gpui::IntoElement {
     let layout = cx.layout.clone();
     let tracks = cx.tracks.clone();
     let geometry = cx.geometry;
@@ -227,7 +228,7 @@ pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, 
         |_, _, _| (),
         move |bounds, _, window, _| {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let painter = Painter { origin: bounds.origin, theme, tracks: &tracks, g: geometry };
+                let painter = Painter { origin: bounds.origin, theme, tracks: &tracks, g: geometry, node_opacity };
                 painter.draw(window, &row, index, node, above.as_ref(), below.as_ref(), dashed, background);
             });
         },
@@ -238,6 +239,8 @@ pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, 
 }
 
 struct Painter<'a> {
+    /// A node a search doesn't match is faint; its lines aren't.
+    node_opacity: f32,
     origin: Point<Pixels>,
     theme: Theme,
     tracks: &'a TrackPalette,
@@ -457,7 +460,7 @@ impl Painter<'_> {
 
     fn node(&self, window: &mut Window, node: Node, track: usize, center: (f32, f32), background: Color) {
         let g = &self.g;
-        let color = self.color(track);
+        let color = self.color(track).opacity(self.node_opacity);
         let bg = hsla(background);
         let (radius, hole) = match node {
             Node::Commit => (g.sizes.dot, None),

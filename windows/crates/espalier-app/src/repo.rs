@@ -123,8 +123,8 @@ pub struct RepoSnapshot {
     pub conflict_markers: HashMap<String, usize>,
 }
 
-/// How many commits History loads at first.
-pub const HISTORY_PAGE: usize = 200;
+/// How many commits History loads at a time.
+pub const HISTORY_PAGE: usize = 1_000;
 /// How many unpushed commits are looked for.
 const LOCAL_COMMIT_LIMIT: usize = 100;
 
@@ -136,19 +136,37 @@ impl RepoSnapshot {
     }
 
     pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition, scope: HistoryScope, limit: usize) -> Result<Self, GitError> {
-        let status = get_status(runtime, path, true)?
-            .ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
-
-        let refs = runtime.git(
-            &[
-                "for-each-ref",
-                "--format=%(refname:short)%00%(HEAD)%00%(upstream:track,nobracket)%00%(objectname)%00%(upstream)",
-                "refs/heads",
-            ],
-            path,
-            "getBranches",
-            &ExecOptions::default(),
-        )?;
+        // Starting git is slow on Windows, so what doesn't depend on another
+        // answer is asked for at once, in two rounds.
+        let options = &ExecOptions::default();
+        let first = std::thread::scope(|scope| {
+            let status = scope.spawn(|| get_status(runtime, path, true));
+            let refs = scope.spawn(|| {
+                let format = "--format=%(refname:short)%00%(HEAD)%00%(upstream:track,nobracket)%00%(objectname)%00%(upstream)";
+                runtime.git(&["for-each-ref", format, "refs/heads"], path, "getBranches", options)
+            });
+            let tags = scope.spawn(|| {
+                runtime.git(&["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)", "refs/tags"], path, "getTags", options)
+            });
+            let remote_tips = scope.spawn(|| ref_tips(runtime, path, "refs/remotes"));
+            let remote_head = scope.spawn(|| git_line(runtime, path, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]));
+            let default_setting = scope.spawn(|| git_line(runtime, path, &["config", "--get", "init.defaultBranch"]));
+            let recent = scope.spawn(|| espalier_git::recent_branch_names(runtime, path, 6, options));
+            let ident = scope.spawn(|| runtime.git(&["var", "GIT_AUTHOR_IDENT"], path, "getAuthorIdentity", options));
+            let remotes = scope.spawn(|| espalier_git::get_remotes(runtime, path, options));
+            let stashes = scope.spawn(|| espalier_git::get_stashes(runtime, path, options));
+            let git_dir = scope.spawn(|| espalier_git::git_dir(runtime, path, options));
+            let worktrees = scope.spawn(|| espalier_git::list_worktrees(runtime, path, options));
+            (
+                join(status),
+                (join(refs), join(tags), join(remote_tips), join(remote_head), join(default_setting), join(recent)),
+                (join(ident), join(remotes), join(stashes), join(git_dir), join(worktrees)),
+            )
+        });
+        let (status, (refs, tags, remote_tips, remote_head, default_setting, recent), (ident, remotes, stashes, git_dir, worktrees)) = first;
+        let status = status?.ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
+        let (refs, tags, remote_tips, recent) = (refs?, tags?, remote_tips?, recent?);
+        let (remotes, stashes, git_dir, worktrees) = (remotes?, stashes?, git_dir?, worktrees?);
         let branches: Vec<Branch> = refs
             .stdout_text()
             .lines()
@@ -167,13 +185,7 @@ impl RepoSnapshot {
             .collect();
 
         // An annotated tag's commit is what it points at.
-        let output = runtime.git(
-            &["for-each-ref", "--format=%(refname:strip=2)%00%(objectname)%00%(*objectname)", "refs/tags"],
-            path,
-            "getTags",
-            &ExecOptions::default(),
-        )?;
-        let mut tags: Vec<(String, String)> = output
+        let mut tags: Vec<(String, String)> = tags
             .stdout_text()
             .lines()
             .filter_map(|line| {
@@ -187,7 +199,6 @@ impl RepoSnapshot {
         // HEAD, then for Local Branches every local branch and its upstream,
         // or for All Branches every branch and tag (HistorySource.revisions),
         // in topological order.
-        let remote_tips = ref_tips(runtime, path, "refs/remotes")?;
         let upstream_tips = branches
             .iter()
             .filter_map(|b| Some((b.name.clone(), remote_tips.get(b.upstream.as_ref()?)?.clone())))
@@ -215,20 +226,13 @@ impl RepoSnapshot {
         }
         let mut args: Vec<&str> = vec!["--topo-order"];
         args.extend(revisions.iter().map(String::as_str));
-        let commits = if revisions.is_empty() {
-            Vec::new()
-        } else {
-            get_commits(runtime, path, None, Some(limit), None, &args)?
-        };
-
         // The default branch: origin's HEAD, else init.defaultBranch, else
         // main (findDefaultBranch); a local branch of that name, else the
         // remote one.
-        let remote_head = git_line(runtime, path, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
-            .and_then(|r| r.strip_prefix("origin/").map(Into::into));
+        let remote_head = remote_head.and_then(|r| r.strip_prefix("origin/").map(Into::into));
         let default_name = remote_head
             .clone()
-            .or_else(|| git_line(runtime, path, &["config", "--get", "init.defaultBranch"]))
+            .or(default_setting)
             .unwrap_or_else(|| "main".into());
         let local_default = branches.iter().find(|b| b.name == default_name);
         let default_tip = match local_default {
@@ -239,7 +243,6 @@ impl RepoSnapshot {
         let default_ref = local_default
             .map(Branch::reference)
             .or_else(|| remote_head.as_ref().map(|h| format!("refs/remotes/origin/{h}")).filter(|r| remote_tips.contains_key(r)));
-        let recent = espalier_git::recent_branch_names(runtime, path, 6, &ExecOptions::default())?;
         let mut remote_branches: Vec<(String, String)> = remote_tips
             .iter()
             .filter(|(full, _)| !full.ends_with("/HEAD") && branches.iter().all(|b| b.upstream.as_ref() != Some(full)))
@@ -247,13 +250,34 @@ impl RepoSnapshot {
             .collect();
         remote_branches.sort();
 
+        let current = status.current_branch.clone();
+        let current_upstream = branches.iter().find(|b| b.is_current).and_then(|b| b.upstream.clone());
+        let (commits, line_counts, local, merge_base) = std::thread::scope(|scope| {
+            let commits = scope.spawn(|| if revisions.is_empty() { Ok(Vec::new()) } else { get_commits(runtime, path, None, Some(limit), None, &args) });
+            let line_counts = scope.spawn(|| espalier_git::get_line_counts(runtime, path, &status.files, status.current_tip.is_some(), options));
+            let local = scope.spawn(|| match (&current, &current_upstream, &head) {
+                (_, _, None) => Ok(Vec::new()),
+                (Some(branch), Some(upstream), _) => {
+                    get_commits(runtime, path, Some(&format!("{upstream}..refs/heads/{branch}")), Some(LOCAL_COMMIT_LIMIT), None, &[])
+                }
+                _ => get_commits(runtime, path, Some("HEAD"), Some(LOCAL_COMMIT_LIMIT), None, &["--not", "--remotes"]),
+            });
+            let merge_base = match (&head, &default_tip) {
+                (Some(head), Some(tip)) if !revisions.contains(tip) => git_line(runtime, path, &["merge-base", head, tip]),
+                _ => None,
+            };
+            (join(commits), join(line_counts), join(local), merge_base)
+        });
+        let commits = commits?;
+        let line_counts = line_counts.unwrap_or_default();
+        let local_commits = local?.into_iter().map(|c| c.sha).collect();
+
         // The trunk: the default branch's commit when the history shows it,
         // else its merge base with HEAD, else HEAD (resolveTrunkTip).
         let trunk_tip = match (&head, &default_tip) {
             (None, tip) => tip.clone().filter(|t| revisions.contains(t)),
-            (Some(head), None) => Some(head.clone()),
             (Some(_), Some(tip)) if revisions.contains(tip) => Some(tip.clone()),
-            (Some(head), Some(tip)) => git_line(runtime, path, &["merge-base", head, tip]).or(Some(head.clone())),
+            (Some(head), _) => merge_base.or(Some(head.clone())),
         };
         let graph = GraphLayout::new(
             &commits.iter().map(|c| GraphCommit { sha: c.sha.clone(), parent_shas: c.parent_shas.clone() }).collect::<Vec<_>>(),
@@ -267,51 +291,24 @@ impl RepoSnapshot {
         );
 
         let names: Vec<String> = branches.iter().map(|b| b.name.clone()).collect();
-        let current = status.current_branch.clone();
         let branch_colors = BranchColors::new(theme, &names, current.as_deref(), default_branch.as_deref());
         let tracks = track_palette(&graph, &commits, &branches, head.as_deref(), current.as_deref(), &branch_colors);
 
-        let remotes: Vec<String> = runtime
-            .git(&["remote"], path, "getRemotes", &ExecOptions::default())?
-            .stdout_text()
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .map(Into::into)
-            .collect();
         let refs = row_refs(&branches, &remote_tips, &remotes, current.as_deref(), &branch_colors);
 
-        let current_upstream = branches.iter().find(|b| b.is_current).and_then(|b| b.upstream.clone());
-        let local = match (&current, &current_upstream, &head) {
-            (_, _, None) => Vec::new(),
-            (Some(branch), Some(upstream), _) => {
-                get_commits(runtime, path, Some(&format!("{upstream}..refs/heads/{branch}")), Some(LOCAL_COMMIT_LIMIT), None, &[])?
-            }
-            _ => get_commits(runtime, path, Some("HEAD"), Some(LOCAL_COMMIT_LIMIT), None, &["--not", "--remotes"])?,
-        };
-        let local_commits = local.into_iter().map(|c| c.sha).collect();
-
-        let line_counts = espalier_git::get_line_counts(runtime, path, &status.files, status.current_tip.is_some(), &ExecOptions::default())
-            .unwrap_or_default();
         // "Name <email> 1700000000 +0000"
-        let ident = runtime
-            .git(&["var", "GIT_AUTHOR_IDENT"], path, "getAuthorIdentity", &ExecOptions::default())
-            .ok()
-            .map(|o| o.stdout_text());
+        let ident = ident.ok().map(|o| o.stdout_text());
         let author = ident.as_deref().and_then(|line| {
             let (name, rest) = line.split_once(" <")?;
             let (email, _) = rest.split_once('>')?;
             Some((name.trim().to_string(), email.to_string()))
         });
 
-        let remotes = espalier_git::get_remotes(runtime, path, &ExecOptions::default())?;
-        let stashes = espalier_git::get_stashes(runtime, path, &ExecOptions::default())?;
 
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
-        let git_dir = espalier_git::git_dir(runtime, path, &ExecOptions::default())?;
         let in_progress = espalier_git::in_progress(&git_dir);
         let conflict_markers = status
             .files
@@ -334,7 +331,7 @@ impl RepoSnapshot {
             revisions,
             tags,
             upstream_tips,
-            worktrees: espalier_git::list_worktrees(runtime, path, &ExecOptions::default())?,
+            worktrees,
             stashes,
             graph,
             branch_colors,
@@ -484,6 +481,11 @@ fn ref_tips(runtime: &GitRuntime, path: &Path, prefix: &str) -> Result<HashMap<S
         .lines()
         .filter_map(|line| line.split_once('\0').map(|(r, o)| (r.to_string(), o.to_string())))
         .collect())
+}
+
+/// A thread's result; its panic, if it had one, goes on here.
+fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 /// The first line git prints, when it succeeds and prints one.

@@ -19,6 +19,7 @@ use crate::formatting::short_time;
 use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
+use crate::searching::SEARCH_DIMMING;
 use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
 
 /// Card spacing (PaneCards).
@@ -110,6 +111,9 @@ pub struct MainWindow {
     pub(crate) history_limit: usize,
     /// The sidebar's filter field.
     pub(crate) sidebar_filter: gpui::Entity<crate::text_field::TextField>,
+    /// The toolbar's search field, and what it found.
+    pub(crate) search_field: gpui::Entity<crate::text_field::TextField>,
+    pub(crate) search: crate::searching::SearchState,
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
@@ -154,7 +158,15 @@ impl MainWindow {
             }
         })
         .detach();
-        let sidebar_filter = cx.new(|cx| crate::text_field::TextField::new(cx, "Filter", false, crate::text_field::FieldLook::body(&theme)));
+        let sidebar_filter = cx.new(|cx| crate::text_field::TextField::new(cx, "Filter", false, crate::text_field::FieldLook::body(&theme)).searching());
+        let search_field = cx.new(|cx| crate::text_field::TextField::new(cx, "Search Commits", false, crate::text_field::FieldLook::body(&theme)).searching());
+        cx.subscribe(&search_field, |this, _, event, cx| match event {
+            crate::text_field::FieldEvent::Changed => this.search_changed(cx),
+            // Enter goes to the next match.
+            crate::text_field::FieldEvent::Next => this.step_match(true, cx),
+            crate::text_field::FieldEvent::Submit => {}
+        })
+        .detach();
         cx.subscribe(&sidebar_filter, |_, _, _, cx| cx.notify()).detach();
         let missing_git = runtime.is_none();
         let mut this = Self {
@@ -189,6 +201,8 @@ impl MainWindow {
             next_checkout: None,
             history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
+            search_field,
+            search: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
             store,
@@ -227,16 +241,20 @@ impl MainWindow {
         self.snapshot = fresh;
         self.reconcile_branch();
         if !unchanged {
+            // The selected commit, where it is now: a commit never changes,
+            // so its files and diff stay.
             let ix = self
                 .snapshot
                 .as_ref()
                 .ok()
-                .and_then(|s| selected_sha.and_then(|sha| self.listed_commits(s).iter().position(|c| c.sha == sha)))
-                .unwrap_or(0);
-            if self.snapshot.as_ref().is_ok_and(|s| !self.listed_commits(s).is_empty()) {
-                self.select_commit(ix);
+                .and_then(|s| selected_sha.and_then(|sha| self.listed_commits(s).iter().position(|c| c.sha == sha)));
+            match ix {
+                Some(ix) if self.changeset.is_some() => self.selected_commit = Some(ix),
+                _ if self.snapshot.as_ref().is_ok_and(|s| !self.listed_commits(s).is_empty()) => self.select_commit(ix.unwrap_or(0)),
+                _ => {}
             }
         }
+        self.update_search();
         self.reconcile_conflicts();
         self.reconcile_changes();
         self.reconcile_stash();
@@ -279,6 +297,7 @@ impl Render for MainWindow {
         if let Some(message) = self.pending_message.take() {
             self.set_message(&message, cx);
         }
+        self.follow_place(cx);
         self.check_merge(cx);
         self.apply_glass(window);
         self.measure_code(window);
@@ -654,20 +673,7 @@ impl MainWindow {
         bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
 
         if snapshot.is_some() {
-            let search = div()
-                .flex_shrink_0()
-                .w(px(metrics::toolbar::SEARCH_WIDTH))
-                .h(px(metrics::control::TOOLBAR))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(t.col(t.definition.quiet_control))
-                .gap(px(8.))
-                .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
-                .text_color(t.col(t.definition.text3))
-                .child(icon(Icon::Search, 14., t.col(t.definition.text3)))
-                .child("Search Commits");
+            let search = self.search_box(cx);
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
             let (glyph, label, counts) = match &action {
@@ -722,6 +728,11 @@ impl MainWindow {
                     count.px(px(6.)).rounded_full().bg(hsla(t.c(text).with_alpha(0.22)))
                 }
             };
+            // "Fetched 2 minutes ago", beside a button about commits.
+            let is_about_commits = matches!(action, Some(SyncAction::Push { .. } | SyncAction::ForcePush { .. } | SyncAction::Pull { .. } | SyncAction::Fetch { .. }));
+            let fetched = snapshot.filter(|_| is_about_commits && self.busy.is_none()).and_then(|s| last_fetched(&s.git_dir)).map(|seconds| {
+                sans(div().flex_shrink_0(), t, 11., 400).mr(px(10.)).text_color(t.col(t.definition.text3)).child(format!("Fetched {}", crate::formatting::relative_time(seconds)))
+            });
             // Pull leads with what it brings in.
             let mut pills = [("↑", counts.0), ("↓", counts.1)];
             if matches!(action, Some(SyncAction::Pull { .. })) {
@@ -747,6 +758,7 @@ impl MainWindow {
             bar = bar
                 .child(search)
                 .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
+                .children(fetched)
                 .child(push)
                 .child(div().w(px(14.)))
                 .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
@@ -866,6 +878,7 @@ impl MainWindow {
             .flex_shrink(1.)
             .min_w(px(metrics::columns::GRAPH_LIST.min))
             .child(header)
+            .children(self.search_status(cx))
             .children(self.unreached_banner(cx));
         if let Some(message) = self.empty_comparison(s) {
             return card.child(message);
@@ -883,6 +896,7 @@ impl MainWindow {
             "history",
             commits.len() + first,
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                this.load_more_near_end(range.end, cx);
                 range
                     .map(|ix| {
                         let row = if ix < first {
@@ -921,12 +935,12 @@ impl MainWindow {
 
     /// A row's graph cell, from the card's edge: it starts under the row's
     /// inset, as the Mac's table draws it.
-    fn graph_cell(&self, graph: &graph_view::RowContext, index: usize, is_merge: bool, selected: bool) -> Div {
+    fn graph_cell(&self, graph: &graph_view::RowContext, index: usize, is_merge: bool, selected: bool, node_opacity: f32) -> Div {
         let t = &self.theme;
         let base = t.c(t.definition.background);
         // The nodes' gaps and holes take the row's own fill.
         let background = if selected { t.c(t.definition.selection).over(base) } else { base };
-        div().ml(px(-8.)).flex_shrink_0().child(graph_view::graph_cell(t, graph, index, is_merge, background))
+        div().ml(px(-8.)).flex_shrink_0().child(graph_view::graph_cell(t, graph, index, is_merge, background, node_opacity))
     }
 
     /// The working copy's row: "Uncommitted Changes" and how many files
@@ -941,7 +955,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(metrics::graph::SPACING))
-            .child(self.graph_cell(graph, 0, false, false))
+            .child(self.graph_cell(graph, 0, false, false, if self.search.is_on() { SEARCH_DIMMING } else { 1. }))
             .child(
                 sans(div(), t, text_style::BODY, if t.definition.is_frost() { 400 } else { 500 })
                     .text_color(t.col(if changed > 0 { t.definition.text } else { t.definition.text3 }))
@@ -964,6 +978,8 @@ impl MainWindow {
         let t = &self.theme;
         let graph_row = graph.layout.row_for_commit(ix);
         let is_comparing = self.listed_comparison().is_some();
+        // What a search doesn't match is dimmed, and its lines aren't.
+        let opacity = if self.search.dims(ix) { SEARCH_DIMMING } else { 1. };
         let mut row = div()
             .id(("commit", ix))
             .h(px(history_row_height(&self.theme)))
@@ -989,8 +1005,8 @@ impl MainWindow {
                     this.open_menu(event.position, entries, cx);
                 }),
             )
-            .child(self.graph_cell(graph, graph_row, c.is_merge_commit(), selected))
-            .child(self.avatar(&c.author.name, &c.author.email, history_avatar(&self.theme)));
+            .child(self.graph_cell(graph, graph_row, c.is_merge_commit(), selected, opacity))
+            .child(self.avatar(&c.author.name, &c.author.email, history_avatar(&self.theme)).opacity(opacity));
         if selected {
             row = row.bg(t.col(t.definition.selection));
         } else {
@@ -1007,7 +1023,7 @@ impl MainWindow {
             let taken = graph.geometry.column_width - 8. + history_avatar(&self.theme) + metrics::graph::SPACING * 3. + metrics::graph::TRAILING_PADDING + time;
             let room = (row_width - taken).max(0.) * REFS_WIDTH_FRACTION;
             let shown = visible_capsules(&widths, room, |n| self.ref_text_width(&format!("+{n}"), cx) + ref_padding(&self.theme) * 2.);
-            let mut group = div().flex().flex_shrink_0().gap(px(CAPSULE_SPACING)).children(capsules[..shown].iter().map(|c| self.capsule(c)));
+            let mut group = div().flex().flex_shrink_0().opacity(opacity).gap(px(CAPSULE_SPACING)).children(capsules[..shown].iter().map(|c| self.capsule(c)));
             if shown < capsules.len() {
                 let rest = capsules[shown..].to_vec();
                 group = group.child(
@@ -1045,6 +1061,7 @@ impl MainWindow {
         let title = div()
             .flex_1()
             .min_w_0()
+            .opacity(opacity)
             .flex()
             .items_center()
             .gap(px(4.))
@@ -1054,10 +1071,17 @@ impl MainWindow {
         row.relative()
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             .child(title)
-            .child(sans(div().flex_shrink_0(), t, 12., 400).text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
+            .child(sans(div().flex_shrink_0().opacity(opacity), t, 12., 400).text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
             .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, history_row_height(&self.theme), cx)))
             .into_any_element()
     }
+}
+
+/// When the last fetch was. An empty FETCH_HEAD is one that failed.
+fn last_fetched(git_dir: &std::path::Path) -> Option<i64> {
+    let file = std::fs::metadata(git_dir.join("FETCH_HEAD")).ok().filter(|m| m.len() > 0)?;
+    let since = file.modified().ok()?.duration_since(std::time::SystemTime::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
 }
 
 /// A pill on a commit's row: a branch, or a tag.

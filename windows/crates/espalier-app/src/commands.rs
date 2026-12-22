@@ -26,6 +26,9 @@ pub enum Command {
     PreviousPlace,
     ToggleSidebar,
     FilterSidebar,
+    Search,
+    NextMatch,
+    PreviousMatch,
     SplitDiff,
     HideWhitespace,
     WrapLines,
@@ -105,6 +108,9 @@ const MENUS: [(&str, &[Row]); 7] = [
             LINE,
             keyed(C::ToggleSidebar, "ctrl-s"),
             keyed(C::FilterSidebar, "ctrl-alt-j"),
+            keyed(C::Search, "ctrl-alt-f"),
+            keyed(C::NextMatch, "ctrl-g"),
+            keyed(C::PreviousMatch, "ctrl-shift-g"),
             LINE,
             row(C::SplitDiff),
             row(C::HideWhitespace),
@@ -196,6 +202,9 @@ impl Command {
             C::PreviousPlace => "Previous Place",
             C::ToggleSidebar => "Show Sidebar",
             C::FilterSidebar => "Filter Sidebar",
+            C::Search => "Search",
+            C::NextMatch => "Find Next",
+            C::PreviousMatch => "Find Previous",
             C::SplitDiff => "Split Diff",
             C::HideWhitespace => "Hide Whitespace Changes",
             C::WrapLines => "Wrap Lines",
@@ -374,6 +383,8 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::Search => done(snapshot.is_some()),
+            C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
             C::FilterSidebar => done(snapshot.is_some() && !self.store.sidebar_hidden),
             C::OpenInEditor => done(snapshot.is_some() && self.editor().is_some()),
             C::OpenInTerminal => done(snapshot.is_some() && self.shell().is_some()),
@@ -452,6 +463,8 @@ impl MainWindow {
                 self.store.save();
             }
             C::FilterSidebar => self.pending_focus = Some(self.sidebar_filter.read(cx).focus_handle(cx)),
+            C::Search => self.pending_focus = Some(self.search_field.read(cx).focus_handle(cx)),
+            C::NextMatch | C::PreviousMatch => self.step_match(command == C::NextMatch, cx),
             C::SplitDiff => self.change_diff_preferences(|p| p.is_split = !p.is_split, cx),
             C::WrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
             C::HideWhitespace => {

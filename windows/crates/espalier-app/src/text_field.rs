@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
     text_field,
-    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit]
+    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit, Clear]
 );
 
 /// The keys a text field takes (the platform's: Ctrl on Windows).
@@ -42,6 +42,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("end", End, context),
         KeyBinding::new("enter", Enter, context),
         KeyBinding::new("ctrl-enter", Submit, context),
+        KeyBinding::new("escape", Clear, context),
     ]);
 }
 
@@ -105,6 +106,8 @@ pub struct TextField {
     scroll_y: Pixels,
     is_selecting: bool,
     read_only: bool,
+    /// A search field, which Escape empties.
+    is_search: bool,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -127,6 +130,21 @@ impl TextField {
             scroll_y: px(0.),
             is_selecting: false,
             read_only: false,
+            is_search: false,
+        }
+    }
+
+    /// Makes Escape empty the field.
+    pub fn searching(mut self) -> Self {
+        self.is_search = true;
+        self
+    }
+
+    fn clear(&mut self, _: &Clear, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_search && !self.content.is_empty() {
+            self.set_text("", cx);
+        } else {
+            cx.propagate();
         }
     }
 
@@ -602,6 +620,7 @@ impl Render for TextField {
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::clear))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))

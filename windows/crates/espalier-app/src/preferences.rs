@@ -178,7 +178,9 @@ impl MainWindow {
             let recolors = theme.definition != self.theme.definition;
             self.theme = theme;
             self.changes.restyle(&theme, cx);
-            self.sidebar_filter.update(cx, |field, cx| field.set_look(crate::text_field::FieldLook::body(&theme), cx));
+            for field in [&self.sidebar_filter, &self.search_field] {
+                field.update(cx, |field, cx| field.set_look(crate::text_field::FieldLook::body(&theme), cx));
+            }
             // The snapshot holds the branches' colors.
             if recolors {
                 self.reload();
