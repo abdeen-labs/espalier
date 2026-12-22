@@ -30,6 +30,8 @@ pub enum SyncAction {
     Fetch { remote: String },
     /// Behind its upstream (and perhaps ahead).
     Pull { remote: String, ahead: u32, behind: u32 },
+    /// Diverged because the app rewrote the branch: replace the upstream.
+    ForcePush { remote: String, ahead: u32, behind: u32 },
     /// Only ahead of its upstream.
     Push { remote: String, ahead: u32 },
 }
@@ -125,6 +127,37 @@ pub fn push(
     Ok(())
 }
 
+/// Replaces `remote_branch` with the local branch `branch`, as long as the
+/// remote's branch is still at `lease`, so commits someone pushed since are
+/// never overwritten. Without a lease the last fetched commit is it.
+pub fn force_push(
+    runtime: &GitRuntime,
+    path: &Path,
+    remote: &str,
+    branch: &str,
+    remote_branch: &str,
+    lease: Option<&str>,
+    base: &ExecOptions,
+) -> Result<(), GitError> {
+    if remote_branch.is_empty() {
+        return Err(GitError::Parse("The current branch has no upstream branch to force push to.".into()));
+    }
+    let lease = match lease {
+        Some(sha) => format!("--force-with-lease=refs/heads/{remote_branch}:{sha}"),
+        None => format!("--force-with-lease=refs/heads/{remote_branch}"),
+    };
+    let refspec = format!("refs/heads/{branch}:refs/heads/{remote_branch}");
+    runtime.git(&["push", &lease, "--", remote, &refspec], path, "push", base).map(|_| ())
+}
+
+/// Whether `descendant`'s history has the commit `ancestor`.
+pub fn is_ancestor(runtime: &GitRuntime, path: &Path, ancestor: &str, descendant: &str, base: &ExecOptions) -> Result<bool, GitError> {
+    let mut options = base.clone();
+    options.success_exit_codes = vec![0, 1];
+    let output = runtime.git(&["merge-base", "--is-ancestor", ancestor, descendant], path, "isAncestor", &options)?;
+    Ok(output.exit_code == 0)
+}
+
 fn config_value(runtime: &GitRuntime, path: &Path, key: &str, base: &ExecOptions) -> Result<Option<String>, GitError> {
     let mut options = base.clone();
     options.success_exit_codes = vec![0, 1];
@@ -142,6 +175,8 @@ pub fn describe_sync_error(error: &GitError) -> String {
         "Git couldn't sign in to the remote. Check your credentials and try again.".into()
     } else if has("[rejected]") && (has("fetch first") || has("non-fast-forward")) {
         "The remote has commits you don't have. Pull first, then push.".into()
+    } else if has("stale info") {
+        "The remote branch has commits you haven't fetched, so it wasn't overwritten. Fetch, then look at them before you force push.".into()
     } else if has("CONFLICT") || has("Automatic merge failed") || has("could not apply") {
         "The pull stopped on conflicts. Resolve them in the files, then commit.".into()
     } else if has("would be overwritten by merge") {

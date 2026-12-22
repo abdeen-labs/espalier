@@ -52,7 +52,7 @@ pub struct CreateSheet {
 
 /// The location control's popovers.
 pub enum Popover {
-    Repositories { filter: Entity<TextField>, adding: bool },
+    Repositories { filter: Entity<TextField>, adding: bool, reveals_worktrees: bool },
 }
 
 impl MainWindow {
@@ -94,6 +94,7 @@ impl MainWindow {
         self.changes.reset(cx);
         self.stash = Default::default();
         self.branch = Default::default();
+        self.rewrite = None;
         self.history_limit = crate::repo::HISTORY_PAGE;
         self.sidebar_filter.update(cx, |f, cx| f.set_text("", cx));
         self.snapshot = Err(String::new());
@@ -180,7 +181,7 @@ impl MainWindow {
             .detach();
             let handle = filter.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
-            self.popover = Some(Popover::Repositories { filter, adding: false });
+            self.popover = Some(Popover::Repositories { filter, adding: false, reveals_worktrees: false });
         }
         cx.notify();
     }
@@ -236,7 +237,7 @@ impl MainWindow {
     /// The popover, under the location control, over a layer that closes
     /// it on a click elsewhere.
     pub(crate) fn popover_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let Some(Popover::Repositories { filter, adding }) = &self.popover else { return None };
+        let Some(Popover::Repositories { filter, adding, reveals_worktrees }) = &self.popover else { return None };
         let t = self.theme;
         let d = &t.definition;
         let text = filter.read(cx).text().to_lowercase();
@@ -308,7 +309,9 @@ impl MainWindow {
                 .child(item("menu-add", Icon::Folder, "Add Existing Repository…", "Ctrl+O").on_click(cx.listener(|this, _, _, cx| this.add_repository(cx))))
                 .child(div().mx(px(12.)).my(px(6.)).h(px(1.)).bg(t.col(d.line)));
         }
-        let mut shown = 0;
+        let worktrees = self.worktrees_group(&text, *reveals_worktrees, cx);
+        let mut shown = usize::from(worktrees.is_some());
+        list = list.children(worktrees);
         for (group, rows) in self.grouped_repositories() {
             let rows: Vec<PathBuf> = rows.into_iter().filter(|p| text.is_empty() || repository_name(p).to_lowercase().contains(&text)).collect();
             if rows.is_empty() {
@@ -329,7 +332,7 @@ impl MainWindow {
                 shown += 1;
                 let selected = same_path(&path, &self.path);
                 let open = path.clone();
-                let remove = path.clone();
+                let menu = path.clone();
                 let missing = !path.join(".git").exists();
                 list = list.child(
                     div()
@@ -345,21 +348,18 @@ impl MainWindow {
                         .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| this.switch_to(open.clone(), cx)))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                let entries = this.repository_menu(&menu);
+                                this.open_menu(event.position, entries, cx);
+                            }),
+                        )
                         .child(div().w(px(15.)))
                         .child(
                             sans(div().flex_1().truncate(), &t, text_style::BODY, if selected { 600 } else { 400 })
                                 .text_color(t.col(if missing { d.text3 } else { d.text }))
                                 .child(repository_name(&path)),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("remove:{}", path.display())))
-                                .cursor_pointer()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.remove_repository(&remove, cx);
-                                }))
-                                .child(icon(Icon::Close, 12., t.col(d.text3))),
                         ),
                 );
             }
@@ -392,6 +392,7 @@ impl MainWindow {
         Some(
             div()
                 .id("popover-layer")
+                .occlude()
                 .absolute()
                 .inset_0()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
@@ -580,6 +581,7 @@ impl MainWindow {
                 let field = match &this.sheet {
                     Some(Sheet::CloneRepository(s)) => s.path.clone(),
                     Some(Sheet::CreateRepository(s)) => s.path.clone(),
+                    Some(Sheet::AddWorktree(s)) => s.directory.clone(),
                     _ => return,
                 };
                 field.update(cx, |f, cx| f.set_text(&chosen.to_string_lossy(), cx));

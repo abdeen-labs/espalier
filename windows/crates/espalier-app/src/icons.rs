@@ -81,6 +81,9 @@ icons! {
     Merge => "git-merge", "arrow.triangle.merge";
     Fetch => "refresh-cw", "arrow.trianglehead.2.clockwise.rotate.90";
     NoUpstream => "circle-dashed", "circle.dashed";
+    ForcePush => "triangle-exclamation-point", "exclamationmark.arrow.trianglehead.counterclockwise.rotate.90";
+    Busy => "loader-circle", "ArcProgress";
+    Locked => "lock", "lock.fill";
     UpstreamGone => "cloud-off", "icloud.slash";
     RemoteBranches => "network", "network";
     DetachedHead => "circle-dot", "smallcircle.filled.circle";

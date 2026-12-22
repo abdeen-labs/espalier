@@ -48,6 +48,19 @@ pub enum MenuAction {
     /// Asks, then deletes a branch, by its full ref.
     DeleteBranch(String),
     SetHistoryScope(HistoryScope),
+    RenameWorktree(PathBuf),
+    /// Asks, then deletes a worktree.
+    DeleteWorktree(PathBuf),
+    /// Opens Add Worktree: for another repository in the list, or for a
+    /// branch, by its full ref.
+    NewWorktree { repository: Option<PathBuf>, branch: Option<String> },
+    /// Shows a repository's worktrees in the popover.
+    ShowWorktrees(PathBuf),
+    /// Asks, then takes a repository off the list.
+    RemoveRepository(PathBuf),
+    OpenUrl(String),
+    Fetch,
+    ForcePush,
     /// Takes one side for a whole conflicted file.
     UseSide { path: String, side: espalier_git::Side },
     /// Marks a conflicted file resolved as it is.
@@ -252,6 +265,19 @@ impl MainWindow {
             MenuAction::SetMergeMethod(method) => self.set_merge_method(method),
             MenuAction::RenameBranch(name) => self.open_rename_branch(name, window, cx),
             MenuAction::DeleteBranch(reference) => self.request_delete_branch(reference, cx),
+            MenuAction::RenameWorktree(path) => self.open_rename_worktree(path, window, cx),
+            MenuAction::DeleteWorktree(path) => self.request_remove_worktree(path, None, cx),
+            MenuAction::NewWorktree { repository, branch } => {
+                let is_here = repository.is_none_or(|r| crate::store::same_path(&r, &self.path) || self.open_repository(&r, cx));
+                if is_here {
+                    self.open_add_worktree(branch.as_deref(), window, cx);
+                }
+            }
+            MenuAction::ShowWorktrees(path) => self.show_worktrees(path, window, cx),
+            MenuAction::RemoveRepository(path) => self.request_remove_repository(path, cx),
+            MenuAction::OpenUrl(url) => cx.open_url(&url),
+            MenuAction::Fetch => self.fetch_now(cx),
+            MenuAction::ForcePush => self.request_force_push(cx),
             MenuAction::SetHistoryScope(scope) => self.set_history_scope(scope, cx),
             MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
             MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),

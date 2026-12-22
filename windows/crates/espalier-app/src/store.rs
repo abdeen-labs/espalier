@@ -13,6 +13,10 @@ pub struct RepositoryRecord {
     /// The origin remote's URL when it was last read, for grouping.
     #[serde(default)]
     pub remote: Option<String>,
+    /// The branches the app rewrote after they were pushed, and their
+    /// upstream's commit then.
+    #[serde(default)]
+    pub rewritten: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -75,9 +79,29 @@ impl Store {
     pub fn add(&mut self, path: &Path, remote: Option<String>) {
         match self.repositories.iter_mut().find(|r| same_path(&r.path, path)) {
             Some(record) => record.remote = remote.or(record.remote.take()),
-            None => self.repositories.push(RepositoryRecord { path: path.to_path_buf(), remote }),
+            None => self.repositories.push(RepositoryRecord { path: path.to_path_buf(), remote, ..Default::default() }),
         }
         self.selected = Some(path.to_path_buf());
+        self.save();
+    }
+
+    pub fn record(&self, path: &Path) -> Option<&RepositoryRecord> {
+        self.repositories.iter().find(|r| same_path(&r.path, path))
+    }
+
+    pub fn record_mut(&mut self, path: &Path) -> Option<&mut RepositoryRecord> {
+        self.repositories.iter_mut().find(|r| same_path(&r.path, path))
+    }
+
+    /// Moves a repository to another of its worktrees and selects it. A
+    /// worktree that has its own place in the list is selected there.
+    pub fn move_repository(&mut self, from: &Path, to: &Path) {
+        if self.record(to).is_none() {
+            if let Some(record) = self.record_mut(from) {
+                record.path = to.to_path_buf();
+            }
+        }
+        self.selected = Some(to.to_path_buf());
         self.save();
     }
 

@@ -538,6 +538,7 @@ impl MainWindow {
         let item = |label: String, action, enabled| if enabled { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
         let reference = reference.to_string();
         let mut entries = vec![item("Check Out".into(), MenuAction::CheckOutBranch(reference.clone()), idle && !is_current)];
+        entries.push(MenuEntry::item("Check Out in New Worktree…", MenuAction::NewWorktree { repository: None, branch: Some(reference.clone()) }));
         if let Some(current) = current.filter(|_| !is_current) {
             let compare = |method| MenuAction::CompareBranch(reference.clone(), method);
             entries.extend([
@@ -569,9 +570,20 @@ impl MainWindow {
     pub(crate) fn rename_branch_now(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         // The place and its pages follow the branch.
         let (before, after) = (Place::Branch(format!("refs/heads/{old}")), Place::Branch(format!("refs/heads/{new}")));
+        let renamed = (old.clone(), new.clone());
         self.run(format!("Renaming {old}"), cx, move |rt, path, opts| rename_branch(rt, path, &old, &new, opts), move |this, result| match result {
-            Ok(()) if this.place == before => this.place = after,
-            Ok(()) => {}
+            Ok(()) => {
+                if this.place == before {
+                    this.place = after;
+                }
+                // A rewritten branch keeps its force push.
+                if let Some(record) = this.store.record_mut(&this.path.clone()) {
+                    if let Some(tip) = record.rewritten.remove(&renamed.0) {
+                        record.rewritten.insert(renamed.1, tip);
+                        this.store.save();
+                    }
+                }
+            }
             Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
         });
     }

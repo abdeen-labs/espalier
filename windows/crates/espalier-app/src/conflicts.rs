@@ -241,6 +241,7 @@ impl MainWindow {
 
     pub(crate) fn start_rebase(&mut self, target: String, onto: String, cx: &mut Context<Self>) {
         let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
+        self.begin_rewrite();
         self.run(
             "Rebasing".into(),
             cx,

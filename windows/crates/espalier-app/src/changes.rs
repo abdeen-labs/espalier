@@ -371,6 +371,9 @@ impl MainWindow {
             })
             .collect();
         let path = self.path.clone();
+        if amend {
+            self.begin_rewrite();
+        }
         self.changes.committing = true;
         self.changes.error = None;
         for field in [&self.changes.summary, &self.changes.description] {
@@ -394,8 +397,12 @@ impl MainWindow {
                             field.update(cx, |f, cx| f.set_text("", cx));
                         }
                         this.reload();
+                        this.finish_rewrite();
                     }
-                    Err(error) => this.changes.error = Some(error.to_string()),
+                    Err(error) => {
+                        this.rewrite = None;
+                        this.changes.error = Some(error.to_string());
+                    }
                 }
                 cx.notify();
             })

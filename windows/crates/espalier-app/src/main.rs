@@ -24,6 +24,7 @@ mod store;
 mod style;
 mod text_field;
 mod views;
+mod worktrees;
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -56,14 +57,22 @@ fn main() {
         load_fonts(cx);
         text_field::bind_keys(cx);
         views::bind_keys(cx);
+        // Test runs of a debug build open on the leftmost screen, behind
+        // whatever is in use.
+        let is_test = cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some();
+        let displays = cx.displays();
+        let leftmost = displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x)));
+        let display_id = leftmost.filter(|_| is_test).map(|d| d.id());
         let bounds = Bounds::centered(
-            None,
+            display_id,
             size(px(metrics::window::DEFAULT_WIDTH), px(metrics::window::DEFAULT_HEIGHT)),
             cx,
         );
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                display_id,
+                focus: !is_test,
                 // Espalier draws its own toolbar where the title bar was.
                 titlebar: Some(TitlebarOptions {
                     title: Some("Espalier".into()),
@@ -76,6 +85,8 @@ fn main() {
             move |window, cx| cx.new(|cx| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), window, cx)),
         )
         .detach_and_log_err(cx);
-        cx.activate(true);
+        if !is_test {
+            cx.activate(true);
+        }
     });
 }

@@ -47,6 +47,10 @@ pub enum Sheet {
     NewBranch { name: Entity<TextField>, start: Option<(String, String, Option<String>)>, from_default: bool },
     /// "Rename Branch": the new name, the old one, and its upstream.
     RenameBranch { name: Entity<TextField>, old: String, upstream: Option<String> },
+    /// "Add Worktree".
+    AddWorktree(crate::worktrees::AddWorktreeSheet),
+    /// "Rename Worktree": its new name, and its folder.
+    RenameWorktree { name: Entity<TextField>, path: std::path::PathBuf },
     /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
@@ -82,6 +86,17 @@ impl MainWindow {
             self.notice = Some(Notice { message: format!("Finish or abort the {} first.", operation.name().to_lowercase()), is_error: true });
             cx.notify();
             return;
+        }
+        // A branch another worktree has checked out is worked on there.
+        if let CheckoutTarget::Local(name) = &target {
+            if let Some(holder) = espalier_git::worktree_holding(&snapshot.worktrees, name, &self.path).cloned() {
+                if holder.is_missing() {
+                    self.request_remove_worktree(holder.path, Some(reference.to_string()), cx);
+                } else {
+                    self.switch_worktree(holder.path, cx);
+                }
+                return;
+            }
         }
         match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
             (Some(current), false) => {
@@ -194,6 +209,11 @@ impl MainWindow {
                 };
                 self.cherry_pick_onto(shas, target, cx);
             }
+            Some(Sheet::AddWorktree(sheet)) => self.add_worktree_now(sheet, cx),
+            Some(Sheet::RenameWorktree { name, path }) => {
+                let name = name.read(cx).text().to_string();
+                self.rename_worktree_now(path, name, cx);
+            }
             Some(Sheet::RenameBranch { name, old, .. }) => {
                 let new = espalier_git::sanitized_ref_name(name.read(cx).text());
                 self.rename_branch_now(old, new, cx);
@@ -243,6 +263,12 @@ impl MainWindow {
         match &self.sheet {
             Some(Sheet::NewBranch { name, .. }) => valid(name, None),
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
+            Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
+            Some(Sheet::RenameWorktree { name, path }) => {
+                let name = name.read(cx).text();
+                let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
+                !name.trim().is_empty() && !is_same && Self::worktree_name_problem(path, name).is_none()
+            }
             _ => true,
         }
     }
@@ -255,7 +281,27 @@ impl MainWindow {
     /// What the sync button does now.
     pub(crate) fn sync_action(&self) -> Option<SyncAction> {
         let snapshot = self.snapshot.as_ref().ok()?;
-        Some(SyncAction::for_status(&snapshot.status, &snapshot.remotes))
+        let action = SyncAction::for_status(&snapshot.status, &snapshot.remotes);
+        // Diverged only because the app rewrote what was pushed.
+        if let SyncAction::Pull { remote, ahead: ahead @ 1.., behind } = &action {
+            let branch = snapshot.status.current_branch.as_deref().unwrap_or_default();
+            if self.rewrite_lease(branch).is_some() {
+                return Some(SyncAction::ForcePush { remote: remote.clone(), ahead: *ahead, behind: *behind });
+            }
+        }
+        Some(action)
+    }
+
+    /// Fetches the current branch's remote, or the default one.
+    pub(crate) fn fetch_now(&mut self, cx: &mut Context<Self>) {
+        let Ok(s) = &self.snapshot else { return };
+        let upstream = s.status.current_upstream_branch.as_deref().map(|u| split_upstream(u, &s.remotes).0);
+        let Some(remote) = upstream.or_else(|| s.remotes.first().cloned()) else { return };
+        self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| fetch(rt, path, &remote, opts), |this, result| {
+            if let Err(error) = result {
+                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+            }
+        });
     }
 
     /// Runs the sync button's action.
@@ -268,6 +314,10 @@ impl MainWindow {
         let (label, job): (String, Box<dyn FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<(), GitError> + Send>) =
             match action {
                 SyncAction::NoRemote | SyncAction::DetachedHead => return,
+                SyncAction::ForcePush { .. } => {
+                    self.request_force_push(cx);
+                    return;
+                }
                 SyncAction::PublishBranch { remote } => {
                     (format!("Publishing {branch}"), Box::new(move |rt, path, opts| push(rt, path, &remote, &branch, None, opts)))
                 }
@@ -314,7 +364,15 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 this.busy = None;
                 done(this, result);
-                this.reload();
+                // The operation may have left for another worktree.
+                match this.next_worktree.take() {
+                    Some(path) => this.switch_worktree(path, cx),
+                    None => this.reload(),
+                }
+                this.finish_rewrite();
+                if let Some(reference) = this.next_checkout.take() {
+                    this.request_switch(&reference, cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -509,6 +567,18 @@ impl MainWindow {
                 let content = self.cherry_pick_targets(target.as_deref(), cx);
                 ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
             }
+            Sheet::AddWorktree(sheet) => {
+                ("Add Worktree".into(), None, SHEET_STANDARD_WIDTH, "Create Worktree".into(), Some(self.add_worktree_content(sheet, cx)))
+            }
+            Sheet::RenameWorktree { name, path } => {
+                let problem = Self::worktree_name_problem(path, name.read(cx).text());
+                let delete = self.theme.definition.delete;
+                let content = self
+                    .name_sheet_content(name, None)
+                    .children(problem.map(|p| self.icon_line(crate::icons::Icon::StatusInvalid, delete, delete, p)));
+                let button = format!("Rename {}", path.file_name().unwrap_or_default().to_string_lossy());
+                ("Rename Worktree".into(), None, SHEET_COMPACT_WIDTH, button, Some(content))
+            }
             Sheet::RenameBranch { name, old, upstream } => {
                 let warning = upstream.as_ref().map(|u| {
                     let text = format!("This branch tracks {u}. Renaming it won't change the branch's name on the remote.");
@@ -571,7 +641,7 @@ impl MainWindow {
         }))
     }
 
-    fn icon_line(&self, glyph: crate::icons::Icon, tint: espalier_theme::Dynamic, color: espalier_theme::Dynamic, text: String) -> Div {
+    pub(crate) fn icon_line(&self, glyph: crate::icons::Icon, tint: espalier_theme::Dynamic, color: espalier_theme::Dynamic, text: String) -> Div {
         let t = &self.theme;
         div()
             .flex()

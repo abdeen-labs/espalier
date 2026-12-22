@@ -26,6 +26,9 @@ pub enum Confirmed {
     Rebase { onto: String, name: String },
     /// `upstream` is its remote and branch there, deleted too when chosen.
     DeleteBranch { name: String, upstream: Option<(String, String)>, include_upstream: bool },
+    RemoveWorktree { path: std::path::PathBuf, force: bool, is_missing: bool, for_branch: Option<String> },
+    RemoveRepository(std::path::PathBuf),
+    ForcePush,
     DeleteRemoteBranch { remote: String, branch: String },
     ResetTo { sha: String },
     DeleteTag { name: String },
@@ -171,6 +174,9 @@ impl MainWindow {
             }
             Confirmed::Rebase { onto, name } => self.start_rebase(onto, name, cx),
             Confirmed::DeleteBranch { name, upstream, include_upstream } => self.delete_branch_now(name, upstream.filter(|_| include_upstream), cx),
+            Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
+            Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
+            Confirmed::ForcePush => self.force_push_now(cx),
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),

@@ -93,6 +93,9 @@ pub struct RepoSnapshot {
     pub is_complete: bool,
     /// The tags and their commits, newest version first.
     pub tags: Vec<(String, String)>,
+    /// The commit each branch's upstream is on, by the branch's name.
+    pub upstream_tips: HashMap<String, String>,
+    pub worktrees: Vec<espalier_git::Worktree>,
     /// The stash's entries, newest first.
     pub stashes: Vec<espalier_git::StashEntry>,
     /// History's graph: the uncommitted-work row, then a row per commit.
@@ -185,6 +188,10 @@ impl RepoSnapshot {
         // or for All Branches every branch and tag (HistorySource.revisions),
         // in topological order.
         let remote_tips = ref_tips(runtime, path, "refs/remotes")?;
+        let upstream_tips = branches
+            .iter()
+            .filter_map(|b| Some((b.name.clone(), remote_tips.get(b.upstream.as_ref()?)?.clone())))
+            .collect();
         let head = status.current_tip.clone();
         let mut revisions: Vec<String> = Vec::new();
         let mut add = |sha: &str| {
@@ -326,6 +333,8 @@ impl RepoSnapshot {
             recent,
             revisions,
             tags,
+            upstream_tips,
+            worktrees: espalier_git::list_worktrees(runtime, path, &ExecOptions::default())?,
             stashes,
             graph,
             branch_colors,

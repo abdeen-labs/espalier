@@ -353,6 +353,7 @@ impl MainWindow {
             DropZone::Onto => {
                 let summary = target.summary.clone();
                 let onto = target.sha.clone();
+                self.begin_rewrite();
                 self.run(
                     "Squashing".into(),
                     cx,
@@ -372,6 +373,7 @@ impl MainWindow {
                     (DropZone::Above, None) => return,
                     (_, b) => b,
                 };
+                self.begin_rewrite();
                 self.run(
                     "Reordering".into(),
                     cx,

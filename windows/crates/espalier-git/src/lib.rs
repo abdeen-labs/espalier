@@ -15,6 +15,7 @@ mod stashing;
 pub mod status;
 pub mod sync;
 pub mod working;
+mod worktrees;
 
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, Commit, CommitIdentity};
@@ -36,10 +37,11 @@ pub use branch_edits::{
 };
 pub use names::{ref_name_conflict, sanitized_ref_name, RefNameConflict};
 pub use stashing::{apply_stash, drop_stash, pop_stash};
-pub use sync::{describe_sync_error, fetch, get_remotes, pull, push, split_upstream, SyncAction};
+pub use sync::{describe_sync_error, fetch, force_push, get_remotes, is_ancestor, pull, push, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;
+pub use worktrees::{add_worktree, list_worktrees, remove_worktree, rename_worktree, same_folder, worktree_holding, Worktree, WorktreeBranch};
 pub use working::{commit_files, create_commit, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
 /// Why a git call failed.

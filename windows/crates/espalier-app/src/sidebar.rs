@@ -369,7 +369,7 @@ impl MainWindow {
     }
 
     /// A branch's dot, haloed for the one you're on.
-    fn branch_dot(&self, color: Dynamic, is_current: bool) -> Div {
+    pub(crate) fn branch_dot(&self, color: Dynamic, is_current: bool) -> Div {
         let t = &self.theme;
         let dot = div().size(px(metrics::sidebar::DOT_SIZE)).rounded_full().bg(t.col(color));
         let halo = div().p(px(DOT_HALO)).rounded_full().when(is_current, |h| h.bg(crate::style::hsla(t.ref_tag_fill(color)))).child(dot);

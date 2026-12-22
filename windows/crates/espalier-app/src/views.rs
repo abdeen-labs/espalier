@@ -84,6 +84,12 @@ pub struct MainWindow {
     pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) stash: crate::stashes::StashView,
     pub(crate) branch: crate::branch_place::BranchState,
+    /// Where the current branch was before a rewrite that's running.
+    pub(crate) rewrite: Option<crate::worktrees::RewriteStart>,
+    /// The worktree to show, and the branch to check out, once the running
+    /// operation is done.
+    pub(crate) next_worktree: Option<std::path::PathBuf>,
+    pub(crate) next_checkout: Option<String>,
     /// How many commits History loads.
     pub(crate) history_limit: usize,
     /// The sidebar's filter field.
@@ -149,6 +155,9 @@ impl MainWindow {
             conflicts: Default::default(),
             stash: Default::default(),
             branch: Default::default(),
+            rewrite: None,
+            next_worktree: None,
+            next_checkout: None,
             history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
             history_scroll: gpui::UniformListScrollHandle::new(),
@@ -453,6 +462,7 @@ impl MainWindow {
                 // The sidebar's width, where the Mac's window buttons sit.
                 div()
                     .w(px(metrics::columns::SIDEBAR.ideal - WINDOW_EDGE))
+                    .flex_shrink_0()
                     .h_full()
                     .flex()
                     .items_center()
@@ -466,6 +476,7 @@ impl MainWindow {
         let open = self.popover.is_some();
         let repository = div()
             .id("location-repository")
+            .min_w_0()
             .h_full()
             .flex()
             .items_center()
@@ -474,6 +485,8 @@ impl MainWindow {
             .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
             .child(icon(Icon::Folder, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
         let location = div()
+            .min_w_0()
+            .mr(px(metrics::toolbar::SEARCH_SPACING))
             .h(px(metrics::control::TOOLBAR))
             .px(px(14.))
             .flex()
@@ -491,10 +504,10 @@ impl MainWindow {
                 };
                 let branch = s.status.current_branch.clone().or(rebasing).unwrap_or_else(|| "Detached HEAD".into());
                 location
-                    .child(repository.child(sans(div(), t, text_style::BODY, 700).child(s.name.clone())))
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, 700).child(s.name.clone())))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
                     .child(icon(Icon::Branch, 15., t.col(t.definition.palette.accent)))
-                    .child(sans(div(), t, text_style::BODY, 700).child(branch))
+                    .child(sans(div().min_w_0().truncate(), t, text_style::BODY, 700).child(branch))
                     .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
             }
             None => location
@@ -507,6 +520,7 @@ impl MainWindow {
 
         if snapshot.is_some() {
             let search = div()
+                .flex_shrink_0()
                 .w(px(metrics::toolbar::SEARCH_WIDTH))
                 .h(px(metrics::control::TOOLBAR))
                 .px(px(12.))
@@ -521,46 +535,78 @@ impl MainWindow {
                 .child("Search Commits");
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
-            let (glyph, label, counts) = match (&self.busy, &action) {
-                (Some(busy), _) => (Icon::Fetch, format!("{busy}…"), (0, 0)),
-                (None, Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead | SyncAction::NoRemote) | None) => {
+            let (glyph, label, counts) = match &action {
+                Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead | SyncAction::NoRemote) | None => {
                     (Icon::ArrowUp, "Publish Branch".to_string(), (0, 0))
                 }
-                (None, Some(SyncAction::Push { remote, ahead })) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
-                (None, Some(SyncAction::Pull { remote, ahead, behind })) => (Icon::ArrowDown, format!("Pull {remote}"), (*ahead, *behind)),
-                (None, Some(SyncAction::Fetch { remote })) => (Icon::Fetch, format!("Fetch {remote}"), (0, 0)),
+                Some(SyncAction::Push { remote, ahead }) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
+                Some(SyncAction::ForcePush { remote, ahead, behind }) => (Icon::ForcePush, format!("Force Push {remote}"), (*ahead, *behind)),
+                Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, format!("Pull {remote}"), (*ahead, *behind)),
+                Some(SyncAction::Fetch { .. }) => (Icon::Fetch, "Fetch".to_string(), (0, 0)),
             };
             let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead | SyncAction::NoRemote) | None);
-            // The prominent capsule standing on its lip.
-            let lip = t.c(t.definition.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
+            // The prominent capsule standing on its lip, quiet when there's
+            // only fetching to do.
+            let is_prominent = !matches!(action, Some(SyncAction::Fetch { .. } | SyncAction::DetachedHead) | None);
+            let (fill, text) = if is_prominent {
+                (t.definition.palette.prominent, t.definition.palette.prominent_text)
+            } else {
+                (t.definition.quiet_control, t.definition.text)
+            };
+            let lip = t.c(fill).blended(0.25, espalier_theme::Color::BLACK);
             let mut push = div()
                 .id("sync")
+                .flex_shrink_0()
                 .h(px(metrics::control::TOOLBAR))
                 .px(px(16.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
                 .rounded_full()
-                .bg(t.col(t.definition.palette.prominent))
-                .border_b(px(t.definition.control_lip))
-                .border_color(hsla(lip))
-                .text_color(t.col(t.definition.palette.prominent_text))
+                .bg(t.col(fill))
+                .when(is_prominent, |b| b.border_b(px(t.definition.control_lip)).border_color(hsla(lip)))
+                .when(!is_prominent, |b| b.shadow(card_shadow(t)))
+                .text_color(t.col(text))
                 .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
                 .when(!enabled && self.busy.is_none(), |b| b.opacity(0.45))
-                .child(icon(glyph, 15., t.col(t.definition.palette.prominent_text)))
+                .child(if self.busy.is_some() {
+                    use gpui::AnimationExt;
+                    let turn = gpui::Animation::new(std::time::Duration::from_millis(900)).repeat();
+                    icon(Icon::Busy, 15., t.col(text))
+                        .with_animation("sync-busy", turn, |glyph, delta| glyph.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta))))
+                        .into_any_element()
+                } else {
+                    icon(glyph, 15., t.col(text)).into_any_element()
+                })
                 .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
-            let count_pill = |text: String| {
+            let count_pill = |count: String| {
                 mono(div(), t, 11.0, 600)
                     .px(px(6.))
                     .rounded_full()
-                    .bg(hsla(t.c(t.definition.palette.prominent_text).with_alpha(0.22)))
-                    .child(text)
+                    .bg(hsla(t.c(text).with_alpha(0.22)))
+                    .child(count)
             };
-            if counts.0 > 0 {
-                push = push.child(count_pill(format!("↑{}", counts.0)));
+            // Pull leads with what it brings in.
+            let mut pills = [("↑", counts.0), ("↓", counts.1)];
+            if matches!(action, Some(SyncAction::Pull { .. })) {
+                pills.reverse();
             }
-            if counts.1 > 0 {
-                push = push.child(count_pill(format!("↓{}", counts.1)));
+            for (arrow, count) in pills.into_iter().filter(|(_, count)| *count > 0) {
+                push = push.child(count_pill(format!("{arrow}{count}")));
+            }
+            // The split button's other half: a hairline, and its menu.
+            if self.busy.is_none() && !self.sync_menu().is_empty() {
+                let text = t.col(text);
+                push = push.pr(px(12.)).child(div().w(px(1.)).h(px(16.)).bg(text.opacity(0.3))).child(
+                    div()
+                        .id("sync-menu")
+                        .py(px(6.))
+                        .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.open_menu(event.position(), this.sync_menu(), cx);
+                        }))
+                        .child(icon(Icon::ChevronDown, 11., text)),
+                );
             }
             bar = bar
                 .child(search)
@@ -578,6 +624,7 @@ impl MainWindow {
             div()
                 .id(glyph.path())
                 .w(px(46.))
+                .flex_shrink_0()
                 .h_full()
                 .flex()
                 .items_center()
