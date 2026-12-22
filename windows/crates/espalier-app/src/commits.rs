@@ -133,6 +133,11 @@ impl MainWindow {
             MenuAction::Copy(commit.tags.join(" ")),
             !commit.tags.is_empty(),
         ));
+        if self.github.link.is_some() {
+            let url = self.commit_url(&sha);
+            let enabled = url.is_some();
+            entries.push(item("View on GitHub", MenuAction::OpenUrl(url.unwrap_or_default()), enabled));
+        }
         entries
     }
 

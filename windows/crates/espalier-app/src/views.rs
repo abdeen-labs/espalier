@@ -54,6 +54,10 @@ const NEUTRAL_TINT: f32 = 0.14;
 const REMOTE_OUTLINE: f32 = 0.45;
 pub(crate) const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
+/// Beside a pull request's chip, when the last fetch was shows only in a
+/// window at least this wide.
+const FETCHED_WIDTH: f32 = 1440.;
+
 /// The place the window shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Place {
@@ -66,6 +70,8 @@ pub enum Place {
     Tag(String),
     /// A stash entry, by its commit.
     Stash(String),
+    /// An open pull request, by its number.
+    PullRequest(u64),
 }
 
 pub struct MainWindow {
@@ -101,6 +107,12 @@ pub struct MainWindow {
     pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) stash: crate::stashes::StashView,
     pub(crate) branch: crate::branch_place::BranchState,
+    pub(crate) github: crate::github::GitHubState,
+    pub(crate) pull: crate::pull_requests::PullRequestView,
+    /// The window's width when it was last drawn.
+    pub(crate) window_width: f32,
+    /// Counts the sign-ins started.
+    pub(crate) sign_ins: u64,
     /// Where the current branch was before a rewrite that's running.
     pub(crate) rewrite: Option<crate::worktrees::RewriteStart>,
     /// The worktree to show, and the branch to check out, once the running
@@ -197,6 +209,10 @@ impl MainWindow {
             conflicts: Default::default(),
             stash: Default::default(),
             branch: Default::default(),
+            github: crate::github::GitHubState::load(),
+            pull: Default::default(),
+            window_width: metrics::window::DEFAULT_WIDTH,
+            sign_ins: 0,
             rewrite: None,
             next_worktree: None,
             next_checkout: None,
@@ -295,6 +311,14 @@ impl Render for MainWindow {
             self.set_message(&message, cx);
         }
         self.follow_place(cx);
+        self.follow_github(cx);
+        self.window_width = window.viewport_size().width.into();
+        if let Place::PullRequest(number) = self.place {
+            self.load_pull_request_changes(number, cx);
+        }
+        if let Some(reference) = self.github.next_worktree.take_if(|_| self.busy.is_none()) {
+            self.open_add_worktree(Some(&reference), window, cx);
+        }
         self.check_merge(cx);
         self.apply_glass(window);
         self.measure_code(window);
@@ -344,6 +368,7 @@ impl Render for MainWindow {
 
         let content = match &self.place {
             Place::Stash(sha) => self.stash_place(&snapshot, sha, cx),
+            Place::PullRequest(number) => self.pull_request_place(*number, cx),
             Place::Changes => self.changes_place(window, cx),
             Place::History | Place::Tag(_) | Place::Branch(_) => {
                 let (history, detail) = (self.history_card(&snapshot, cx), self.detail_card(&snapshot, cx));
@@ -368,6 +393,7 @@ impl Render for MainWindow {
             )
             .children(toast)
             .children(popover)
+            .children(self.checks_popover(window, cx))
             .children(sheet)
             .children(alert)
             .children(menu)
@@ -671,6 +697,8 @@ impl MainWindow {
 
         if snapshot.is_some() {
             let search = self.search_box(cx);
+            let chip = self.pull_request_chip(cx);
+            let has_chip = chip.is_some();
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
             let (glyph, label, counts) = match &action {
@@ -753,9 +781,10 @@ impl MainWindow {
                 );
             }
             bar = bar
+                .children(chip)
                 .child(search)
                 .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
-                .children(fetched)
+                .children(fetched.filter(|_| !has_chip || self.window_width >= FETCHED_WIDTH))
                 .child(push)
                 .child(div().w(px(14.)))
                 .child(icon(Icon::Info, 17., t.col(t.definition.text2)))

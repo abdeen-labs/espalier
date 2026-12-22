@@ -65,6 +65,8 @@ pub struct DiffPreferences {
     pub wraps_lines: bool,
     pub hides_whitespace_in_changes: bool,
     pub hides_whitespace_in_history: bool,
+    #[serde(default)]
+    pub hides_whitespace_in_pull_requests: bool,
     pub image_type: ImageDiffType,
     pub tab_size: usize,
 }
@@ -76,6 +78,7 @@ impl Default for DiffPreferences {
             wraps_lines: true,
             hides_whitespace_in_changes: false,
             hides_whitespace_in_history: false,
+            hides_whitespace_in_pull_requests: false,
             image_type: ImageDiffType::TwoUp,
             tab_size: 4,
         }
@@ -88,6 +91,7 @@ pub enum DiffPlace {
     Changes,
     History,
     Stash,
+    PullRequest,
 }
 
 /// What's drawn on the lines once their files are read, by line index.
@@ -607,6 +611,7 @@ impl MainWindow {
             DiffPlace::Changes => &self.changes.diff,
             DiffPlace::History => &self.diff,
             DiffPlace::Stash => &self.stash.diff,
+            DiffPlace::PullRequest => &self.pull.diff,
         }
     }
 
@@ -615,6 +620,7 @@ impl MainWindow {
             DiffPlace::Changes => &mut self.changes.diff,
             DiffPlace::History => &mut self.diff,
             DiffPlace::Stash => &mut self.stash.diff,
+            DiffPlace::PullRequest => &mut self.pull.diff,
         }
     }
 
@@ -624,6 +630,7 @@ impl MainWindow {
         match place {
             DiffPlace::Changes => Some(self.store.diff.hides_whitespace_in_changes),
             DiffPlace::History => Some(self.store.diff.hides_whitespace_in_history),
+            DiffPlace::PullRequest => Some(self.store.diff.hides_whitespace_in_pull_requests),
             DiffPlace::Stash => None,
         }
     }
@@ -644,6 +651,7 @@ impl MainWindow {
         for (place, reloads) in [
             (DiffPlace::Changes, before.hides_whitespace_in_changes != after.hides_whitespace_in_changes),
             (DiffPlace::History, before.hides_whitespace_in_history != after.hides_whitespace_in_history),
+            (DiffPlace::PullRequest, before.hides_whitespace_in_pull_requests != after.hides_whitespace_in_pull_requests),
         ] {
             if let Some(source) = self.diff_pane(place).source.clone().filter(|_| reloads) {
                 self.load_diff(place, source);
@@ -656,7 +664,7 @@ impl MainWindow {
     /// thread. A diff replaced meanwhile drops what was read for it.
     pub(crate) fn read_diffs(&mut self, cx: &mut Context<Self>) {
         let checker = self.theme.c(self.theme.definition.field);
-        for place in [DiffPlace::Changes, DiffPlace::History, DiffPlace::Stash] {
+        for place in [DiffPlace::Changes, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest] {
             let Some(runtime) = self.runtime.clone() else { return };
             let path = self.path.clone();
             let svg = cx.svg_renderer();
@@ -867,7 +875,7 @@ impl MainWindow {
     fn is_changed_rename(&self, source: &DiffSource) -> bool {
         match source {
             DiffSource::Working(file) => matches!(&file.status, espalier_git::FileEntry::Renamed { score, .. } if score.is_some_and(|s| s < 100)),
-            DiffSource::Commit { file, .. } => file.added.unwrap_or(0) + file.deleted.unwrap_or(0) > 0,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.added.unwrap_or(0) + file.deleted.unwrap_or(0) > 0,
         }
     }
 
@@ -956,6 +964,7 @@ impl MainWindow {
                 DiffPlace::Changes => "changes-diff",
                 DiffPlace::History => "commit-diff",
                 DiffPlace::Stash => "stash-diff",
+                DiffPlace::PullRequest => "pull-request-diff",
             },
             rows.len(),
             cx.processor(move |_, range: Range<usize>, _, cx| {

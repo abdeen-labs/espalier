@@ -80,6 +80,7 @@ impl MainWindow {
             Place::Changes => "Filter Changed Files",
             Place::History | Place::Tag(_) | Place::Branch(_) => "Search Commits",
             Place::Stash(_) => "Filter Stashed Files",
+            Place::PullRequest(_) => "Filter Changed Files",
         }
     }
 
@@ -123,7 +124,7 @@ impl MainWindow {
 
     /// Finds the matches among the listed commits again.
     pub(crate) fn update_search(&mut self) {
-        let shows_commits = !matches!(self.place, Place::Changes | Place::Stash(_));
+        let shows_commits = !matches!(self.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_));
         self.search.query = SearchQuery::new(&self.search.text).filter(|_| shows_commits);
         self.search.matches = match (&self.search.query, &self.snapshot) {
             (Some(query), Ok(s)) => {
@@ -354,6 +355,8 @@ impl MainWindow {
                     self.load_change_diff();
                 }
             }
+        } else if matches!(self.place, Place::PullRequest(_)) {
+            self.reconcile_pull_filter();
         } else if matches!(self.place, Place::Stash(_)) {
             let shown = self.shown_stash_files();
             if self.stash.selected.is_none_or(|ix| !shown.contains(&ix)) {

@@ -17,7 +17,7 @@ use crate::views::{MainWindow, Place, WINDOW_EDGE};
 
 /// A row's height, and the room over and under a section's header: roomy,
 /// or Frost's compact.
-fn row_height(t: &espalier_theme::Theme) -> f32 {
+pub(crate) fn row_height(t: &espalier_theme::Theme) -> f32 {
     if t.definition.is_frost() { 28. } else { 34. }
 }
 
@@ -81,6 +81,7 @@ impl MainWindow {
             Place::Tag(name) => self.reveal_tag(&name),
             Place::Branch(reference) => self.open_branch(&reference),
             Place::Stash(sha) => self.load_stash(&sha),
+            Place::PullRequest(number) => self.open_pull_request(number, cx),
             Place::Changes | Place::History => {}
         }
         cx.notify();
@@ -93,13 +94,13 @@ impl MainWindow {
     }
 
     /// Whether a section shows its rows.
-    fn section_is_open(&self, id: &str, by_default: bool) -> bool {
+    pub(crate) fn section_is_open(&self, id: &str, by_default: bool) -> bool {
         self.store.sidebar_expanded.get(id).copied().unwrap_or(by_default)
     }
 
     /// A section's header: its chevron, its name in bold, and its count
     /// while it's collapsed.
-    fn section_header(&self, id: &'static str, title: &str, count: usize, open: bool, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn section_header(&self, id: &'static str, title: &str, count: usize, open: bool, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let d = &t.definition;
         let head = div()
@@ -282,6 +283,7 @@ impl MainWindow {
             column = column.children(rows);
         }
 
+        column = column.children(self.pull_requests_section(&filter, cx));
         if !s.tags.is_empty() {
             let tags: Vec<&(String, String)> = s.tags.iter().filter(|(name, _)| matches(name)).collect();
             let open = self.section_is_open("tags", false);

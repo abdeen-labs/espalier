@@ -65,6 +65,10 @@ pub enum MenuAction {
     /// Asks, then takes a repository off the list.
     RemoveRepository(PathBuf),
     OpenUrl(String),
+    CheckOutPullRequest(u64),
+    WorktreeForPullRequest(u64),
+    RefreshPullRequests,
+    RerunChecks { number: u64, failed_only: bool },
     Fetch,
     ForcePush,
     /// Takes one side for a whole conflicted file.
@@ -371,6 +375,10 @@ impl MainWindow {
             MenuAction::ShowWorktrees(path) => self.show_worktrees(path, window, cx),
             MenuAction::RemoveRepository(path) => self.request_remove_repository(path, cx),
             MenuAction::OpenUrl(url) => cx.open_url(&url),
+            MenuAction::CheckOutPullRequest(number) => self.check_out_pull_request(number, false, cx),
+            MenuAction::WorktreeForPullRequest(number) => self.check_out_pull_request(number, true, cx),
+            MenuAction::RefreshPullRequests => self.refresh_pull_requests(cx),
+            MenuAction::RerunChecks { number, failed_only } => self.request_rerun(number, failed_only, None, cx),
             MenuAction::Fetch => self.fetch_now(cx),
             MenuAction::ForcePush => self.request_force_push(cx),
             MenuAction::SetHistoryScope(scope) => self.set_history_scope(scope, cx),
@@ -393,6 +401,7 @@ impl MainWindow {
             MenuAction::ToggleHideWhitespace(place) => self.change_diff_preferences(
                 |p| match place {
                     crate::diff_view::DiffPlace::Changes => p.hides_whitespace_in_changes = !p.hides_whitespace_in_changes,
+                    crate::diff_view::DiffPlace::PullRequest => p.hides_whitespace_in_pull_requests = !p.hides_whitespace_in_pull_requests,
                     _ => p.hides_whitespace_in_history = !p.hides_whitespace_in_history,
                 },
                 cx,

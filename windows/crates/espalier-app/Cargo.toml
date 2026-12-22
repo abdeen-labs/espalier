@@ -13,6 +13,7 @@ path = "src/main.rs"
 async-channel = "2"
 espalier-core = { path = "../espalier-core" }
 espalier-git = { path = "../espalier-git" }
+espalier-github = { path = "../espalier-github" }
 espalier-syntax = { path = "../espalier-syntax" }
 espalier-theme = { path = "../espalier-theme" }
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
@@ -20,6 +21,7 @@ gpui_platform = "0.3.0"
 image = { version = "0.25", default-features = false }
 jiff = "0.2"
 notify = "8"
+pulldown-cmark = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-segmentation = "1"

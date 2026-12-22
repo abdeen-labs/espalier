@@ -32,6 +32,7 @@ const SWATCH: f32 = 20.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
+    Accounts,
     Git,
     Integrations,
     Appearance,
@@ -39,10 +40,11 @@ pub enum Pane {
 }
 
 impl Pane {
-    const ALL: [Self; 4] = [Self::Git, Self::Integrations, Self::Appearance, Self::Prompts];
+    const ALL: [Self; 5] = [Self::Accounts, Self::Git, Self::Integrations, Self::Appearance, Self::Prompts];
 
     fn title(self) -> &'static str {
         match self {
+            Self::Accounts => "Accounts",
             Self::Git => "Git",
             Self::Integrations => "Integrations",
             Self::Appearance => "Appearance",
@@ -52,6 +54,7 @@ impl Pane {
 
     fn symbol(self) -> Icon {
         match self {
+            Self::Accounts => Icon::Accounts,
             Self::Git => Icon::Branch,
             Self::Integrations => Icon::Integrations,
             Self::Appearance => Icon::Appearance,
@@ -61,6 +64,7 @@ impl Pane {
 
     fn color(self) -> Dynamic {
         match self {
+            Self::Accounts => Dynamic::fixed(0x4767E0, 0x4A63D6),
             Self::Git => Dynamic::fixed(0xF0862A, 0xD9741A),
             Self::Integrations => Dynamic::fixed(0xE0A21B, 0xC48A10),
             Self::Appearance => Dynamic::fixed(0xD34B8E, 0xBA3D7C),
@@ -104,6 +108,8 @@ pub struct SettingsWindow {
     name: Entity<TextField>,
     email: Entity<TextField>,
     branch: Entity<TextField>,
+    /// Why the last account couldn't be signed out.
+    account_problem: Option<String>,
 }
 
 impl MainWindow {
@@ -192,6 +198,7 @@ impl SettingsWindow {
             name,
             email,
             branch,
+            account_problem: None,
         };
         this.load_git(cx);
         this
@@ -571,7 +578,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn button(&self, t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+    fn button(&self, t: &Theme, id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
         let d = &t.definition;
         sans(div(), t, 12., d.quiet_button_weight)
             .id(id)
@@ -665,6 +672,160 @@ impl SettingsWindow {
             .gap(px(ROW_SPACING))
             .child(div().flex_1().min_w_0().child(self.message(t, is_error, message)))
             .children(button)
+    }
+
+    // MARK: Accounts
+
+    fn accounts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let github = &self.main.read(cx).github;
+        type Kind = fn(&espalier_github::Account) -> bool;
+        let sort = |accounts: &[espalier_github::Account], kind: Kind| accounts.iter().filter(|a| kind(a)).cloned().collect::<Vec<_>>();
+        let kinds: [Kind; 2] = [|a| !crate::sign_in::is_enterprise(a), crate::sign_in::is_enterprise];
+        let groups = kinds.map(|kind| {
+            (sort(github.accounts.accounts(), kind), sort(github.accounts.unreadable(), kind), sort(&github.invalidated, kind))
+        });
+        let signed_out = github.signed_out.clone();
+        let avatar = |account: &espalier_github::Account, cx: &App| {
+            self.main.read(cx).avatar(account.friendly_name(), account.emails.first().map_or("", String::as_str), 32.)
+        };
+        let mut sections = Vec::new();
+        for (enterprise, (accounts, unreadable, invalidated)) in [false, true].into_iter().zip(groups) {
+            let is_empty = accounts.is_empty() && unreadable.is_empty() && invalidated.is_empty();
+            let mut rows = Vec::new();
+            for account in accounts {
+                let key = account.key();
+                let button = self.account_button(t, "sign-out", "Sign Out", &key).on_click(cx.listener({
+                    let key = key.clone();
+                    move |this, _, _, cx| this.sign_out(&key, cx)
+                }));
+                rows.push(self.account_row(t, avatar(&account, cx), &account, vec![button], None));
+            }
+            for account in unreadable {
+                let key = account.key();
+                let out = self.account_button(t, "sign-out", "Sign Out", &key).on_click(cx.listener({
+                    let key = key.clone();
+                    move |this, _, _, cx| this.sign_out(&key, cx)
+                }));
+                let again = self.account_button(t, "try-again", "Try Again", &key).on_click(cx.listener(|this, _, _, cx| {
+                    this.main.update(cx, |main, cx| {
+                        main.github.accounts.retry();
+                        main.github.accounts_changed();
+                        cx.notify();
+                    });
+                }));
+                let warning = "Couldn't read this account's token from Windows' Credential Manager. Try again, or sign out and sign in again.";
+                rows.push(self.account_row(t, avatar(&account, cx), &account, vec![out, again], Some(warning)));
+            }
+            for account in invalidated {
+                let key = account.key();
+                let remove = self.account_button(t, "remove", "Remove", &key).on_click(cx.listener({
+                    let key = key.clone();
+                    move |this, _, _, cx| {
+                        this.main.update(cx, |main, cx| {
+                            main.github.invalidated.retain(|a| a.key() != key);
+                            cx.notify();
+                        });
+                    }
+                }));
+                let again = self.account_button(t, "sign-in-again", "Sign In Again…", &key).on_click(cx.listener({
+                    let account = account.clone();
+                    move |this, _, _, cx| this.sign_in(enterprise, Some(account.clone()), cx)
+                }));
+                let warning = "Your account token is no longer valid, so you were signed out.";
+                rows.push(self.account_row(t, avatar(&account, cx), &account, vec![remove, again], Some(warning)));
+            }
+            let (id, title, description, add) = if enterprise {
+                ("add-enterprise", "GitHub Enterprise", "Sign in to your GitHub Enterprise account to access your repositories.", "Add GitHub Enterprise Account…")
+            } else {
+                ("add-dot-com", "GitHub.com", "Sign in to your GitHub.com account to access your repositories.", "Add GitHub.com Account…")
+            };
+            let sign_in = |label: &'static str, cx: &mut Context<Self>| self.button(t, id, label).on_click(cx.listener(move |this, _, _, cx| this.sign_in(enterprise, None, cx)));
+            rows.push(if is_empty {
+                let button = sign_in("Sign In…", cx);
+                self.row(t, "Not signed in", Some(description), button)
+            } else {
+                div().min_h(px(ROW_HEIGHT)).py(px(ROW_PADDING)).flex().items_center().justify_end().child(sign_in(add, cx))
+            });
+            if let Some(account) = signed_out.as_ref().filter(|a| crate::sign_in::is_enterprise(a) == enterprise) {
+                rows.push(self.signed_out_note(t, account));
+            }
+            sections.push(self.section(t, Some(title), rows));
+        }
+        if let Some(problem) = &self.account_problem {
+            sections.push(self.section(t, None, vec![self.message_row(t, true, problem.clone(), None)]));
+        }
+        sections
+    }
+
+    fn account_button(&self, t: &Theme, id: &'static str, label: &'static str, key: &str) -> Stateful<Div> {
+        self.button(t, SharedString::from(format!("{id}:{key}")), label)
+    }
+
+    fn account_row(&self, t: &Theme, avatar: Div, account: &espalier_github::Account, buttons: Vec<Stateful<Div>>, warning: Option<&str>) -> Div {
+        let d = &t.definition;
+        let name = account.friendly_name();
+        let host = if crate::sign_in::is_enterprise(account) { format!("@{} on {}", account.login, account.host()) } else { format!("@{}", account.login) };
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(avatar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(sans(div().truncate(), t, text_style::BODY, 500).child(name.to_string()))
+                    .child(sans(div().truncate(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(host)),
+            )
+            .child(div().flex().flex_shrink_0().gap(px(8.)).children(buttons));
+        div()
+            .min_h(px(ROW_HEIGHT))
+            .py(px(ROW_PADDING))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(6.))
+            .child(line)
+            .children(warning.map(|text| self.message(t, false, text.into())))
+    }
+
+    /// After signing out: where Espalier's access can be taken back.
+    fn signed_out_note(&self, t: &Theme, account: &espalier_github::Account) -> Div {
+        let d = &t.definition;
+        let url = crate::github::revoke_url(account);
+        let (before, link) = ("To revoke Espalier's access, open your ", "GitHub application settings");
+        let text = format!("{before}{link}.");
+        let range = before.len()..before.len() + link.len();
+        let styled = gpui::StyledText::new(text).with_highlights([(range.clone(), gpui::HighlightStyle { color: Some(t.col(d.palette.accent)), ..Default::default() })]);
+        div()
+            .min_h(px(ROW_HEIGHT))
+            .py(px(ROW_PADDING))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(icon(Icon::Info, 13., t.col(d.text2)))
+            .child(
+                sans(div().flex_1().min_w_0(), t, 12., 400)
+                    .text_color(t.col(d.text2))
+                    .child(gpui::InteractiveText::new("revoke-access", styled).on_click(vec![range], move |_, _, cx| cx.open_url(&url))),
+            )
+    }
+
+    fn sign_out(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.account_problem = self.main.update(cx, |main, cx| main.sign_out(key, cx)).err();
+        cx.notify();
+    }
+
+    /// Opens the sign-in sheet, which is on the main window.
+    fn sign_in(&mut self, enterprise: bool, again: Option<espalier_github::Account>, cx: &mut Context<Self>) {
+        self.account_problem = None;
+        self.main.update(cx, |main, cx| main.open_sign_in(enterprise, again.as_ref(), cx));
+        if cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some() {
+            return;
+        }
+        for window in cx.windows().into_iter().filter_map(|w| w.downcast::<MainWindow>()) {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+        }
     }
 
     fn integrations_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1065,6 +1226,7 @@ impl Render for SettingsWindow {
         let t = self.theme(cx);
         let d = t.definition;
         let sections = match self.pane {
+            Pane::Accounts => self.accounts_pane(&t, cx),
             Pane::Git => self.git_pane(&t, window, cx),
             Pane::Integrations => self.integrations_pane(&t, cx),
             Pane::Appearance => self.appearance_pane(&t, cx),

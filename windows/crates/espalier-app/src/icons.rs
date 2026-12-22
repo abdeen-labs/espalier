@@ -123,6 +123,10 @@ icons! {
     Prompts => "message-square-text", "text.bubble.fill";
     Integrations => "hammer", "hammer.fill";
     Terminal => "terminal", "terminal";
+    Accounts => "circle-user", "person.fill";
+    OpenLink => "arrow-up-right", "arrow.up.forward";
+    Skipped => "circle-slash", "minus.circle";
+    TaskDone => "square-check", "checkmark.square.fill";
     // Windows' caption buttons.
     Minimize => "minus", "minus";
     Maximize => "square", "square";

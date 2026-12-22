@@ -20,7 +20,7 @@ const SHEET_SPACING: f32 = 20.;
 /// Between a sheet's title and message.
 const SHEET_TITLE_SPACING: f32 = 4.;
 /// Metrics.Sheet's widths.
-const SHEET_COMPACT_WIDTH: f32 = 420.;
+pub(crate) const SHEET_COMPACT_WIDTH: f32 = 420.;
 const SHEET_STANDARD_WIDTH: f32 = 520.;
 /// ChoiceList's rows.
 const CHOICE_SPACING: f32 = 6.;
@@ -60,6 +60,8 @@ pub enum Sheet {
     /// "Create a New Repository".
     CreateRepository(crate::home::CreateSheet),
     KeyboardShortcuts,
+    /// "Sign In to GitHub.com" or an Enterprise server.
+    SignIn(crate::sign_in::SignInSheet),
     /// A question before something that can't be taken back.
     Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
 }
@@ -234,12 +236,15 @@ impl MainWindow {
         if !self.can_confirm_sheet(cx) {
             return;
         }
+        if matches!(self.sheet, Some(Sheet::SignIn(_))) {
+            return self.confirm_sign_in(cx);
+        }
         match self.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
-            Some(Sheet::KeyboardShortcuts) => {}
+            Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -388,6 +393,7 @@ impl MainWindow {
             };
         self.run(label, cx, job, |this, result| {
             if let Err(error) = result {
+                this.github.creates_after_push = false;
                 this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
             }
         });
@@ -424,6 +430,9 @@ impl MainWindow {
                 this.finish_rewrite();
                 if let Some(reference) = this.next_checkout.take() {
                     this.request_switch(&reference, cx);
+                }
+                if std::mem::take(&mut this.github.creates_after_push) {
+                    this.open_new_pull_request(cx);
                 }
                 cx.notify();
             })
@@ -591,7 +600,7 @@ impl MainWindow {
             return None;
         }
         let notice = self.notice.as_ref().filter(|n| n.is_error)?;
-        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, "Close".into(), true, cx.listener(|this, _, _, cx| {
+        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, Some("Close".into()), true, cx.listener(|this, _, _, cx| {
             this.notice = None;
             cx.notify();
         }), cx)
@@ -603,6 +612,7 @@ impl MainWindow {
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
+            Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
             Sheet::Confirm { title, message, button, action } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
@@ -803,22 +813,25 @@ impl MainWindow {
 
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         // A sheet that only shows something has nothing to cancel.
-        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts))).then(|| "Cancel".into());
-        self.modal_card(title, message, width, content, cancel, confirm, self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
+        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts))).then(|| match &self.sheet {
+            Some(Sheet::Confirm { action: crate::discarding::Confirmed::SignIn(_), .. }) => "Not Now".into(),
+            _ => "Cancel".into(),
+        });
+        self.modal_card(title, message, width, content, cancel, Some(confirm), self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
     }
 
     /// A modal card centred over a scrim: the title, the message, what's
     /// in it, and its buttons at the bottom right, the default last. It
     /// fades in as it settles (ModalLayerView.swift).
     #[allow(clippy::too_many_arguments)]
-    fn modal_card(
+    pub(crate) fn modal_card(
         &self,
         title: String,
         message: Option<String>,
         width: f32,
         content: Option<Div>,
         cancel: Option<String>,
-        confirm: String,
+        confirm: Option<String>,
         can_confirm: bool,
         on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
         cx: &mut Context<Self>,
@@ -837,7 +850,7 @@ impl MainWindow {
             .justify_end()
             .gap(px(8.))
             .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
-            .child(div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", confirm, true, on_confirm)));
+            .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", label, true, on_confirm))));
         let card = div()
             .id("sheet")
             .w(px(width))

@@ -36,6 +36,10 @@ pub enum Confirmed {
     Quit,
     DeleteTag { name: String },
     DiscardStash { sha: String },
+    /// Signs in again to an account that was signed out.
+    SignIn(Box<espalier_github::Account>),
+    PushThenCreatePullRequest,
+    RerunChecks { number: u64, failed_only: bool, only: Option<u64> },
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -134,6 +138,9 @@ impl MainWindow {
 
     pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
         match action {
+            Confirmed::SignIn(account) => self.open_sign_in(crate::sign_in::is_enterprise(&account), Some(&account), cx),
+            Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),
+            Confirmed::RerunChecks { number, failed_only, only } => self.rerun_checks(number, failed_only, only, cx),
             Confirmed::DiscardFiles(files) => {
                 let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
                 self.run(

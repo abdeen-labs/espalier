@@ -66,6 +66,12 @@ pub enum Command {
     CreateTag,
     CherryPick,
     CopySha,
+    ViewOnGitHub,
+    CreateIssue,
+    CompareOnGitHub,
+    ViewBranchOnGitHub,
+    CreatePullRequest,
+    ViewCommitOnGitHub,
     ReportIssue,
     KeyboardShortcuts,
 }
@@ -143,12 +149,14 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::OpenInEditor, "ctrl-shift-a"),
             keyed(C::OpenInTerminal, "ctrl-`"),
             keyed(C::ShowInExplorer, "ctrl-shift-f"),
+            keyed(C::ViewOnGitHub, "ctrl-alt-shift-g"),
+            keyed(C::CreateIssue, "ctrl-i"),
             LINE,
             keyed(C::NewWorktree, "ctrl-shift-w"),
             keyed(C::ShowWorktrees, "ctrl-alt-w"),
         ],
     ),
-    ("Branch", &[keyed(C::NewBranch, "ctrl-shift-n"), keyed(C::RenameBranch, "ctrl-shift-r"), keyed(C::DeleteBranch, "ctrl-shift-d")]),
+    ("Branch", &[keyed(C::NewBranch, "ctrl-shift-n"), keyed(C::RenameBranch, "ctrl-shift-r"), keyed(C::DeleteBranch, "ctrl-shift-d"), LINE, keyed(C::CompareOnGitHub, "ctrl-shift-c"), keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"), LINE, keyed(C::CreatePullRequest, "ctrl-r")]),
     (
         "Commit",
         &[
@@ -166,6 +174,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::CherryPick),
             LINE,
             row(C::CopySha),
+            row(C::ViewCommitOnGitHub),
         ],
     ),
     ("Help", &[row(C::ReportIssue), row(C::KeyboardShortcuts)]),
@@ -242,6 +251,11 @@ impl Command {
             C::CreateTag => "Create Tag…",
             C::CherryPick => "Cherry-pick Commit…",
             C::CopySha => "Copy SHA",
+            C::ViewOnGitHub | C::ViewCommitOnGitHub => "View on GitHub",
+            C::CreateIssue => "Create Issue on GitHub",
+            C::CompareOnGitHub => "Compare on GitHub",
+            C::ViewBranchOnGitHub => "View Branch on GitHub",
+            C::CreatePullRequest => "Create Pull Request…",
             C::ReportIssue => "Report Issue…",
             C::KeyboardShortcuts => "Keyboard Shortcuts…",
         }
@@ -308,11 +322,18 @@ impl MainWindow {
             C::ToggleSidebar if !self.store.sidebar_hidden => Some("Hide Sidebar".into()),
             C::Amend if self.changes.amending.is_some() => Some("Stop Amending".into()),
             C::DiscardAll if !self.store.preferences.confirm.discard && self.changed_count() < 2 => Some("Discard All Changes".into()),
+            C::CreatePullRequest if self.current_pull_request().is_some() => Some("View Pull Request on GitHub".into()),
             C::OpenInEditor => named(self.editor()),
             C::OpenInTerminal => named(self.shell()),
             _ => None,
         }
         .unwrap_or_else(|| command.title().into())
+    }
+
+    fn is_on_default_branch(&self) -> bool {
+        let Ok(s) = &self.snapshot else { return false };
+        let current = s.status.current_branch.as_deref().unwrap_or_default();
+        s.default_ref.as_deref().is_some_and(|r| r == format!("refs/heads/{current}"))
     }
 
     fn command_is_on(&self, command: Command) -> bool {
@@ -321,6 +342,7 @@ impl MainWindow {
             C::WrapLines => self.store.diff.wraps_lines,
             C::HideWhitespace => match self.place {
                 Place::Changes => self.store.diff.hides_whitespace_in_changes,
+                Place::PullRequest(_) => self.store.diff.hides_whitespace_in_pull_requests,
                 _ => self.store.diff.hides_whitespace_in_history,
             },
             C::Scope(scope) => self.store.history_scope == scope,
@@ -342,7 +364,7 @@ impl MainWindow {
 
     /// The commit the Commit and Go menus are about.
     fn chosen_commit(&self) -> Option<(usize, &espalier_git::Commit)> {
-        if matches!(self.place, Place::Changes | Place::Stash(_)) {
+        if matches!(self.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_)) {
             return None;
         }
         let ix = self.selected_commit?;
@@ -372,7 +394,17 @@ impl MainWindow {
                 _ => None,
             })
         };
+        let page = |url: Option<String>| url.map(|url| Some(MenuAction::OpenUrl(url)));
         match command {
+            C::ViewOnGitHub => page(self.github.link.as_ref().map(|l| l.web.clone())),
+            C::CreateIssue => page(self.github.link.as_ref().map(|l| format!("{}/issues/new/choose", l.target_web))),
+            C::CompareOnGitHub => page(self.branch_url(&self.chosen_branch()?, "compare")),
+            C::ViewBranchOnGitHub => page(self.branch_url(&self.chosen_branch()?, "tree")),
+            C::ViewCommitOnGitHub => page(self.commit_url(&self.chosen_commit()?.1.sha)),
+            C::CreatePullRequest => match self.current_pull_request() {
+                Some(pull) => page(self.pull_request_url(pull.number)),
+                None => done(idle && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
+            },
             C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts => {
                 done(true)
             }
@@ -468,6 +500,10 @@ impl MainWindow {
             C::SplitDiff => self.change_diff_preferences(|p| p.is_split = !p.is_split, cx),
             C::WrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
             C::HideWhitespace => {
+                if matches!(self.place, Place::PullRequest(_)) {
+                    self.change_diff_preferences(|p| p.hides_whitespace_in_pull_requests = !p.hides_whitespace_in_pull_requests, cx);
+                    return;
+                }
                 let in_changes = self.place == Place::Changes;
                 self.change_diff_preferences(
                     |p| {
@@ -507,6 +543,7 @@ impl MainWindow {
             C::NewWorktree => self.open_add_worktree(None, window, cx),
             C::ShowWorktrees => self.show_worktrees(self.path.clone(), window, cx),
             C::NewBranch => self.open_new_branch(window, cx),
+            C::CreatePullRequest => self.create_pull_request(cx),
             C::Commit => self.commit(cx),
             C::GoToMessage => {
                 self.show_place(Place::Changes, cx);
@@ -536,6 +573,7 @@ impl MainWindow {
     fn step_place(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
         let mut places = vec![Place::Changes, Place::History];
+        places.extend(self.github.pulls.iter().flatten().map(|p| Place::PullRequest(p.number)));
         places.extend(s.stashes.iter().map(|e| Place::Stash(e.sha.clone())));
         let at = places.iter().position(|p| *p == self.place).unwrap_or(1);
         let next = if forward { at + 1 } else { at + places.len() - 1 } % places.len();

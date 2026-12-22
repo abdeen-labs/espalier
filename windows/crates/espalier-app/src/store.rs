@@ -45,7 +45,7 @@ pub struct Store {
     pub diff: crate::diff_view::DiffPreferences,
 }
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ESPALIER_DATA_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
