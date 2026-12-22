@@ -31,6 +31,9 @@ pub struct Store {
     pub repositories: Vec<RepositoryRecord>,
     #[serde(default)]
     pub selected: Option<PathBuf>,
+    /// The repositories open before this one, the last first.
+    #[serde(default)]
+    pub recent: Vec<PathBuf>,
     #[serde(default)]
     pub last_clone_location: Option<PathBuf>,
     #[serde(default)]
@@ -69,6 +72,19 @@ pub fn same_path(a: &Path, b: &Path) -> bool {
 }
 
 impl Store {
+    /// Keeps the three repositories open before `current`.
+    pub fn note_recent(&mut self, previous: &Path, current: &Path) {
+        if same_path(previous, current) {
+            return;
+        }
+        self.recent.retain(|p| !same_path(p, previous) && !same_path(p, current));
+        if !previous.as_os_str().is_empty() {
+            self.recent.insert(0, previous.into());
+        }
+        self.recent.truncate(3);
+        self.save();
+    }
+
     pub fn load() -> Self {
         file()
             .and_then(|f| std::fs::read(f).ok())

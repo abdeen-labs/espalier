@@ -809,10 +809,10 @@ impl MainWindow {
             .cursor_pointer()
             .bg(t.col(d.quiet_control))
             .when(!d.is_frost(), |b| b.shadow(card_shadow(t)))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
             .child(icon(Icon::Search, 14., t.col(d.text3)))
             .child(sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 400).text_color(t.col(d.text3)).child("Jump to a repository"))
-            .child(sans(div().px(px(6.)).py(px(2.)).rounded(px(5.)).bg(t.col(d.field)), t, 11., 500).text_color(t.col(d.text3)).child("Ctrl+T"))
+            .child(self.key_cap("Ctrl+K"))
     }
 
     // MARK: The shelf

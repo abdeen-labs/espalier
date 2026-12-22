@@ -136,6 +136,7 @@ pub struct MainWindow {
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
+    pub(crate) palette: Option<crate::command_palette::Palette>,
     pub(crate) menu: Option<crate::menu::ContextMenu>,
     /// A commit message to put in the composer at the next draw.
     pub(crate) pending_message: Option<String>,
@@ -152,7 +153,7 @@ impl MainWindow {
     /// Closes the menu, sheet, alert or popover in front, or stops writing
     /// the commit message.
     pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() {
+        if self.menu.take().is_some() || self.palette.take().is_some() {
         } else if self.sheet.is_some() {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
@@ -245,6 +246,7 @@ impl MainWindow {
             toast_shown: None,
             sheet: None,
             popover: None,
+            palette: None,
             menu: None,
             conflicts: Default::default(),
             stash: Default::default(),
@@ -414,6 +416,7 @@ impl Render for MainWindow {
                 let toast = self.toast_layer(cx);
                 let alert = self.alert_layer(cx);
                 let popover = self.popover_layer(cx);
+                let palette = self.palette_layer(cx);
                 let sheet = self.sheet_layer(cx);
                 let menu = self.menu_layer(window, cx);
                 return root
@@ -422,6 +425,7 @@ impl Render for MainWindow {
                     .child(body)
                     .children(toast)
                     .children(popover)
+                    .children(palette)
                     .children(sheet)
                     .children(alert)
                     .children(menu);
@@ -440,6 +444,7 @@ impl Render for MainWindow {
         let toast = self.toast_layer(cx);
         let alert = self.alert_layer(cx);
         let popover = self.popover_layer(cx);
+        let palette = self.palette_layer(cx);
         let ai_conflicts = self.ai_conflicts_layer(cx);
         let sheet = self.sheet_layer(cx);
         let menu = self.menu_layer(window, cx);
@@ -459,6 +464,7 @@ impl Render for MainWindow {
             )
             .children(toast)
             .children(popover)
+            .children(palette)
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
             .children(ai_conflicts)

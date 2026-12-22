@@ -59,6 +59,9 @@ icons! {
     Branch => "git-branch", "arrow.trianglehead.branch";
     Tag => "tag", "tag";
     House => "house", "house";
+    Eye => "eye", "eye";
+    Book => "book", "book.closed";
+    ArrowRight => "arrow-right", "arrow.forward";
     ChangingNow => "pencil-line", "pencil.line";
     Waiting => "clock", "clock";
     Stashes => "inbox", "tray.full";

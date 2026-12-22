@@ -50,6 +50,9 @@ pub struct CreateSheet {
     pub error: Option<String>,
 }
 
+/// A list with more repositories than this starts with the recent ones.
+const RECENT_THRESHOLD: usize = 7;
+
 /// The location control's popovers.
 pub enum Popover {
     Repositories { filter: Entity<TextField>, adding: bool, reveals_worktrees: bool },
@@ -86,7 +89,9 @@ impl MainWindow {
 
     /// Shows `path` in the window, starting it afresh.
     pub(crate) fn show_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.path = path;
+        self.palette = None;
+        let previous = std::mem::replace(&mut self.path, path);
+        self.store.note_recent(&previous, &self.path);
         self.work.is_home = false;
         self.note_opened();
         self.popover = None;
@@ -212,7 +217,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn switch_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn switch_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.popover = None;
         if !same_path(&path, &self.path) {
             self.open_repository(&path, cx);
@@ -239,6 +244,9 @@ impl MainWindow {
     fn grouped_repositories(&self) -> Vec<(String, Vec<PathBuf>)> {
         let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
         let mut other = Vec::new();
+        // A longer list starts with the ones used last, in their own groups too.
+        let listed = &self.store.repositories;
+        let recent: Vec<PathBuf> = listed.iter().map(|r| r.path.clone()).filter(|p| listed.len() > RECENT_THRESHOLD && self.store.recent.iter().any(|r| same_path(r, p))).collect();
         for record in &self.store.repositories {
             let key = record.remote.as_deref().and_then(parse_remote).map(|r| {
                 if r.hostname == "github.com" { r.owner } else { r.hostname }
@@ -258,6 +266,10 @@ impl MainWindow {
         other.sort_by_key(|p| repository_name(p).to_lowercase());
         if !other.is_empty() {
             groups.push(("Other".into(), other));
+        }
+        if !recent.is_empty() {
+            groups.insert(0, ("Recent".into(), recent));
+            groups[0].1.sort_by_key(|p| repository_name(p).to_lowercase());
         }
         groups
     }

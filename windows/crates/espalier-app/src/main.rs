@@ -14,6 +14,7 @@ mod branches;
 mod changes;
 mod co_authors;
 mod detail;
+mod command_palette;
 mod commands;
 mod commits;
 mod conflicts;

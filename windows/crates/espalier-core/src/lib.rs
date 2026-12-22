@@ -6,6 +6,7 @@
 pub mod discovery;
 pub mod graph;
 pub mod merge_summary;
+pub mod palette;
 pub mod search;
 pub mod watch;
 pub mod work;

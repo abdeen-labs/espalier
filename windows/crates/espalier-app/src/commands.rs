@@ -77,6 +77,7 @@ pub enum Command {
     KeyboardShortcuts,
     Home,
     WatchFolder,
+    CommandPalette,
 }
 
 use Command as C;
@@ -119,6 +120,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ToggleSidebar, "ctrl-s"),
             keyed(C::FilterSidebar, "ctrl-alt-j"),
             keyed(C::Search, "ctrl-alt-f"),
+            keyed(C::CommandPalette, "ctrl-k"),
             keyed(C::NextMatch, "ctrl-g"),
             keyed(C::PreviousMatch, "ctrl-shift-g"),
             LINE,
@@ -275,6 +277,7 @@ impl Command {
             C::KeyboardShortcuts => "Keyboard Shortcuts…",
             C::Home => "Home",
             C::WatchFolder => "Watch Folder…",
+            C::CommandPalette => "Command Palette…",
         }
     }
 }
@@ -314,12 +317,25 @@ impl MainWindow {
                         // A sheet or an alert has the window to itself.
                         if this.sheet.is_none() && this.command_action(command).is_some() {
                             this.menu = None;
+                            if command != C::CommandPalette {
+                                this.palette = None;
+                            }
                             this.run_command(command, window, cx);
                         }
                     });
                 });
             });
         });
+    }
+
+    /// The menus' commands that can run now, for the palette: each one's
+    /// menu, title and shortcut, and whether it's on.
+    pub(crate) fn listed_commands(&self) -> Vec<(&'static str, Command, String, Option<String>, bool)> {
+        let commands = MENUS.iter().flat_map(|(menu, rows)| rows.iter().flatten().map(move |(command, key)| (*menu, *command, *key)));
+        commands
+            .filter(|(_, command, _)| *command != C::CommandPalette && self.command_action(*command).is_some())
+            .map(|(menu, command, key)| (menu, command, self.command_title(command), key.map(shortcut_label), self.command_is_on(command)))
+            .collect()
     }
 
     /// The app menu's entries.
@@ -415,7 +431,7 @@ impl MainWindow {
         // Home shows no repository for the others to act on.
         let is_general = matches!(
             command,
-            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue
+            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::CommandPalette
                 | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::Bigger | C::Smaller | C::ActualSize
         );
         if self.is_on_home() && !is_general {
@@ -453,6 +469,7 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::CommandPalette => done(!self.store.repositories.is_empty()),
             C::Home => done(self.store.preferences.shows_home && !self.store.repositories.is_empty()),
             C::Search => done(snapshot.is_some()),
             C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
@@ -596,6 +613,7 @@ impl MainWindow {
             C::Amend => self.toggle_amend(window, cx),
             C::ReportIssue => cx.open_url("https://github.com/abdeen-labs/espalier/issues/new"),
             C::Home => self.show_home(cx),
+            C::CommandPalette => self.toggle_palette(window, cx),
             C::WatchFolder => self.choose_watched_folder(cx),
             C::KeyboardShortcuts => self.sheet = Some(Sheet::KeyboardShortcuts),
             _ => {}
