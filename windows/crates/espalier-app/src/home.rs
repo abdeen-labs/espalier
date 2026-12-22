@@ -509,6 +509,7 @@ impl MainWindow {
             f
         });
         cx.subscribe(&url_field, |this, field, event, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Changed => {
                 let url = field.read(cx).text().to_string();
                 if let Some(Sheet::CloneRepository(sheet)) = &mut this.sheet {
@@ -528,6 +529,7 @@ impl MainWindow {
         })
         .detach();
         cx.subscribe(&path_field, |this, _, event, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
                 if let Some(Sheet::CloneRepository(sheet)) = &mut this.sheet {
@@ -559,6 +561,7 @@ impl MainWindow {
         });
         for field in [&name, &description, &path] {
             cx.subscribe(field, |this, _, event, cx| match event {
+                FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
                 FieldEvent::Submit => this.confirm_sheet(cx),
                 FieldEvent::Changed | FieldEvent::Next => {
                     if let Some(Sheet::CreateRepository(sheet)) = &mut this.sheet {

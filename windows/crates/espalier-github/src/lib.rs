@@ -9,6 +9,7 @@ mod endpoints;
 mod http;
 mod oauth;
 mod remotes;
+mod users;
 
 pub use accounts::{Account, AccountsStore, CredentialManager, MemorySecrets, SecretStore};
 pub use api::{Api, FullRepository, Owner, PullRequest, PullRequestRef, Repository};
@@ -22,3 +23,4 @@ pub use endpoints::{
 pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
 pub use remotes::encode_component;
+pub use users::{matching_people, Person};

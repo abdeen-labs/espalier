@@ -381,17 +381,95 @@ pub fn create_commit(
     files: &[FileToCommit],
     base: &ExecOptions,
 ) -> Result<String, GitError> {
-    commit_files(runtime, path, message, files, false, base)
+    commit_files(runtime, path, message, files, &CommitOptions::default(), base)
 }
 
-/// Like `create_commit`, or with `amend` replacing HEAD's commit with one
-/// holding its changes and `files`' under `message`.
+/// How a commit is made.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommitOptions {
+    /// Replaces HEAD's commit with one holding its changes and the files'.
+    pub amend: bool,
+    /// Leaves out the pre-commit and commit-msg hooks.
+    pub skip_hooks: bool,
+    /// Adds a Signed-off-by trailer.
+    pub sign_off: bool,
+    /// Allows a commit with no changes.
+    pub allow_empty: bool,
+    /// Trailers the message ends in, as token and value.
+    pub trailers: Vec<(String, String)>,
+}
+
+/// `message` with `trailers` at its end, as git writes them (mergeTrailers).
+fn with_trailers(runtime: &GitRuntime, path: &Path, message: &str, trailers: &[(String, String)], base: &ExecOptions) -> Result<String, GitError> {
+    if trailers.is_empty() {
+        return Ok(message.to_string());
+    }
+    let trailers: Vec<String> = trailers.iter().map(|(token, value)| format!("{token}={value}")).collect();
+    let mut args = vec!["interpret-trailers", "--no-divider"];
+    for trailer in &trailers {
+        args.extend(["--trailer", trailer]);
+    }
+    let mut options = base.clone();
+    options.stdin = Some(format!("{}\n", message.trim_end()).into_bytes());
+    Ok(runtime.git(&args, path, "mergeTrailers", &options)?.stdout_text())
+}
+
+/// A commit message without the co-authors its trailers name, and those
+/// co-authors' names and emails. Only the last paragraph holds trailers.
+pub fn split_co_authors(message: &str) -> (String, Vec<(String, String)>) {
+    let message = message.trim_end().replace("\r\n", "\n");
+    let Some(at) = message.rfind("\n\n") else { return (message, Vec::new()) };
+    let (rest, trailers) = message.split_at(at);
+    let mut found = Vec::new();
+    let kept: Vec<&str> = trailers
+        .trim_start_matches('\n')
+        .lines()
+        .filter(|line| {
+            let author = line.split_once(':').filter(|(token, _)| token.eq_ignore_ascii_case("co-authored-by")).and_then(|(_, value)| parse_author(value));
+            let is_author = author.is_some();
+            found.extend(author);
+            !is_author
+        })
+        .collect();
+    if found.is_empty() {
+        return (message, found);
+    }
+    let kept = kept.join("\n");
+    (if kept.trim().is_empty() { rest.trim_end().to_string() } else { format!("{rest}\n\n{kept}") }, found)
+}
+
+/// "Name <email>" as its two parts.
+pub fn parse_author(text: &str) -> Option<(String, String)> {
+    let (name, rest) = text.trim().split_once('<')?;
+    let (email, _) = rest.split_once('>')?;
+    let has_space = name.ends_with(char::is_whitespace);
+    (has_space && !name.trim().is_empty()).then(|| (name.trim().to_string(), email.trim().to_string()))
+}
+
+/// The files of `paths` over 100 MB that Git LFS doesn't track, which
+/// GitHub won't take.
+pub fn oversized_files(runtime: &GitRuntime, path: &Path, paths: &[String], limit: u64, base: &ExecOptions) -> Vec<String> {
+    let large: Vec<String> = paths.iter().filter(|p| std::fs::metadata(path.join(p)).is_ok_and(|m| m.is_file() && m.len() > limit)).cloned().collect();
+    if large.is_empty() {
+        return large;
+    }
+    let mut options = base.clone();
+    options.stdin = Some(large.iter().flat_map(|p| p.bytes().chain([0])).collect());
+    let Ok(output) = runtime.git(&["check-attr", "--stdin", "-z", "filter"], path, "filesNotTrackedByLFS", &options) else { return large };
+    // Triples of path, attribute, and value.
+    let text = output.stdout_text();
+    let fields: Vec<&str> = text.split('\0').collect();
+    let tracked: Vec<&str> = fields.chunks_exact(3).filter(|f| f[2] == "lfs").map(|f| f[0]).collect();
+    large.into_iter().filter(|p| !tracked.contains(&p.as_str())).collect()
+}
+
+/// Like `create_commit`, made the way `how` says.
 pub fn commit_files(
     runtime: &GitRuntime,
     path: &Path,
     message: &str,
     files: &[FileToCommit],
-    amend: bool,
+    how: &CommitOptions,
     base: &ExecOptions,
 ) -> Result<String, GitError> {
     // Check every partial file before touching the index.
@@ -406,14 +484,24 @@ pub fn commit_files(
             }
         }
     }
+    let message = with_trailers(runtime, path, message, &how.trailers, base)?;
     unstage_all(runtime, path, base)?;
     stage_files(runtime, path, files, base)?;
     let mut options = base.clone();
-    options.stdin = Some(message.as_bytes().to_vec());
+    options.stdin = Some(message.into_bytes());
     let mut args = vec!["commit", "-F", "-"];
-    if amend {
-        // An amend with no file chosen rewords the commit.
-        args.extend(["--amend", "--allow-empty"]);
+    if how.amend {
+        args.push("--amend");
+    }
+    if how.skip_hooks {
+        args.push("--no-verify");
+    }
+    if how.sign_off {
+        args.push("--signoff");
+    }
+    // An amend with no file chosen rewords the commit.
+    if how.allow_empty || how.amend {
+        args.push("--allow-empty");
     }
     runtime.git(&args, path, "createCommit", &options)?;
     let head = runtime.git(&["rev-parse", "HEAD"], path, "createCommit", base)?;

@@ -56,6 +56,18 @@ pub enum FieldEvent {
     Next,
     /// Ctrl+Enter: commit.
     Submit,
+    /// Backspace with nothing before the caret.
+    DeleteBeforeStart,
+    /// A key for the list of completions that's open.
+    Key(ListKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKey {
+    Up,
+    Down,
+    Accept,
+    Close,
 }
 
 /// What a secret's characters are drawn as.
@@ -115,6 +127,9 @@ pub struct TextField {
     is_search: bool,
     /// A key: drawn as dots, and never copied.
     is_secret: bool,
+    /// A list of completions is open, which takes the arrows, Tab, and
+    /// Escape.
+    is_completing: bool,
     /// How far a one-line field is scrolled sideways.
     scroll_x: Pixels,
 }
@@ -141,8 +156,13 @@ impl TextField {
             read_only: false,
             is_search: false,
             is_secret: false,
+            is_completing: false,
             scroll_x: px(0.),
         }
+    }
+
+    pub fn set_completing(&mut self, is_completing: bool) {
+        self.is_completing = is_completing;
     }
 
     /// Draws dots for the text and keeps it off the clipboard.
@@ -171,7 +191,9 @@ impl TextField {
     }
 
     fn clear(&mut self, _: &Clear, _: &mut Window, cx: &mut Context<Self>) {
-        if self.is_search && !self.content.is_empty() {
+        if self.is_completing {
+            cx.emit(FieldEvent::Key(ListKey::Close));
+        } else if self.is_search && !self.content.is_empty() {
             self.set_text("", cx);
         } else {
             cx.propagate();
@@ -240,11 +262,17 @@ impl TextField {
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_completing {
+            return cx.emit(FieldEvent::Key(ListKey::Up));
+        }
         let to = self.vertical(self.cursor_offset(), -1.0);
         self.move_to(to, window, cx);
     }
 
     fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_completing {
+            return cx.emit(FieldEvent::Key(ListKey::Down));
+        }
         let to = self.vertical(self.cursor_offset(), 1.0);
         self.move_to(to, window, cx);
     }
@@ -291,6 +319,7 @@ impl TextField {
         if self.selected_range.is_empty() {
             let previous = self.previous_boundary(self.cursor_offset());
             if previous == self.cursor_offset() {
+                cx.emit(FieldEvent::DeleteBeforeStart);
                 return;
             }
             self.select_to(previous, window, cx);
@@ -656,7 +685,13 @@ impl Render for TextField {
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::clear))
-            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
+                if this.is_completing {
+                    cx.emit(FieldEvent::Key(ListKey::Accept));
+                } else {
+                    window.focus_next(cx);
+                }
+            }))
             .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))

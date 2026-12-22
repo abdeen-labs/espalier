@@ -91,7 +91,7 @@ impl PullRequest {
 const CHECKS_ACCEPT: &str = "application/vnd.github.antiope-preview+json";
 
 impl Api<'_> {
-    fn request(&self, method: Method, path: &str, accept: Option<&str>) -> Result<Response, ApiError> {
+    pub(crate) fn request(&self, method: Method, path: &str, accept: Option<&str>) -> Result<Response, ApiError> {
         let accept = accept.unwrap_or("application/vnd.github.v3+json, application/json");
         let mut headers = vec![("Accept", accept.to_string()), ("Content-Type", "application/json".into())];
         if !self.token.is_empty() {

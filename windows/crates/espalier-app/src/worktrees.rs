@@ -98,6 +98,7 @@ impl MainWindow {
                 field
             });
             cx.subscribe(&field, |this, _, event, cx| match event {
+                FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
                 FieldEvent::Submit => this.confirm_sheet(cx),
                 FieldEvent::Changed | FieldEvent::Next => cx.notify(),
             })

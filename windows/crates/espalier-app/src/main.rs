@@ -10,6 +10,7 @@ mod branch_list;
 mod branch_place;
 mod branches;
 mod changes;
+mod co_authors;
 mod detail;
 mod commands;
 mod commits;

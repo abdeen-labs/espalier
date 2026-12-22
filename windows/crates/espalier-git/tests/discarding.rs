@@ -9,9 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    commit_files, create_commit, discard_changes, discard_lines, get_status, get_working_directory_diff, undo_commit, DiffLineKind, ExecOptions, FileDiff,
+    commit_files, CommitOptions, create_commit, discard_changes, discard_lines, get_status, get_working_directory_diff, undo_commit, DiffLineKind, ExecOptions, FileDiff,
     FileToCommit, GitRuntime, LineSelection, Trash, WorkingDirectoryFile,
 };
+
+fn amending() -> CommitOptions {
+    CommitOptions { amend: true, ..Default::default() }
+}
 
 struct Repo {
     rt: GitRuntime,
@@ -366,7 +370,7 @@ fn amends_with_more_files_and_a_new_message() {
     repo.commit_all("Add b");
     repo.write("c.txt", b"three\n");
     repo.write("d.txt", b"left out\n");
-    commit_files(&repo.rt, repo.path(), "Add b and c", &[FileToCommit { file: repo.file("c.txt"), lines: None }], true, &repo.opts).unwrap();
+    commit_files(&repo.rt, repo.path(), "Add b and c", &[FileToCommit { file: repo.file("c.txt"), lines: None }], &amending(), &repo.opts).unwrap();
     assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]).trim(), "2", "the commit was replaced, not added to");
     assert_eq!(repo.head_message(), "Add b and c");
     let names = repo.git(&["show", "--name-only", "--format=", "HEAD"]);
@@ -374,7 +378,7 @@ fn amends_with_more_files_and_a_new_message() {
     assert_eq!(repo.files().len(), 1, "d.txt waits");
 
     // An amend with no files rewords.
-    commit_files(&repo.rt, repo.path(), "Reworded", &[], true, &repo.opts).unwrap();
+    commit_files(&repo.rt, repo.path(), "Reworded", &[], &amending(), &repo.opts).unwrap();
     assert_eq!(repo.head_message(), "Reworded");
     assert_eq!(repo.git(&["show", "--name-only", "--format=", "HEAD"]).lines().count(), 2);
 }

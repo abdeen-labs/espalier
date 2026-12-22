@@ -124,6 +124,7 @@ icons! {
     Prompts => "message-square-text", "text.bubble.fill";
     Integrations => "hammer", "hammer.fill";
     Terminal => "terminal", "terminal";
+    CoAuthors => "users", "person.2";
     Accounts => "circle-user", "person.fill";
     OpenLink => "arrow-up-right", "arrow.up.forward";
     Skipped => "circle-slash", "minus.circle";

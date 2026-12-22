@@ -175,6 +175,7 @@ impl SettingsWindow {
             let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
             // Written on Enter, and on leaving the field.
             cx.subscribe(&field, |this: &mut Self, field, event: &FieldEvent, cx| match event {
+                FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
                 FieldEvent::Next | FieldEvent::Submit => this.commit_field(&field, cx),
                 FieldEvent::Changed => cx.notify(),
             })

@@ -140,6 +140,7 @@ impl MainWindow {
         });
         field.update(cx, |f, cx| f.set_text(text, cx));
         cx.subscribe(&field, |this, _, event, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
                 if let Some(Sheet::Provider(sheet)) = &mut this.sheet {

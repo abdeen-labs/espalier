@@ -262,3 +262,25 @@ fn a_commit_without_checks_has_none() {
     let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
     assert_eq!(api.checks("octo", "app", "x", true).unwrap(), None);
 }
+
+#[test]
+fn a_co_author_gets_an_email_that_credits_them() {
+    let mock = Mock::answering(&[
+        (200, r#"{"id":7,"login":"Octo","name":"","email":null,"type":"User"}"#),
+        (200, r#"{"id":8,"login":"acme","name":null,"email":null,"type":"Organization"}"#),
+        (404, "{}"),
+        (200, r#"[{"login":"zed","name":"Mona","email":null},{"login":"mona","name":null,"email":"m@x.com"}]"#),
+    ]);
+    let ghes = Api { endpoint: "https://ghe.example.com:8443/api/v3", token: "t", transport: &mock };
+    let octo = ghes.user("octo").unwrap().unwrap();
+    assert_eq!((octo.name, octo.email.as_str()), (None, "7+Octo@users.noreply.ghe.example.com"));
+    assert_eq!(ghes.user("acme").unwrap(), None);
+    assert_eq!(ghes.user("a/b").unwrap(), None);
+    assert!(mock.asked.lock().unwrap()[2].0.ends_with("/users/a%2Fb"));
+    let dot_com = Api { endpoint: "https://api.github.com", token: "t", transport: &mock };
+    let people = dot_com.mentionable_users("o", "r").unwrap();
+    assert_eq!(people[0].email, "zed@users.noreply.github.com");
+    // The earliest match first, by login or name; GitHub's agent is offered.
+    assert_eq!(matching_people(&people, "MO").iter().map(|p| p.login.as_str()).collect::<Vec<_>>(), ["mona", "zed"]);
+    assert_eq!(matching_people(&people, "cop").len(), 1);
+}

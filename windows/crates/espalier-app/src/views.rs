@@ -181,6 +181,9 @@ impl MainWindow {
             quits
         });
         let changes = ChangesState::new(&theme, cx);
+        // Leaving the co-authors' field makes what was typed one.
+        let field = gpui::Focusable::focus_handle(changes.co_authors.field.read(cx), cx);
+        cx.on_blur(&field, window, |this, _, cx| this.finish_co_author(cx)).detach();
         // Coming back to the window picks up what changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -194,7 +197,7 @@ impl MainWindow {
             crate::text_field::FieldEvent::Changed => this.search_changed(cx),
             // Enter goes to the next match.
             crate::text_field::FieldEvent::Next => this.step_match(true, cx),
-            crate::text_field::FieldEvent::Submit => {}
+            _ => {}
         })
         .detach();
         cx.subscribe(&sidebar_filter, |_, _, _, cx| cx.notify()).detach();

@@ -2,6 +2,7 @@
 // confirmations the Mac asks (Confirmation's discardChanges,
 // discardAllChanges, discardLines and undoCommitWithChanges).
 
+use crate::changes::CommitGate;
 use std::rc::Rc;
 
 use espalier_git::{discard_changes, discard_lines, undo_commit, ExecOptions, FileDiff, LineSelection, Trash, WorkingDirectoryFile};
@@ -33,6 +34,9 @@ pub enum Confirmed {
     ResetTo { sha: String },
     CheckOutCommit { sha: String },
     CommitFiltered,
+    /// Commits without the co-authors that weren't found.
+    CommitUnknownCoAuthors,
+    CommitLargeFiles,
     Quit,
     /// Writes a commit message over the one typed.
     ReplaceMessage,
@@ -190,7 +194,9 @@ impl MainWindow {
             Confirmed::ForcePush => self.force_push_now(cx),
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
             Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, cx),
-            Confirmed::CommitFiltered => self.commit_now(cx),
+            Confirmed::CommitUnknownCoAuthors => self.commit_after(CommitGate::CoAuthors, cx),
+            Confirmed::CommitFiltered => self.commit_after(CommitGate::Filter, cx),
+            Confirmed::CommitLargeFiles => self.commit_now(cx),
             Confirmed::Quit => cx.quit(),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
@@ -255,8 +261,9 @@ impl MainWindow {
             .git(&["log", "-1", "--format=%B", &tip], &self.path, "getCommitMessage", &ExecOptions::default())
             .map(|o| o.stdout_text())
             .unwrap_or_default();
-        let draft = (self.changes.summary.read(cx).text().to_string(), self.changes.description.read(cx).text().to_string());
-        self.changes.set_aside = Some(draft);
+        self.changes.set_aside = Some(self.changes.draft(cx));
+        // The co-authors shown while amending are the commit's.
+        self.changes.co_authors.shown = false;
         self.changes.amending = Some(tip);
         self.set_message(&message, cx);
         self.place = Place::Changes;
@@ -269,22 +276,26 @@ impl MainWindow {
         if self.changes.amending.take().is_none() {
             return;
         }
-        let (summary, description) = self.changes.set_aside.take().unwrap_or_default();
-        self.changes.summary.update(cx, |f, cx| f.set_text(&summary, cx));
-        self.changes.description.update(cx, |f, cx| f.set_text(&description, cx));
+        let draft = self.changes.set_aside.take().unwrap_or_default();
+        self.changes.put_back(draft, cx);
         cx.notify();
     }
 
     /// Puts a commit message in the composer: its first line in the
     /// summary, the rest in the description.
     pub(crate) fn set_message(&mut self, message: &str, cx: &mut Context<Self>) {
-        let message = message.trim_end();
+        // Co-authors go in their own field, where there is one.
+        let split = self.takes_co_authors().then(|| espalier_git::split_co_authors(message));
+        let message = split.as_ref().map_or(message, |(rest, _)| rest).trim_end();
         let (summary, description) = match message.split_once('\n') {
             Some((summary, rest)) => (summary.trim_end(), rest.trim_start_matches(['\n', '\r'])),
             None => (message, ""),
         };
         self.changes.summary.update(cx, |f, cx| f.set_text(summary, cx));
         self.changes.description.update(cx, |f, cx| f.set_text(description, cx));
+        if let Some((_, authors)) = split {
+            self.changes.co_authors.restore(authors);
+        }
     }
 }
 

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use espalier_git::{
-    create_commit, files_diff_text, get_line_counts, get_status, get_working_directory_diff, DiffLineKind, ExecOptions, FileDiff, FileToCommit, GitRuntime, LineSelection,
+    commit_files, create_commit, files_diff_text, oversized_files, split_co_authors, CommitOptions, get_line_counts, get_status, get_working_directory_diff, DiffLineKind, ExecOptions, FileDiff, FileToCommit, GitRuntime, LineSelection,
     WorkingDirectoryFile,
 };
 
@@ -361,4 +361,83 @@ fn the_text_of_a_commit_to_be_leaves_the_index_alone() {
     let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
     let amended = text(&[whole(repo.file("a.txt"))], Some(&head));
     assert!(amended.contains("+bee") && amended.contains("+three") && !amended.contains("+one"), "{amended}");
+}
+
+/// Puts a hook in the repository that fails.
+fn refuse(repo: &Repo, hook: &str) {
+    let hooks = repo.path().join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    fs::write(hooks.join(hook), "#!/bin/sh\necho refused >&2\nexit 1\n").unwrap();
+}
+
+#[test]
+fn bypassing_hooks_leaves_out_the_ones_that_check() {
+    let repo = Repo::new();
+    fs::write(repo.path().join("a.txt"), "a\n").unwrap();
+    refuse(&repo, "pre-commit");
+    refuse(&repo, "commit-msg");
+    let files = [FileToCommit { file: repo.file("a.txt"), lines: None }];
+    let commit = |how: &CommitOptions| commit_files(&repo.rt, repo.path(), "Add a", &files, how, &repo.opts);
+    let error = commit(&CommitOptions::default()).unwrap_err().to_string();
+    assert!(error.contains("refused"), "{error}");
+    commit(&CommitOptions { skip_hooks: true, ..Default::default() }).unwrap();
+    assert_eq!(repo.git(&["show", "--name-only", "--format=%s"]).split_whitespace().collect::<Vec<_>>(), ["Add", "a", "a.txt"]);
+}
+
+#[test]
+fn an_empty_commit_is_made_only_when_allowed() {
+    let repo = Repo::new();
+    let commit = |how: &CommitOptions| commit_files(&repo.rt, repo.path(), "Start", &[], how, &repo.opts);
+    assert!(commit(&CommitOptions::default()).is_err());
+    let allowed = CommitOptions { allow_empty: true, ..Default::default() };
+    // The first commit, then one after it.
+    commit(&allowed).unwrap();
+    commit(&allowed).unwrap();
+    assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]).trim(), "2");
+    // What's staged and wasn't chosen stays out of it.
+    fs::write(repo.path().join("a.txt"), "a\n").unwrap();
+    repo.git(&["add", "a.txt"]);
+    commit(&allowed).unwrap();
+    assert_eq!(repo.git(&["show", "--name-only", "--format="]).trim(), "");
+    assert!(repo.path().join("a.txt").exists());
+}
+
+#[test]
+fn trailers_join_the_ones_a_message_has_and_come_out_again() {
+    let repo = Repo::new();
+    let how = CommitOptions {
+        sign_off: true,
+        allow_empty: true,
+        trailers: vec![("Co-Authored-By".into(), "Mona = Lisa <mona@example.com>".into()), ("Co-Authored-By".into(), "Zoë <zoe@example.com>".into())],
+        ..Default::default()
+    };
+    commit_files(&repo.rt, repo.path(), "Subject\n\nBody: with a colon.\n---\nMore.\n\nFixes: #12", &[], &how, &repo.opts).unwrap();
+    let message = repo.git(&["log", "-1", "--format=%B"]);
+    assert_eq!(
+        message.trim_end(),
+        "Subject\n\nBody: with a colon.\n---\nMore.\n\nFixes: #12\nCo-Authored-By: Mona = Lisa <mona@example.com>\nCo-Authored-By: Zoë <zoe@example.com>\nSigned-off-by: Joe Bloggs <joe.bloggs@somewhere.com>"
+    );
+    let (rest, authors) = split_co_authors(&message);
+    assert_eq!(rest, "Subject\n\nBody: with a colon.\n---\nMore.\n\nFixes: #12\nSigned-off-by: Joe Bloggs <joe.bloggs@somewhere.com>");
+    assert_eq!(authors, [("Mona = Lisa".into(), "mona@example.com".into()), ("Zoë".to_string(), "zoe@example.com".to_string())]);
+}
+
+#[test]
+fn co_authors_are_read_only_from_the_trailers() {
+    // In the subject, in the body, and malformed, they stay.
+    for message in ["Co-authored-by: A <a@x.com>", "S\n\nCo-authored-by: A <a@x.com>\n\nBody", "S\n\nCo-authored-by: nobody"] {
+        assert_eq!(split_co_authors(message), (message.to_string(), vec![]));
+    }
+    assert_eq!(split_co_authors("S\r\n\r\nco-authored-by: A <a@x.com>\r\n"), ("S".into(), vec![("A".into(), "a@x.com".into())]));
+}
+
+#[test]
+fn large_files_are_named_unless_lfs_has_them() {
+    let repo = Repo::new();
+    for name in ["big [1].bin", "big.psd", "small.txt"] {
+        fs::write(repo.path().join(name), vec![0; if name.starts_with("big") { 11 } else { 10 }]).unwrap();
+    }
+    fs::write(repo.path().join(".gitattributes"), "*.psd filter=lfs\n").unwrap();
+    let paths: Vec<String> = ["big [1].bin", "big.psd", "small.txt", "deleted.txt"].map(String::from).to_vec();
+    assert_eq!(oversized_files(&repo.rt, repo.path(), &paths, 10, &repo.opts), ["big [1].bin"]);
 }

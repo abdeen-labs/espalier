@@ -48,7 +48,7 @@ pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_
 #[cfg(windows)]
 pub use discard::RecycleBin;
 pub use worktrees::{add_worktree, list_worktrees, remove_worktree, rename_worktree, same_folder, worktree_holding, Worktree, WorktreeBranch};
-pub use working::{commit_files, create_commit, files_diff_text, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
+pub use working::{commit_files, create_commit, oversized_files, parse_author, split_co_authors, CommitOptions, files_diff_text, format_patch, get_line_counts, get_working_directory_diff, FileToCommit, LineSelection, SelectionKind};
 
 /// Why a git call failed.
 #[derive(Debug, thiserror::Error)]

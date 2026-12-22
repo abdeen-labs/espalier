@@ -186,6 +186,7 @@ impl MainWindow {
         let placeholder = placeholder.to_string();
         let name = cx.new(|cx| TextField::new(cx, placeholder, false, look));
         cx.subscribe(&name, |this, _, event, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
                 if let Some(Sheet::NewTag { error, .. }) = &mut this.sheet {
@@ -370,6 +371,25 @@ impl MainWindow {
         let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, false);
         let Some(remote) = remotes.first().cloned() else { return };
         self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| {
+            if let Err(error) = result {
+                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+            }
+        });
+    }
+
+    /// Pushes the current branch after a commit, publishing one that isn't
+    /// on a remote yet.
+    pub(crate) fn push_commits(&mut self, cx: &mut Context<Self>) {
+        let Ok(snapshot) = &self.snapshot else { return };
+        let Some(branch) = snapshot.status.current_branch.clone() else { return };
+        let upstream = snapshot.status.current_upstream_branch.as_deref().filter(|_| snapshot.status.ahead_behind.is_some());
+        let target = upstream.map(|u| split_upstream(u, &snapshot.remotes)).map(|(remote, name)| (remote, Some(name)));
+        let Some((remote, name)) = target.or_else(|| Some((snapshot.remotes.first()?.clone(), None))) else {
+            self.notice = Some(Notice { message: "The commit wasn't pushed: this repository has no remote.".into(), is_error: true });
+            return;
+        };
+        let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
+        self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), |this, result| {
             if let Err(error) = result {
                 this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
             }

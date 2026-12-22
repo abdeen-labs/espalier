@@ -17,6 +17,9 @@ pub struct RepositoryRecord {
     /// upstream's commit then.
     #[serde(default)]
     pub rewritten: std::collections::BTreeMap<String, String>,
+    /// Pushes after each commit made here.
+    #[serde(default)]
+    pub pushes_after_committing: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

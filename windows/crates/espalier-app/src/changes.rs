@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use espalier_git::{
-    commit_files, AppFileStatusKind, DiffLineKind, DiffSource, ExecOptions, FileDiff, FileToCommit, LineSelection,
+    commit_files, oversized_files, CommitOptions, AppFileStatusKind, DiffLineKind, DiffSource, ExecOptions, FileDiff, FileToCommit, LineSelection,
     SelectionKind, WorkingDirectoryFile,
 };
 use espalier_theme::{Color, Dynamic, Theme};
@@ -93,7 +93,40 @@ pub(crate) enum Check {
     Mixed,
 }
 
+/// The Options menu's toggles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitOption {
+    PushAfterCommitting,
+    SkipHooks,
+    SignOff,
+    AllowEmpty,
+}
+
+/// What's asked before a commit, in order. A question already answered
+/// isn't asked again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum CommitGate {
+    Start,
+    CoAuthors,
+    Filter,
+}
+
+/// A message set aside while amending.
+#[derive(Clone, Default)]
+pub(crate) struct Draft {
+    summary: String,
+    description: String,
+    co_authors: (bool, Vec<crate::co_authors::CoAuthor>),
+}
+
+/// Files over this don't go on GitHub without Git LFS.
+const LARGE_FILE: u64 = 100 * 1024 * 1024;
+
 pub(crate) struct ChangesState {
+    /// Options for the next commits. Allowing an empty one is for one
+    /// commit.
+    pub options: CommitOptions,
+    pub co_authors: crate::co_authors::CoAuthors,
     /// The filter's options that are on.
     pub filter: Vec<crate::searching::FilterOption>,
     /// Each file's inclusion, by path; a file not here is included whole.
@@ -107,7 +140,7 @@ pub(crate) struct ChangesState {
     /// HEAD's SHA while amending it.
     pub amending: Option<String>,
     /// The message set aside when amending started, put back when it stops.
-    pub set_aside: Option<(String, String)>,
+    pub set_aside: Option<Draft>,
 }
 
 impl ChangesState {
@@ -121,8 +154,31 @@ impl ChangesState {
         self.error = None;
         self.amending = None;
         self.set_aside = None;
+        self.options = CommitOptions::default();
+        self.co_authors.reset(cx);
         self.summary.update(cx, |f, cx| f.set_text("", cx));
         self.description.update(cx, |f, cx| f.set_text("", cx));
+    }
+
+    /// What's typed in the composer.
+    pub fn draft(&self, cx: &gpui::App) -> Draft {
+        Draft {
+            summary: self.summary.read(cx).text().to_string(),
+            description: self.description.read(cx).text().to_string(),
+            co_authors: (self.co_authors.shown, self.co_authors.authors.clone()),
+        }
+    }
+
+    pub fn put_back(&mut self, draft: Draft, cx: &mut Context<MainWindow>) {
+        self.summary.update(cx, |f, cx| f.set_text(&draft.summary, cx));
+        self.description.update(cx, |f, cx| f.set_text(&draft.description, cx));
+        (self.co_authors.shown, self.co_authors.authors) = draft.co_authors;
+    }
+
+    fn set_read_only(&self, read_only: bool, cx: &mut Context<MainWindow>) {
+        for field in [&self.summary, &self.description, &self.co_authors.field] {
+            field.update(cx, |f, cx| f.set_read_only(read_only, cx));
+        }
     }
 
     /// The looks of the summary's and the description's fields.
@@ -161,6 +217,7 @@ impl ChangesState {
         let (summary, description) = Self::field_looks(theme);
         self.summary.update(cx, |field, cx| field.set_look(summary, cx));
         self.description.update(cx, |field, cx| field.set_look(description, cx));
+        self.co_authors.restyle(theme, cx);
     }
 
     pub fn new(theme: &Theme, cx: &mut Context<MainWindow>) -> Self {
@@ -169,7 +226,8 @@ impl ChangesState {
         let description = cx.new(|cx| TextField::new(cx, "Add more detail (optional)", true, description_look));
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
-        Self { filter: Vec::new(), inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
+        let co_authors = crate::co_authors::CoAuthors::new(theme, cx);
+        Self { options: CommitOptions::default(), co_authors, filter: Vec::new(), inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -355,27 +413,173 @@ impl MainWindow {
         (included, placeholder, summary)
     }
 
-    /// Commits the included files and lines with the composer's message.
-    /// Commits, asking first when the filter hides files that go in.
+    /// Commits the included files and lines with the composer's message,
+    /// asking first about what may not be meant.
     pub(crate) fn commit(&mut self, cx: &mut Context<Self>) {
-        if self.hidden_included_files() > 0 && self.can_commit(cx) {
-            let question = crate::branches::Question {
-                title: "Commit Filtered Changes?".into(),
-                message: "A filter is hiding some of the changes that will be committed.".into(),
-                button: "Commit Anyway".into(),
-                action: crate::discarding::Confirmed::CommitFiltered,
-            };
-            self.ask(question, cx);
-        } else {
-            self.commit_now(cx);
+        self.finish_co_author(cx);
+        self.commit_after(CommitGate::Start, cx);
+    }
+
+    /// Commits once the questions after `answered` are answered too.
+    pub(crate) fn commit_after(&mut self, answered: CommitGate, cx: &mut Context<Self>) {
+        use crate::discarding::Confirmed;
+        if !self.can_commit(cx) {
+            return self.commit_now(cx);
         }
+        let question = |title: &str, message: String, action| crate::branches::Question {
+            title: title.into(),
+            message,
+            button: "Commit Anyway".into(),
+            action,
+        };
+        let list = |names: &[String]| names.iter().map(|n| format!("• {n}")).collect::<Vec<_>>().join("\n");
+        if answered < CommitGate::CoAuthors && self.takes_co_authors() {
+            let unknown = self.changes.co_authors.unknown();
+            if !unknown.is_empty() {
+                let message = if unknown.len() > 10 {
+                    format!("{} users weren't found and won't be added as co-authors.", unknown.len())
+                } else {
+                    format!("These users weren't found and won't be added as co-authors:\n{}", list(&unknown.iter().map(|l| format!("@{l}")).collect::<Vec<_>>()))
+                };
+                return self.ask(question("Commit Without Unknown Co-Authors?", message, Confirmed::CommitUnknownCoAuthors), cx);
+            }
+        }
+        if answered < CommitGate::Filter && self.hidden_included_files() > 0 {
+            let message = "A filter is hiding some of the changes that will be committed.".into();
+            return self.ask(question("Commit Filtered Changes?", message, Confirmed::CommitFiltered), cx);
+        }
+        let paths: Vec<String> = self.composer_facts(cx).0.into_iter().map(|f| f.path).collect();
+        let large = self.runtime.as_ref().map(|rt| oversized_files(rt, &self.path, &paths, LARGE_FILE, &ExecOptions::default())).unwrap_or_default();
+        if !large.is_empty() {
+            let message = format!(
+                "These files are larger than 100 MB:\n{}\n\nIf you commit them, you won't be able to push this repository to GitHub.com. Leave them out of the commit, or store large files with Git LFS.",
+                list(&large)
+            );
+            return self.ask(question("Commit Large Files?", message, Confirmed::CommitLargeFiles), cx);
+        }
+        self.commit_now(cx);
+    }
+
+    pub(crate) fn toggle_commit_option(&mut self, option: CommitOption, cx: &mut Context<Self>) {
+        let options = &mut self.changes.options;
+        match option {
+            CommitOption::SkipHooks => options.skip_hooks = !options.skip_hooks,
+            CommitOption::SignOff => options.sign_off = !options.sign_off,
+            CommitOption::AllowEmpty => options.allow_empty = !options.allow_empty,
+            CommitOption::PushAfterCommitting => {
+                if let Some(record) = self.store.record_mut(&self.path) {
+                    record.pushes_after_committing = !record.pushes_after_committing;
+                    self.store.save();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether this repository's commits are pushed once made. An amend
+    /// never is, nor a commit outside a branch or in a merge.
+    fn pushes_after_commit(&self) -> bool {
+        self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing)
+            && self.changes.amending.is_none()
+            && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none() && s.status.current_branch.is_some())
+    }
+
+    /// What Commit and Push will do, under the button.
+    fn push_caption(&self, files: usize) -> Option<String> {
+        let snapshot = self.snapshot.as_ref().ok()?;
+        let branch = snapshot.status.current_branch.as_ref()?;
+        let upstream = snapshot.status.current_upstream_branch.as_deref();
+        let remote = upstream.map(|u| espalier_git::split_upstream(u, &snapshot.remotes).0).or_else(|| snapshot.remotes.first().cloned())?;
+        let commits = match files {
+            0 => "Commits".to_string(),
+            1 => "Commits 1 file".to_string(),
+            n => format!("Commits {n} files"),
+        };
+        Some(match &snapshot.status.ahead_behind {
+            None => format!("{commits}, then publishes {branch} to {remote}"),
+            Some(counts) => {
+                let count = counts.0 + 1;
+                format!("{commits}, then pushes {count} {} to {remote}", if count == 1 { "commit" } else { "commits" })
+            }
+        })
+    }
+
+    /// The Options menu, from its button in the composer's footer.
+    fn commit_options_menu(&self) -> Vec<crate::menu::MenuEntry> {
+        use crate::menu::{MenuAction, MenuEntry};
+        let options = &self.changes.options;
+        let is_amending = self.changes.amending.is_some();
+        let toggle = |label: &str, is_on, option| MenuEntry::choice(label, "", is_on, MenuAction::ToggleCommitOption(option));
+        let can_amend = self.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
+        let pushes = self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing);
+        vec![
+            if can_amend {
+                MenuEntry::choice("Amend Last Commit", "", is_amending, MenuAction::ToggleAmend)
+            } else {
+                MenuEntry::disabled("Amend Last Commit", MenuAction::ToggleAmend)
+            },
+            if is_amending {
+                MenuEntry::disabled("Push After Committing", MenuAction::ToggleCommitOption(CommitOption::PushAfterCommitting))
+            } else {
+                toggle("Push After Committing", pushes, CommitOption::PushAfterCommitting)
+            },
+            MenuEntry::Separator,
+            toggle("Bypass Commit Hooks", options.skip_hooks, CommitOption::SkipHooks),
+            toggle("Add Signed-off-by Trailer", options.sign_off, CommitOption::SignOff),
+            toggle("Allow Empty Commit", options.allow_empty, CommitOption::AllowEmpty),
+        ]
+    }
+
+    /// The footer's co-authors and options buttons.
+    fn footer_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = self.theme;
+        let d = &t.definition;
+        let is_enabled = !self.changes.committing && !self.ai.is_generating();
+        let button = |id: &'static str, symbol: Icon, is_on: bool, help: &str| {
+            let color = if is_on { d.palette.accent } else { d.text2 };
+            div()
+                .id(id)
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(d.radii.small))
+                .child(icon(symbol, 15., t.col(color)))
+                .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(&t, help.to_string())))
+                .map(|b| if is_enabled { b.cursor_pointer().hover(|s| s.bg(t.col(d.hover))) } else { b.opacity(0.4) })
+        };
+        let mut buttons = Vec::new();
+        if self.takes_co_authors() {
+            let shown = self.changes.co_authors.shown;
+            let help = if shown { "Remove Co-Authors" } else { "Add Co-Authors" };
+            buttons.push(
+                button("co-authors", Icon::CoAuthors, shown, help)
+                    .when(is_enabled, |b| b.on_click(cx.listener(|this, _, _, cx| this.toggle_co_authors(cx))))
+                    .into_any_element(),
+            );
+        }
+        let options = &self.changes.options;
+        let is_default = *options == CommitOptions::default()
+            && self.changes.amending.is_none()
+            && !self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing);
+        buttons.push(
+            button("commit-options", Icon::More, !is_default, "Commit Options")
+                .when(is_enabled, |b| {
+                    b.on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+                        let entries = this.commit_options_menu();
+                        this.open_menu(event.position(), entries, cx);
+                    }))
+                })
+                .into_any_element(),
+        );
+        buttons
     }
 
     /// Whether there's something to commit and a summary for it.
     fn can_commit(&self, cx: &Context<Self>) -> bool {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let has_summary = !summary.is_empty() || placeholder.is_some_and(|p| !p.is_empty());
-        (!included.is_empty() || self.changes.amending.is_some()) && has_summary && !self.changes.committing && !self.ai.is_generating()
+        (!included.is_empty() || self.changes.amending.is_some() || self.changes.options.allow_empty) && has_summary && !self.changes.committing && !self.ai.is_generating()
     }
 
     pub(crate) fn commit_now(&mut self, cx: &mut Context<Self>) {
@@ -391,7 +595,7 @@ impl MainWindow {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
         let amend = self.changes.amending.is_some();
-        if (included.is_empty() && !amend) || summary.is_empty() || self.changes.committing || self.ai.is_generating() {
+        if (included.is_empty() && !amend && !self.changes.options.allow_empty) || summary.is_empty() || self.changes.committing || self.ai.is_generating() {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
@@ -413,29 +617,31 @@ impl MainWindow {
         }
         self.changes.committing = true;
         self.changes.error = None;
-        for field in [&self.changes.summary, &self.changes.description] {
-            field.update(cx, |f, cx| f.set_read_only(true, cx));
-        }
+        self.changes.set_read_only(true, cx);
+        let trailers = if self.takes_co_authors() { self.changes.co_authors.trailers() } else { Vec::new() };
+        let how = CommitOptions { amend, trailers, ..self.changes.options.clone() };
+        let pushes = self.pushes_after_commit();
         cx.notify();
-        let task = cx.background_executor().spawn(async move { commit_files(&runtime, &path, &message, &files, amend, &ExecOptions::default()) });
+        let task = cx.background_executor().spawn(async move { commit_files(&runtime, &path, &message, &files, &how, &ExecOptions::default()) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.changes.committing = false;
-                for field in [&this.changes.summary, &this.changes.description] {
-                    field.update(cx, |f, cx| f.set_read_only(false, cx));
-                }
+                this.changes.set_read_only(false, cx);
                 match result {
                     Ok(_) => {
                         this.changes.inclusion.clear();
                         this.changes.amending = None;
-                        this.changes.set_aside = None;
+                        this.changes.options.allow_empty = false;
                         this.clear_search(cx);
-                        for field in [&this.changes.summary, &this.changes.description] {
-                            field.update(cx, |f, cx| f.set_text("", cx));
-                        }
+                        // What was typed before amending comes back.
+                        let next = this.changes.set_aside.take().unwrap_or_else(|| Draft { co_authors: this.changes.draft(cx).co_authors, ..Default::default() });
+                        this.changes.put_back(next, cx);
                         this.reload();
                         this.finish_rewrite();
+                        if pushes {
+                            this.push_commits(cx);
+                        }
                     }
                     Err(error) => {
                         this.rewrite = None;
@@ -714,7 +920,9 @@ impl MainWindow {
         // The author sits in the footer, or by the summary without one.
         let author = self.avatar(&author_name, &author_email, COMPOSER_AVATAR);
         let sparkle = self.sparkle(cx);
-        let has_footer = sparkle.is_some();
+        // A merge's commit takes no options.
+        let has_footer = self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none());
+        let buttons = if has_footer { self.footer_buttons(cx) } else { Vec::new() };
         let (beside, footer) = if has_footer { (None, Some(author)) } else { (Some(author), None) };
         let card = div()
             .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
@@ -745,6 +953,13 @@ impl MainWindow {
             )
             .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
             .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING))).child(self.changes.description.clone()))
+            .children(self.co_authors_row(cx).map(|row| {
+                div()
+                    .px(px(NOTE_CARD_PADDING))
+                    .py(px(4.))
+                    .when(is_split, |r| r.border_t_1().border_color(t.col(t.definition.line)))
+                    .child(row)
+            }))
             .children(footer.map(|author| {
                 div()
                     .h(px(FOOTER_HEIGHT))
@@ -754,6 +969,7 @@ impl MainWindow {
                     .items_center()
                     .when(is_split, |f| f.border_t_1().border_color(t.col(t.definition.line)))
                     .children(sparkle)
+                    .children(buttons)
                     .child(div().flex_1())
                     .child(author)
             }));
@@ -764,19 +980,38 @@ impl MainWindow {
         let enabled = if merging {
             self.unresolved_file().is_none() && !summary.is_empty() && self.busy.is_none()
         } else {
-            (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing && !self.ai.is_generating()
+            (!included.is_empty() || amending || self.changes.options.allow_empty) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing && !self.ai.is_generating()
         };
+        let pushes = self.pushes_after_commit();
         let lead = if merging {
             if self.busy.as_deref() == Some("Committing merge") { "Committing Merge".to_string() } else { "Commit Merge".to_string() }
         } else if amending {
             if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
-        } else if self.changes.committing {
-            "Committing".to_string()
-        } else if included.is_empty() {
-            "Commit".to_string()
+        } else if self.ai.is_generating() {
+            "Generating Commit Details".to_string()
+        } else if pushes {
+            if self.changes.committing { "Committing".to_string() } else { "Commit and Push".to_string() }
         } else {
-            format!("Commit {} {}", included.len(), if included.len() == 1 { "File" } else { "Files" })
+            let verb = if self.changes.committing { "Committing" } else { "Commit" };
+            match included.len() {
+                0 => verb.to_string(),
+                1 => format!("{verb} 1 File"),
+                n => format!("{verb} {n} Files"),
+            }
         };
+        let help = if enabled || self.changes.committing || self.ai.is_generating() {
+            None
+        } else if merging {
+            None
+        } else if summary.is_empty() && placeholder.is_none() {
+            Some("Enter a summary to commit")
+        } else if self.changed_files().is_empty() {
+            Some("There are no changes to commit.")
+        } else {
+            Some("Select one or more files to commit")
+        };
+        let hides_branch = amending || merging || pushes || self.ai.is_generating();
+        let caption = (pushes && (!included.is_empty() || self.changes.options.allow_empty)).then(|| self.push_caption(included.len())).flatten();
         let mut column = div()
             .flex_shrink_0()
             .flex()
@@ -790,9 +1025,10 @@ impl MainWindow {
             .child(card)
             .children(self.generation_failure(cx))
             .child(
-                self.pillow(lead, if amending || merging { None } else { branch }, self.changes.committing, enabled)
+                self.pillow(lead, if hides_branch { None } else { branch }, self.changes.committing || self.ai.is_generating(), enabled)
                     .id("commit")
                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
+                    .when_some(help, |b, help| b.tooltip(crate::tooltip::tooltip(&t, help)))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
@@ -807,6 +1043,10 @@ impl MainWindow {
                         }),
                     ),
             );
+        if let Some(caption) = caption {
+            let line = sans(div(), &t, 11., 400).id("push-caption").w_full().text_center().truncate().text_color(t.col(t.definition.text3));
+            column = column.child(line.tooltip(crate::tooltip::tooltip(&t, caption.clone())).child(caption));
+        }
         // The last commit, with its Undo, under the button.
         if let Some(row) = self.last_commit_row(cx).filter(|_| !merging) {
             column = column
@@ -827,11 +1067,11 @@ impl MainWindow {
         let fill = t.c(d.palette.prominent);
         let lip = fill.blended(if t.appearance == espalier_theme::Appearance::Dark { 0.45 } else { 0.3 }, Color::hex(0x000000));
         let text = t.col(d.palette.prominent_text);
-        let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(div().flex_shrink_0().child(lead.clone() + if working { "…" } else { "" }));
+        let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(div().flex_shrink_0().child(lead.clone() + if working && branch.is_none() { "…" } else { "" }));
         let is_capsule = d.is_frost();
-        if let (Some(branch), false, true) = (&branch, working, is_capsule) {
-            label = label.child(div().flex_shrink_0().child("to")).child(sans(div(), &t, 13., 700).min_w_0().truncate().child(branch.clone()));
-        } else if let (Some(branch), false) = (branch, working) {
+        if let (Some(branch), true) = (&branch, is_capsule) {
+            label = label.child(div().flex_shrink_0().child("to")).child(sans(div(), &t, 13., 700).min_w_0().truncate().child(if working { format!("{branch}…") } else { branch.clone() }));
+        } else if let Some(branch) = branch {
             label = label.child(div().flex_shrink_0().child("to")).child(
                 div()
                     .min_w_0()

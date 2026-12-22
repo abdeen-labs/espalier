@@ -46,6 +46,7 @@ impl MainWindow {
             let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
             field.update(cx, |f, cx| f.set_text(&text, cx));
             cx.subscribe(&field, |this, _, event, cx| match event {
+                FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
                 FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
                 FieldEvent::Changed => cx.notify(),
             })
