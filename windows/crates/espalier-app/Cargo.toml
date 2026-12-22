@@ -17,6 +17,8 @@ espalier-theme = { path = "../espalier-theme" }
 gpui = { version = "0.3.0", default-features = false, features = ["font-kit", "windows-manifest"] }
 gpui_platform = "0.3.0"
 image = { version = "0.25", default-features = false }
+jiff = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 unicode-segmentation = "1"
+windows-registry = "0.6"

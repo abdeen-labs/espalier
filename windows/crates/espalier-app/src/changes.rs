@@ -119,7 +119,8 @@ impl ChangesState {
         self.description.update(cx, |f, cx| f.set_text("", cx));
     }
 
-    pub fn new(theme: &Theme, cx: &mut Context<MainWindow>) -> Self {
+    /// The looks of the summary's and the description's fields.
+    fn field_looks(theme: &Theme) -> (FieldLook, FieldLook) {
         let d = &theme.definition;
         let fonts = d.fonts;
         let font = |weight: f32| gpui::Font {
@@ -138,7 +139,7 @@ impl ChangesState {
             selection,
         };
         let description_look = FieldLook {
-            font: font(400.),
+            font: font(crate::style::drawn_weight(theme, 400)),
             size: px(13.0 * fonts.text_scale),
             line_height: px(18.),
             color: theme.col(d.text2),
@@ -146,6 +147,18 @@ impl ChangesState {
             caret: theme.col(d.palette.accent),
             selection,
         };
+        (summary_look, description_look)
+    }
+
+    /// Draws the composer's fields in another theme.
+    pub fn restyle(&mut self, theme: &Theme, cx: &mut Context<MainWindow>) {
+        let (summary, description) = Self::field_looks(theme);
+        self.summary.update(cx, |field, cx| field.set_look(summary, cx));
+        self.description.update(cx, |field, cx| field.set_look(description, cx));
+    }
+
+    pub fn new(theme: &Theme, cx: &mut Context<MainWindow>) -> Self {
+        let (summary_look, description_look) = Self::field_looks(theme);
         let summary = cx.new(|cx| TextField::new(cx, DEFAULT_PLACEHOLDER, false, summary_look));
         let description = cx.new(|cx| TextField::new(cx, "Add more detail (optional)", true, description_look));
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
@@ -672,6 +685,15 @@ impl MainWindow {
                     .pt(px(SUMMARY_TOP))
                     .pb(px(SUMMARY_BOTTOM))
                     .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
+                    .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
+                        row.child(
+                            div()
+                                .id("summary-length")
+                                .flex_shrink_0()
+                                .child(icon(Icon::Hint, 15., t.col(t.definition.text2)))
+                                .tooltip(crate::tooltip::tooltip(&t, "Great commit summaries are under 50 characters. Put more detail in the description.")),
+                        )
+                    })
                     .child(self.avatar(&author_name, &author_email, COMPOSER_AVATAR)),
             )
             .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).pb(px(NOTE_CARD_PADDING)).child(self.changes.description.clone()));

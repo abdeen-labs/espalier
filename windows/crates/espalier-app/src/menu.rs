@@ -15,6 +15,9 @@ use espalier_theme::text_style;
 
 const MENU_WIDTH: f32 = 240.;
 /// A menu whose choices say what they do.
+/// The app menu's list of menus, and a menu with shortcuts.
+const MENUS_WIDTH: f32 = 150.;
+const COMMANDS_WIDTH: f32 = 300.;
 const DESCRIBED_WIDTH: f32 = 320.;
 /// A choice with its description on two lines.
 const DESCRIBED_HEIGHT: f32 = 62.;
@@ -96,6 +99,10 @@ pub enum MenuEntry {
     Choice { label: String, description: Option<String>, checked: bool, action: MenuAction },
     /// A branch or tag, only to read.
     Capsule(crate::views::Capsule),
+    /// One of the app menu's commands, checked while it's on.
+    Command { label: String, shortcut: Option<String>, is_on: bool, enabled: bool, command: crate::commands::Command },
+    /// Opens beside its row under the pointer.
+    Submenu { label: String, entries: Vec<MenuEntry> },
     Separator,
 }
 
@@ -119,22 +126,29 @@ impl MenuEntry {
 pub struct ContextMenu {
     pub position: Point<Pixels>,
     pub entries: Vec<MenuEntry>,
+    /// The row whose submenu is open.
+    pub submenu: Option<usize>,
 }
 
 impl MainWindow {
     pub(crate) fn open_menu(&mut self, position: Point<Pixels>, entries: Vec<MenuEntry>, cx: &mut Context<Self>) {
-        self.menu = Some(ContextMenu { position, entries });
+        self.menu = Some(ContextMenu { position, entries, submenu: None });
         cx.notify();
     }
 
-    pub(crate) fn menu_layer(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let menu = self.menu.as_ref()?;
+    /// A menu's card, with its width and height.
+    fn menu_card(&self, id: &'static str, entries: &[MenuEntry], open: Option<usize>, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, f32, f32) {
         let t = self.theme;
         let d = &t.definition;
-        let is_described = menu.entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. }));
-        let width = if is_described { DESCRIBED_WIDTH } else { MENU_WIDTH };
+        let is_described = entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. }));
+        let width = match entries.first() {
+            Some(MenuEntry::Submenu { .. }) => MENUS_WIDTH,
+            Some(MenuEntry::Command { .. }) => COMMANDS_WIDTH,
+            _ if is_described => DESCRIBED_WIDTH,
+            _ => MENU_WIDTH,
+        };
         let mut list = div()
-            .id("context-menu")
+            .id(id)
             .absolute()
             .w(px(width))
             .p(px(MENU_INSET))
@@ -147,8 +161,61 @@ impl MainWindow {
             .shadow(card_shadow(&t))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let mut height = MENU_INSET * 2.;
-        for (ix, entry) in menu.entries.iter().enumerate() {
+        for (ix, entry) in entries.iter().enumerate() {
             match entry {
+                MenuEntry::Submenu { label, .. } => {
+                    height += ITEM_HEIGHT;
+                    list = list.child(
+                        sans(div(), &t, text_style::BODY, 400)
+                            .id(SharedString::from(format!("{id}-{ix}")))
+                            .h(px(ITEM_HEIGHT))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(d.radii.small))
+                            .cursor_pointer()
+                            .when(open == Some(ix), |r| r.bg(t.col(d.selection)))
+                            .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
+                                if let (true, Some(menu)) = (*is_over, &mut this.menu) {
+                                    menu.submenu = Some(ix);
+                                    cx.notify();
+                                }
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(menu) = &mut this.menu {
+                                    menu.submenu = Some(ix);
+                                    cx.notify();
+                                }
+                            }))
+                            .child(div().flex_1().child(label.clone()))
+                            .child(icon(Icon::ChevronRight, 11., t.col(d.text3))),
+                    );
+                }
+                MenuEntry::Command { label, shortcut, is_on, enabled, command } => {
+                    height += ITEM_HEIGHT;
+                    let command = *command;
+                    list = list.child(
+                        sans(div(), &t, text_style::BODY, 400)
+                            .id(SharedString::from(format!("{id}-{ix}")))
+                            .h(px(ITEM_HEIGHT))
+                            .px(px(8.))
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .rounded(px(d.radii.small))
+                            .text_color(t.col(if *enabled { d.text } else { d.text3 }))
+                            .when(*enabled, |r| {
+                                r.cursor_pointer().hover(|s| s.bg(t.col(d.selection))).on_click(cx.listener(move |this, _, window, cx| {
+                                    this.menu = None;
+                                    this.run_command(command, window, cx);
+                                    cx.notify();
+                                }))
+                            })
+                            .child(div().w(px(12.)).flex_shrink_0().children(is_on.then(|| icon(Icon::Check, 12., t.col(d.palette.accent)))))
+                            .child(div().flex_1().min_w_0().truncate().child(label.clone()))
+                            .children(shortcut.clone().map(|keys| sans(div(), &t, 12., 400).text_color(t.col(d.text3)).child(keys))),
+                    );
+                }
                 MenuEntry::Separator => {
                     height += 9.;
                     list = list.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(t.col(d.line)));
@@ -163,7 +230,7 @@ impl MainWindow {
                     let action = action.clone();
                     list = list.child(
                         div()
-                            .id(SharedString::from(format!("menu-item-{ix}")))
+                            .id(SharedString::from(format!("{id}-{ix}")))
                             .h(px(row_height))
                             .px(px(8.))
                             .flex()
@@ -192,7 +259,7 @@ impl MainWindow {
                     let action = action.clone();
                     let enabled = *enabled;
                     let mut row = div()
-                        .id(SharedString::from(format!("menu-item-{ix}")))
+                        .id(SharedString::from(format!("{id}-{ix}")))
                         .h(px(ITEM_HEIGHT))
                         .px(px(8.))
                         .flex()
@@ -217,6 +284,12 @@ impl MainWindow {
                 }
             }
         }
+        (list, width, height)
+    }
+
+    pub(crate) fn menu_layer(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let menu = self.menu.as_ref()?;
+        let (list, width, height) = self.menu_card("context-menu", &menu.entries, menu.submenu, cx);
         // Kept inside the window, flipping up or left near an edge.
         let viewport = window.viewport_size();
         let mut x = menu.position.x;
@@ -228,6 +301,14 @@ impl MainWindow {
             y -= px(height);
         }
         let list = list.left(x).top(y);
+        let submenu = menu.submenu.and_then(|ix| match menu.entries.get(ix)? {
+            MenuEntry::Submenu { entries, .. } => {
+                let (card, _, height) = self.menu_card("submenu", entries, None, cx);
+                let top = (y + px(ITEM_HEIGHT * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
+                Some(card.left(x + px(width - 3.)).top(top))
+            }
+            _ => None,
+        });
         Some(
             div()
                 .id("menu-layer")
@@ -248,6 +329,7 @@ impl MainWindow {
                     }),
                 )
                 .child(list)
+                .children(submenu)
                 .into_any_element(),
         )
     }
@@ -286,7 +368,7 @@ impl MainWindow {
             MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),
             MenuAction::UndoSide(path) => self.undo_side(path, cx),
             MenuAction::ResetToCommit(sha) => self.request_reset(sha, cx),
-            MenuAction::CheckoutCommit(sha) => self.checkout_commit_now(sha, cx),
+            MenuAction::CheckoutCommit(sha) => self.request_checkout_commit(sha, cx),
             MenuAction::RevertCommit(sha) => self.revert_now(sha, cx),
             MenuAction::BranchFromCommit(sha) => self.open_branch_from_commit(sha, window, cx),
             MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),

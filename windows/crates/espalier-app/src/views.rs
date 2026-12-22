@@ -5,7 +5,6 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use espalier_git::{get_changed_files, SyncAction, Changeset, Commit, DiffSource, GitRuntime};
 use espalier_theme::{metrics, orchard, text_style, Dynamic, Theme};
@@ -16,6 +15,7 @@ use gpui::{
 
 use crate::changes::ChangesState;
 use crate::diff_view::DiffPlace;
+use crate::formatting::short_time;
 use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
@@ -64,6 +64,10 @@ pub enum Place {
 
 pub struct MainWindow {
     pub(crate) theme: Theme,
+    /// Windows' own appearance, light or dark.
+    pub(crate) system_appearance: espalier_theme::Appearance,
+    /// The Settings window, once it has opened.
+    pub(crate) settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
     pub(crate) runtime: Option<GitRuntime>,
     pub(crate) path: PathBuf,
     pub(crate) snapshot: Result<Rc<RepoSnapshot>, String>,
@@ -107,24 +111,32 @@ pub struct MainWindow {
     pub(crate) store: crate::store::Store,
 }
 
-gpui::actions!(espalier, [CloneRepository, CreateRepository, AddRepository]);
-
-/// The app's own shortcuts, as its Get Started list shows them.
-pub fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([
-        gpui::KeyBinding::new("ctrl-shift-o", CloneRepository, None),
-        gpui::KeyBinding::new("ctrl-n", CreateRepository, None),
-        gpui::KeyBinding::new("ctrl-o", AddRepository, None),
-    ]);
-}
-
 /// Where popovers under the location control start.
 pub(crate) fn popover_left() -> f32 {
     metrics::columns::SIDEBAR.ideal
 }
 
 impl MainWindow {
-    pub fn new(theme: Theme, runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let store = crate::store::Store::load();
+        let system_appearance = crate::preferences::appearance_of(window.appearance());
+        let theme = store.preferences.theme(system_appearance);
+        crate::formatting::set_current(store.preferences.formatting());
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.system_appearance = crate::preferences::appearance_of(window.appearance());
+            this.apply_preferences(cx);
+        })
+        .detach();
+        Self::register_commands(window, cx);
+        // Closing the window quits, Settings with it.
+        let this = cx.entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let quits = this.update(cx, |this, cx| this.may_quit(cx));
+            if quits {
+                cx.quit();
+            }
+            quits
+        });
         let changes = ChangesState::new(&theme, cx);
         // Coming back to the window picks up what changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
@@ -139,6 +151,8 @@ impl MainWindow {
         let missing_git = runtime.is_none();
         let mut this = Self {
             theme,
+            system_appearance,
+            settings_window: None,
             runtime,
             path: PathBuf::new(),
             snapshot: Err(String::new()),
@@ -166,7 +180,7 @@ impl MainWindow {
             sidebar_filter,
             history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
-            store: crate::store::Store::load(),
+            store,
         };
         if missing_git {
             this.notice = Some(crate::branches::Notice { message: "Espalier couldn't find its copy of Git.".into(), is_error: true });
@@ -262,9 +276,6 @@ impl Render for MainWindow {
 
         let root = root
             .id("main")
-            .on_action(cx.listener(|this, _: &CloneRepository, window, cx| this.open_clone_sheet(None, window, cx)))
-            .on_action(cx.listener(|this, _: &CreateRepository, window, cx| this.open_create_sheet(window, cx)))
-            .on_action(cx.listener(|this, _: &AddRepository, _, cx| this.add_repository(cx)))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths: Vec<PathBuf> = paths.paths().to_vec();
                 this.add_paths(&paths, cx);
@@ -315,7 +326,15 @@ impl Render for MainWindow {
         let menu = self.menu_layer(window, cx);
         root.relative()
             .child(self.toolbar(Some(&snapshot), cx))
-            .child(div().flex_1().min_h_0().flex().child(self.sidebar(&snapshot, cx)).child(content))
+            // Without the sidebar the cards keep the window's edge.
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .map(|row| if self.store.sidebar_hidden { row.pl(px(WINDOW_EDGE - AFTER_SIDEBAR)) } else { row.child(self.sidebar(&snapshot, cx)) })
+                    .child(content),
+            )
             .children(toast)
             .children(popover)
             .children(sheet)
@@ -377,7 +396,7 @@ impl MainWindow {
 
     fn text_width(&self, text: &str, size: f32, weight: u16, cx: &gpui::App) -> f32 {
         let fonts = self.theme.definition.fonts;
-        let font = gpui::Font { weight: gpui::FontWeight(weight as f32), ..gpui::font(fonts.text_family) };
+        let font = gpui::Font { weight: gpui::FontWeight(crate::style::drawn_weight(&self.theme, weight)), ..gpui::font(fonts.text_family) };
         let system = cx.text_system();
         let id = system.resolve_font(&font);
         let size = px(size * fonts.text_scale);
@@ -472,10 +491,31 @@ impl MainWindow {
                     .h_full()
                     .flex()
                     .items_center()
-                    .justify_end()
                     .pr(px(14.))
-                    .window_control_area(WindowControlArea::Drag)
-                    .child(icon(Icon::Sidebar, 17., t.col(t.definition.text3))),
+                    .child(
+                        div()
+                            .id("app-menu")
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.col(t.definition.hover)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                let entries = this.app_menu();
+                                this.open_menu(gpui::point(px(WINDOW_EDGE), px(metrics::toolbar::HEIGHT - 8.)), entries, cx);
+                            }))
+                            .child(icon(Icon::Menu, 17., t.col(t.definition.text2))),
+                    )
+                    .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
+                    .child(
+                        div()
+                            .id("toggle-sidebar")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleSidebar, window, cx)))
+                            .child(icon(Icon::Sidebar, 17., t.col(t.definition.text3))),
+                    ),
             );
 
         let t2 = self.theme;
@@ -724,7 +764,7 @@ impl MainWindow {
                             .child(match s.commits.len() {
                                 0 => "No commits".to_string(),
                                 1 => "1 commit".to_string(),
-                                n => format!("{n}{} commits", if s.is_complete { "" } else { "+" }),
+                                n => format!("{}{} commits", crate::formatting::count(n), if s.is_complete { "" } else { "+" }),
                             }),
                     ),
             );
@@ -941,56 +981,6 @@ fn visible_capsules(widths: &[f32], room: f32, overflow_width: impl Fn(usize) ->
         shown += 1;
     }
     shown
-}
-
-// MARK: - Times
-
-fn now_seconds() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
-}
-
-/// A month and day from Unix seconds (UTC).
-fn month_day(seconds: i64) -> (usize, i64) {
-    // Howard Hinnant's civil-from-days.
-    let z = seconds.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    (month as usize, day)
-}
-
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-
-/// History's time column: "2h" today, then "Nov 23".
-pub(crate) fn short_time(seconds: i64) -> String {
-    let elapsed = now_seconds() - seconds;
-    match elapsed {
-        e if e < 60 => "now".into(),
-        e if e < 3600 => format!("{}m", e / 60),
-        e if e < 86_400 => format!("{}h", e / 3600),
-        _ => {
-            let (m, d) = month_day(seconds);
-            format!("{} {d}", MONTHS[m - 1])
-        }
-    }
-}
-
-/// "2 hours ago", as the commit header says it.
-pub(crate) fn relative_time(seconds: i64) -> String {
-    let elapsed = (now_seconds() - seconds).max(0);
-    let (n, unit) = match elapsed {
-        e if e < 60 => return "just now".into(),
-        e if e < 3600 => (e / 60, "minute"),
-        e if e < 86_400 => (e / 3600, "hour"),
-        e if e < 30 * 86_400 => (e / 86_400, "day"),
-        e if e < 365 * 86_400 => (e / (30 * 86_400), "month"),
-        e => (e / (365 * 86_400), "year"),
-    };
-    format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]

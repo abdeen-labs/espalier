@@ -17,7 +17,7 @@ use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString};
 
 use crate::branches::Notice;
-use crate::detail::{tint, DIFF_CODE_SIZE, DIFF_LINE_HEIGHT};
+use crate::detail::{tint, code_size, line_height};
 use crate::diff_view::{NUMBER_PADDING, NUMBER_SCALE};
 use crate::icons::{icon, Icon};
 use crate::menu::{MenuAction, MenuEntry};
@@ -231,13 +231,12 @@ impl MainWindow {
         if pushed {
             message.push_str(" You'll need to force push afterward.");
         }
-        self.sheet = Some(crate::branches::Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: format!("Rebase {current}?"),
             message,
             button: "Rebase".into(),
             action: crate::discarding::Confirmed::Rebase { onto: reference, name: onto },
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn start_rebase(&mut self, target: String, onto: String, cx: &mut Context<Self>) {
@@ -547,7 +546,7 @@ impl MainWindow {
         let rows = Rc::new(block_rows(&text, &names));
         let count = rows.len();
         let digits = rows.iter().filter_map(|r| if let BlockRow::Line { number, .. } = r { Some(*number) } else { None }).max().unwrap_or(0);
-        let number_width = digits.to_string().len().max(2) as f32 * DIFF_CODE_SIZE * NUMBER_SCALE * 0.62 + NUMBER_PADDING * 2.0;
+        let number_width = digits.to_string().len().max(2) as f32 * code_size(&self.theme) * NUMBER_SCALE * 0.62 + NUMBER_PADDING * 2.0;
         let path = file_path.to_string();
         let list = uniform_list(
             "conflict-blocks",
@@ -564,7 +563,7 @@ impl MainWindow {
                                 None => d.text3,
                             };
                             let mut header = div()
-                                .h(px(DIFF_LINE_HEIGHT))
+                                .h(px(line_height(&t)))
                                 .w_full()
                                 .flex()
                                 .items_center()
@@ -610,14 +609,14 @@ impl MainWindow {
                         }
                         BlockRow::Line { number, text, side } => {
                             let band = side.map(|s| tint(&t, if s == Side::Ours { ours } else { theirs }, (0.08, 0.1)));
-                            mono(div(), &t, DIFF_CODE_SIZE, 400)
-                                .h(px(DIFF_LINE_HEIGHT))
+                            mono(div(), &t, code_size(&t), 400)
+                                .h(px(line_height(&t)))
                                 .w_full()
                                 .flex()
                                 .items_center()
                                 .when_some(band, |row, band| row.bg(band))
                                 .child(
-                                    mono(div(), &t, DIFF_CODE_SIZE * NUMBER_SCALE, 400)
+                                    mono(div(), &t, code_size(&t) * NUMBER_SCALE, 400)
                                         .w(px(number_width))
                                         .flex_shrink_0()
                                         .flex()

@@ -342,8 +342,7 @@ impl MainWindow {
             _ => ("Delete Worktree?", format!("Are you sure you want to delete the worktree {name}?"), "Delete"),
         };
         let action = Confirmed::RemoveWorktree { path, force: false, is_missing, for_branch };
-        self.sheet = Some(Sheet::Confirm { title: title.into(), message, button: button.into(), action });
-        cx.notify();
+        self.ask(crate::branches::Question { title: title.into(), message, button: button.into(), action }, cx);
     }
 
     pub(crate) fn remove_worktree_now(&mut self, path: PathBuf, force: bool, is_missing: bool, for_branch: Option<String>, cx: &mut Context<Self>) {
@@ -394,7 +393,7 @@ impl MainWindow {
     /// The Worktrees group: shown with more than one, or when asked for.
     pub(crate) fn worktrees_group(&self, filter: &str, revealed: bool, cx: &mut Context<Self>) -> Option<Div> {
         let all = self.worktrees();
-        if all.len() < 2 && !revealed {
+        if all.len() < 2 && !revealed && !(self.store.preferences.always_shows_worktrees && !all.is_empty()) {
             return None;
         }
         let t = self.theme;
@@ -495,13 +494,12 @@ impl MainWindow {
         }
         self.popover = None;
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Remove Repository?".into(),
             message: format!("Remove “{name}” from Espalier?"),
             button: "Remove".into(),
             action: Confirmed::RemoveRepository(path),
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn show_worktrees(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -564,13 +562,12 @@ impl MainWindow {
 
     pub(crate) fn request_force_push(&mut self, cx: &mut Context<Self>) {
         let Some(upstream) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_upstream_branch.clone()) else { return };
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Force Push?".into(),
             message: format!("Force pushing rewrites the history of {upstream}. Anyone working on this branch will need to reset their local branch to match it."),
             button: "Force Push".into(),
             action: Confirmed::ForcePush,
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn force_push_now(&mut self, cx: &mut Context<Self>) {

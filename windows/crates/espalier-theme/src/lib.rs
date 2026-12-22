@@ -4,10 +4,14 @@
 //! the metrics in `Metrics.swift`. `docs/DESIGN.md` is the look.
 
 pub mod branch_colors;
+mod looks;
+pub mod oklch;
 pub mod fonts;
 pub mod monogram;
 
 pub use branch_colors::{BranchColors, BranchTones, Tone, TrackPalette};
+
+pub use looks::{BackgroundTint, DesignPalette, DesignTheme, Look};
 
 /// An sRGB color with straight alpha.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -144,6 +148,8 @@ pub struct Fonts {
     pub text_family: &'static str,
     /// Sizes are scaled so the face reads at about the system font's size.
     pub text_scale: f32,
+    /// The weight Regular is drawn at.
+    pub text_regular: Weight,
     pub code_family: &'static str,
     pub code_scale: f32,
 }
@@ -158,6 +164,7 @@ pub struct GraphStyle {
 /// Every color, size, and face a theme sets (`ThemeDefinition`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ThemeDefinition {
+    pub design: DesignTheme,
     pub palette: Palette,
     /// The panes' cards.
     pub background: Dynamic,
@@ -179,6 +186,8 @@ pub struct ThemeDefinition {
     pub text: Dynamic,
     pub text2: Dynamic,
     pub text3: Dynamic,
+    /// Links' text.
+    pub link: Dynamic,
     /// The accent's faint and mid washes, light and dark alphas.
     pub accent_faint_alpha: (f32, f32),
     pub accent_mid_alpha: (f32, f32),
@@ -191,6 +200,8 @@ pub struct ThemeDefinition {
     pub renamed_near_accent: Dynamic,
     pub conflict_ours: Dynamic,
     pub conflict_theirs: Dynamic,
+    /// The destructive button's fill, then the one beside a red accent.
+    pub destructive: [Dynamic; 2],
     /// How much stronger added and deleted lines' bands are, light and dark.
     pub diff_line_strength: (f32, f32),
     pub syntax: Syntax,
@@ -200,6 +211,8 @@ pub struct ThemeDefinition {
     pub branch_tones: &'static [BranchTones],
     pub sidebar_selection: Dynamic,
     pub sidebar_selection_text: Dynamic,
+    /// The selected row's symbol.
+    pub sidebar_selection_icon: Dynamic,
     pub sidebar_selection_is_bold: bool,
     pub section_label_size: f32,
     pub section_label_weight: Weight,
@@ -264,6 +277,7 @@ impl ThemeDefinition {
     pub const fn default_theme(palette: Palette) -> Self {
         use orchard::*;
         Self {
+            design: DesignTheme::Default,
             palette,
             background: Dynamic::fixed(0xFFFBF3, 0x2A231D),
             sidebar: Dynamic::fixed(0xF2EADB, 0x1D1814),
@@ -283,6 +297,7 @@ impl ThemeDefinition {
             text: Dynamic::fixed(0x2B2119, 0xF6ECDF),
             text2: Dynamic::fixed(0x7A6858, 0xBCAA97),
             text3: Dynamic::fixed(0xAA9784, 0x806F60),
+            link: palette.ink,
             accent_faint_alpha: (0.06, 0.10),
             accent_mid_alpha: (0.18, 0.26),
             text_selection_alpha: (0.18, 0.28),
@@ -294,6 +309,7 @@ impl ThemeDefinition {
             renamed_near_accent: PLUM,
             conflict_ours: TEAL,
             conflict_theirs: APRICOT,
+            destructive: looks::DESTRUCTIVE,
             diff_line_strength: (1.35, 1.1),
             syntax: Syntax {
                 keyword: PLUM,
@@ -311,6 +327,7 @@ impl ThemeDefinition {
             ],
             sidebar_selection: BUTTER,
             sidebar_selection_text: Dynamic::fixed(0x2B2119, 0xFFF2DA),
+            sidebar_selection_icon: palette.accent,
             sidebar_selection_is_bold: true,
             section_label_size: 12.0,
             section_label_weight: 700,
@@ -329,6 +346,7 @@ impl ThemeDefinition {
                 // Allo, as DirectWrite names its weights (fonts.rs).
                 text_family: fonts::ALLO_FAMILY_ON_WINDOWS,
                 text_scale: 1.02,
+                text_regular: 400,
                 code_family: "Maple Mono NL",
                 code_scale: 1.04,
             },
@@ -341,11 +359,13 @@ impl ThemeDefinition {
 pub struct Theme {
     pub definition: ThemeDefinition,
     pub appearance: Appearance,
+    /// The diff's code size, as a share of its own.
+    pub code_zoom: f32,
 }
 
 impl Theme {
     pub const fn new(definition: ThemeDefinition, appearance: Appearance) -> Self {
-        Self { definition, appearance }
+        Self { definition, appearance, code_zoom: 1. }
     }
 
     /// Default in Blueberry, the look a new install opens in.

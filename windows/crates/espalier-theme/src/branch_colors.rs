@@ -6,7 +6,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::{Color, Dynamic, ThemeDefinition, Tones};
+use crate::oklch::{chroma, hue, hue_distance};
+use crate::{Dynamic, ThemeDefinition, Tones};
 
 /// A branch hue (`TrackPalette.Tone`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,44 +47,6 @@ const TRUNK_CLEARANCE: f64 = 50.0;
 /// An accent with less chroma than this has no hue.
 const MINIMUM_ACCENT_CHROMA: f64 = 0.03;
 
-/// OKLab coordinates of an sRGB color (`OKLCH`).
-fn oklab(c: Color) -> (f64, f64, f64) {
-    fn linear(v: f32) -> f64 {
-        let v = v as f64;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    }
-    let (r, g, b) = (linear(c.r), linear(c.g), linear(c.b));
-    let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
-    let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
-    let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
-    (
-        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
-        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
-        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
-    )
-}
-
-/// The OKLCH hue of an sRGB color, in degrees.
-pub(crate) fn hue_of(c: Color) -> f64 {
-    hue(c)
-}
-
-fn hue(c: Color) -> f64 {
-    let (_, a, b) = oklab(c);
-    let degrees = b.atan2(a).to_degrees();
-    if degrees < 0.0 { degrees + 360.0 } else { degrees }
-}
-
-fn chroma(c: Color) -> f64 {
-    let (_, a, b) = oklab(c);
-    (a * a + b * b).sqrt()
-}
-
-fn hue_distance(first: f64, second: f64) -> f64 {
-    let difference = (first - second).abs() % 360.0;
-    difference.min(360.0 - difference)
-}
-
 /// The accent's hue in its light shade, or None for a gray accent.
 fn accent_hue(accent: Dynamic) -> Option<f64> {
     (chroma(accent.light) >= MINIMUM_ACCENT_CHROMA).then(|| hue(accent.light))
@@ -101,6 +64,14 @@ fn index_apart(accent: Dynamic, candidates: &[Dynamic], clearance: f64) -> usize
 }
 
 impl ThemeDefinition {
+    /// The renamed and destructive colors that stand apart from the accent.
+    pub(crate) fn apart_from_accent(mut self) -> Self {
+        let renamed = [self.renamed, self.renamed_near_accent];
+        self.renamed = renamed[index_apart(self.palette.accent, &renamed, NEAR_ACCENT_HUE)];
+        self.destructive[0] = self.destructive[index_apart(self.palette.accent, &self.destructive, NEAR_ACCENT_HUE)];
+        self
+    }
+
     /// The trunk's color: of the theme's trunks, the first apart from the
     /// accent.
     pub fn trunk(&self) -> Dynamic {

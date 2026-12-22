@@ -4,3 +4,6 @@ description = "Espalier's design tokens: the themes' colors, metrics, and type, 
 edition.workspace = true
 license.workspace = true
 version.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,1114 @@
+// The Settings window (SettingsView.swift, SettingsComponents.swift and the
+// panes): a sidebar of panes, each a page of titled cards whose rows have a
+// control at the end. Changes apply at once, and invalid values are never
+// written.
+
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use espalier_git::{config_lock_file, global_config_path, global_settings, is_valid_author_name, sanitized_ref_name, set_global_value};
+use espalier_git::{ExecOptions, GitError, GlobalSettings};
+use espalier_theme::{metrics, text_style, BackgroundTint, Color, DesignPalette, DesignTheme, Dynamic, Look, Theme};
+use gpui::{
+    deferred, div, linear_color_stop, linear_gradient, prelude::*, px, size, AnyElement, App, Bounds, Context, Div, Entity, Focusable, MouseButton, Pixels,
+    Point, SharedString, Stateful, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions,
+};
+
+use crate::formatting::{self, NumberFormat, DATE_FORMATS, TIME_FORMATS};
+use crate::icons::{icon, Icon};
+use crate::preferences::{AppAppearance, ChangesStrategy, Confirmations, Preferences};
+use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
+use crate::text_field::{FieldEvent, FieldLook, TextField};
+use crate::views::MainWindow;
+
+const HEIGHT: f32 = 680.;
+const HEADER_HEIGHT: f32 = 52.;
+const ROW_HEIGHT: f32 = 45.;
+const ROW_PADDING: f32 = 9.;
+const ROW_SPACING: f32 = 16.;
+const CONTROL_WIDTH: f32 = 200.;
+const TAB_SIZES: [usize; 9] = [1, 2, 3, 4, 5, 6, 8, 10, 12];
+const SWATCH: f32 = 20.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    Git,
+    Integrations,
+    Appearance,
+    Prompts,
+}
+
+impl Pane {
+    const ALL: [Self; 4] = [Self::Git, Self::Integrations, Self::Appearance, Self::Prompts];
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Git => "Git",
+            Self::Integrations => "Integrations",
+            Self::Appearance => "Appearance",
+            Self::Prompts => "Prompts",
+        }
+    }
+
+    fn symbol(self) -> Icon {
+        match self {
+            Self::Git => Icon::Branch,
+            Self::Integrations => Icon::Integrations,
+            Self::Appearance => Icon::Appearance,
+            Self::Prompts => Icon::Prompts,
+        }
+    }
+
+    fn color(self) -> Dynamic {
+        match self {
+            Self::Git => Dynamic::fixed(0xF0862A, 0xD9741A),
+            Self::Integrations => Dynamic::fixed(0xE0A21B, 0xC48A10),
+            Self::Appearance => Dynamic::fixed(0xD34B8E, 0xBA3D7C),
+            Self::Prompts => Dynamic::fixed(0x1C9C9A, 0x178685),
+        }
+    }
+}
+
+type Choose = Rc<dyn Fn(usize, &mut SettingsWindow, &mut Context<SettingsWindow>)>;
+
+/// An open pop-up's choices, over the window.
+struct PopUp {
+    position: Point<Pixels>,
+    titles: Vec<String>,
+    chosen: Option<usize>,
+    width: f32,
+    choose: Choose,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BranchChoice {
+    Main,
+    Master,
+    Other,
+}
+
+/// The Git pane's values: git's own, and what's typed.
+struct GitValues {
+    loaded: Result<GlobalSettings, String>,
+    branch: BranchChoice,
+    /// A lock file in the way, and the values to write once it's gone.
+    locked: Option<(PathBuf, Vec<(&'static str, String)>)>,
+    problem: Option<String>,
+}
+
+pub struct SettingsWindow {
+    main: Entity<MainWindow>,
+    pane: Pane,
+    popup: Option<PopUp>,
+    git: GitValues,
+    name: Entity<TextField>,
+    email: Entity<TextField>,
+    branch: Entity<TextField>,
+}
+
+impl MainWindow {
+    /// Opens Settings, at `pane` when it says, or brings it forward.
+    pub(crate) fn open_settings(&mut self, pane: Option<Pane>, cx: &mut Context<Self>) {
+        let main = cx.entity();
+        let existing = self.settings_window;
+        let is_test = cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some();
+        let width = if self.theme.definition.is_frost() { 720. } else { 760. };
+        // Test runs keep to the leftmost screen, as the main window does.
+        let displays = cx.displays();
+        let leftmost = displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x)));
+        let display_id = leftmost.filter(|_| is_test).map(|d| d.id());
+        cx.spawn(async move |this, cx| {
+            if let Some(handle) = existing {
+                let shown = handle.update(cx, |settings: &mut SettingsWindow, window, cx| {
+                    settings.pane = pane.unwrap_or(settings.pane);
+                    if !is_test {
+                        window.activate_window();
+                    }
+                    cx.notify();
+                });
+                if shown.is_ok() {
+                    return;
+                }
+            }
+            let options = cx.update(|cx| WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(display_id, size(px(width), px(HEIGHT)), cx))),
+                display_id,
+                focus: !is_test,
+                is_resizable: false,
+                titlebar: Some(TitlebarOptions { title: Some("Settings".into()), appears_transparent: true, traffic_light_position: None }),
+                ..Default::default()
+            });
+            let opened = cx.open_window(options, move |window, cx| cx.new(|cx| SettingsWindow::new(main, pane.unwrap_or(Pane::Git), window, cx))).await;
+            if let Ok(handle) = opened {
+                let _ = this.update(cx, |this, _| this.settings_window = Some(handle));
+            }
+        })
+        .detach();
+    }
+}
+
+impl SettingsWindow {
+    fn new(main: Entity<MainWindow>, pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let look = FieldLook::body(&main.read(cx).theme);
+        cx.observe(&main, |this, main, cx| {
+            let look = FieldLook::body(&main.read(cx).theme);
+            for field in [&this.name, &this.email, &this.branch] {
+                field.update(cx, |f, cx| f.set_look(look.clone(), cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        let fields = ["Your Name", "name@example.com", "Branch name"].map(|placeholder| {
+            let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
+            // Written on Enter, and on leaving the field.
+            cx.subscribe(&field, |this: &mut Self, field, event: &FieldEvent, cx| match event {
+                FieldEvent::Next | FieldEvent::Submit => this.commit_field(&field, cx),
+                FieldEvent::Changed => cx.notify(),
+            })
+            .detach();
+            let handle = field.read(cx).focus_handle(cx);
+            let left = field.clone();
+            cx.on_blur(&handle, window, move |this, _, cx| this.commit_field(&left, cx)).detach();
+            field
+        });
+        let [name, email, branch] = fields;
+        // Closing the window leaves its field too.
+        window.on_window_should_close(cx, {
+            let this = cx.entity();
+            move |_, cx| {
+                this.update(cx, |this, cx| {
+                    for field in [this.name.clone(), this.email.clone(), this.branch.clone()] {
+                        this.commit_field(&field, cx);
+                    }
+                });
+                true
+            }
+        });
+        let mut this = Self {
+            main,
+            pane,
+            popup: None,
+            git: GitValues { loaded: Err(String::new()), branch: BranchChoice::Main, locked: None, problem: None },
+            name,
+            email,
+            branch,
+        };
+        this.load_git(cx);
+        this
+    }
+
+    fn theme(&self, cx: &App) -> Theme {
+        self.main.read(cx).theme
+    }
+
+    fn preferences(&self, cx: &App) -> Preferences {
+        self.main.read(cx).store.preferences.clone()
+    }
+
+    fn change(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+        self.main.update(cx, |main, cx| main.change_preferences(change, cx));
+    }
+
+    // MARK: Git's configuration
+
+    fn load_git(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.main.read(cx).runtime.clone() else {
+            self.git.loaded = Err("Git isn't installed with Espalier.".into());
+            return;
+        };
+        self.git.loaded = global_settings(&runtime, &home(), &ExecOptions::default()).map_err(|e| e.to_string());
+        if let Ok(settings) = self.git.loaded.clone() {
+            self.name.update(cx, |f, cx| f.set_text(settings.name.as_deref().unwrap_or_default(), cx));
+            self.email.update(cx, |f, cx| f.set_text(settings.email.as_deref().unwrap_or_default(), cx));
+            let (choice, other) = match settings.default_branch.as_str() {
+                "main" => (BranchChoice::Main, ""),
+                "master" => (BranchChoice::Master, ""),
+                other => (BranchChoice::Other, other),
+            };
+            self.git.branch = choice;
+            self.branch.update(cx, |f, cx| f.set_text(other, cx));
+        }
+    }
+
+    /// Writes a field's value when it's valid and differs from git's. An
+    /// empty name or email goes back to git's.
+    fn commit_field(&mut self, field: &Entity<TextField>, cx: &mut Context<Self>) {
+        let Ok(settings) = self.git.loaded.clone() else { return };
+        let typed = field.read(cx).text().to_string();
+        if *field == self.name {
+            let current = settings.name.unwrap_or_default();
+            if typed.trim().is_empty() {
+                field.update(cx, |f, cx| f.set_text(&current, cx));
+            } else if is_valid_author_name(&typed) && typed != current {
+                self.write_git("user.name", typed, cx);
+            }
+        } else if *field == self.email {
+            let current = settings.email.unwrap_or_default();
+            let trimmed = typed.trim().to_string();
+            if trimmed.is_empty() {
+                field.update(cx, |f, cx| f.set_text(&current, cx));
+                return;
+            }
+            if trimmed != typed {
+                field.update(cx, |f, cx| f.set_text(&trimmed, cx));
+            }
+            if trimmed != current {
+                self.write_git("user.email", trimmed, cx);
+            }
+        } else if self.git.branch == BranchChoice::Other {
+            let name = sanitized_ref_name(&typed);
+            if name.is_empty() {
+                return;
+            }
+            if name != typed {
+                field.update(cx, |f, cx| f.set_text(&name, cx));
+            }
+            if name != settings.default_branch {
+                self.write_git("init.defaultBranch", name, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn write_git(&mut self, key: &'static str, value: String, cx: &mut Context<Self>) {
+        let Some(runtime) = self.main.read(cx).runtime.clone() else { return };
+        self.git.problem = None;
+        match set_global_value(&runtime, &home(), key, &value, &ExecOptions::default()) {
+            Ok(()) => {
+                if let Ok(settings) = &mut self.git.loaded {
+                    match key {
+                        "user.name" => settings.name = Some(value),
+                        "user.email" => settings.email = Some(value),
+                        _ => settings.default_branch = value,
+                    }
+                }
+            }
+            Err(error) => match config_lock_file(&error) {
+                Some(path) => {
+                    let mut waiting = self.git.locked.take().map(|(_, waiting)| waiting).unwrap_or_default();
+                    waiting.retain(|(k, _)| *k != key);
+                    waiting.push((key, value));
+                    self.git.locked = Some((path, waiting));
+                }
+                None => self.git.problem = Some(failure(&error)),
+            },
+        }
+        cx.notify();
+    }
+
+    fn delete_lock_file(&mut self, cx: &mut Context<Self>) {
+        let Some((path, waiting)) = self.git.locked.take() else { return };
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                self.git.problem = Some(format!("Couldn't delete the lock file: {error}"));
+                self.git.locked = Some((path, waiting));
+            }
+            _ => {
+                for (key, value) in waiting {
+                    self.write_git(key, value, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_global_config(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.main.read(cx).runtime.clone() else { return };
+        match global_config_path(&runtime, &home(), &ExecOptions::default()) {
+            // Its name has no extension for Windows to open it by.
+            Ok(path) => {
+                if let Err(error) = std::process::Command::new("notepad.exe").arg(path).spawn() {
+                    self.git.problem = Some(format!("Couldn't open the file: {error}"));
+                }
+            }
+            Err(error) => self.git.problem = Some(failure(&error)),
+        }
+        cx.notify();
+    }
+
+    // MARK: Rows
+
+    fn page(&self, t: &Theme, sections: Vec<Div>) -> Stateful<Div> {
+        let is_cards = !t.definition.is_frost();
+        let mut page = div()
+            .id("settings-page")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(if is_cards { 24. } else { 20. }))
+            .pt(px(6.))
+            .pb(px(if is_cards { 24. } else { 20. }))
+            .flex()
+            .flex_col()
+            .when(is_cards, |p| p.gap(px(22.)));
+        for (ix, section) in sections.into_iter().enumerate() {
+            let section = section.flex_shrink_0();
+            page = page.child(if !is_cards && ix > 0 { section.border_t_1().border_color(t.col(t.definition.line)) } else { section });
+        }
+        page
+    }
+
+    fn section(&self, t: &Theme, title: Option<&str>, rows: Vec<Div>) -> Div {
+        let d = &t.definition;
+        let is_cards = !d.is_frost();
+        let mut list = div().flex().flex_col();
+        for (ix, row) in rows.into_iter().enumerate() {
+            list = list.child(row.when(ix > 0, |r| r.border_t_1().border_color(t.col(d.line))));
+        }
+        let label = title.map(|title| {
+            let label = if is_cards {
+                sans(div(), t, text_style::BODY, 700).text_color(t.col(d.text2)).pl(px(4.)).pb(px(8.))
+            } else {
+                sans(div(), t, 11., 600).text_color(t.col(d.text3)).pt(px(18.)).pb(px(4.))
+            };
+            label.child(title.to_string())
+        });
+        let list = if is_cards {
+            list.px(px(16.)).py(px(4.)).bg(t.col(d.background)).rounded(px(d.radii.card)).shadow(card_shadow(t))
+        } else {
+            list
+        };
+        div().flex().flex_col().children(label).child(list)
+    }
+
+    fn row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement) -> Div {
+        self.tall_row(t, title, description, control, None)
+    }
+
+    /// A row with something under its control and text.
+    fn tall_row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement, footer: Option<AnyElement>) -> Div {
+        let d = &t.definition;
+        let text = div()
+            .flex_1()
+            .min_w_0()
+            .child(sans(div(), t, text_style::BODY, 500).child(title.to_string()))
+            .children(description.map(|text| sans(div(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(text.to_string())));
+        div()
+            .min_h(px(ROW_HEIGHT))
+            .py(px(ROW_PADDING))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .gap(px(6.))
+            .child(div().flex().items_center().gap(px(ROW_SPACING)).child(text).child(div().flex_shrink_0().child(control)))
+            .children(footer)
+    }
+
+    fn toggle_row(
+        &self,
+        t: &Theme,
+        title: &'static str,
+        description: Option<&str>,
+        is_on: bool,
+        set: impl Fn(&mut Preferences, bool) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let d = &t.definition;
+        let switch = div()
+            .id(title)
+            .w(px(32.))
+            .h(px(19.))
+            .p(px(2.))
+            .flex()
+            .when(is_on, |s| s.justify_end())
+            .rounded_full()
+            .cursor_pointer()
+            .bg(t.col(if is_on { d.palette.accent } else { d.line2 }))
+            .on_click(cx.listener(move |this, _, _, cx| this.change(|p| set(p, !is_on), cx)))
+            .child(
+                div().size(px(15.)).rounded_full().bg(if is_on { t.col(d.palette.marks) } else { gpui::white() }).shadow(vec![gpui::BoxShadow {
+                    color: gpui::black().opacity(0.25),
+                    offset: gpui::point(px(0.), px(1.)),
+                    blur_radius: px(1.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }]),
+            );
+        self.row(t, title, description, switch)
+    }
+
+    fn segments<T: Copy + PartialEq + 'static>(
+        &self,
+        t: &Theme,
+        id: &'static str,
+        chosen: T,
+        choices: &[(&'static str, T)],
+        choose: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let d = &t.definition;
+        let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).rounded_full().bg(t.col(d.field));
+        for (label, value) in choices.iter().copied() {
+            let (is_chosen, choose) = (value == chosen, choose.clone());
+            control = control.child(
+                sans(div(), t, text_style::BODY, 600)
+                    .id(SharedString::from(format!("{id}-{label}")))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
+                    .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(t)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        choose(this, value, cx);
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
+        control
+    }
+
+    /// A pop-up's capsule: the choice, and the list it opens on a click.
+    #[allow(clippy::too_many_arguments)]
+    fn pop_up(&self, t: &Theme, id: &'static str, width: f32, titles: Vec<String>, chosen: Option<usize>, choose: Choose, cx: &mut Context<Self>) -> Stateful<Div> {
+        let d = &t.definition;
+        let title = chosen.and_then(|ix| titles.get(ix).cloned()).unwrap_or_default();
+        sans(div(), t, text_style::BODY, 500)
+            .id(id)
+            .w(px(width))
+            .h(px(metrics::control::REGULAR))
+            .pl(px(12.))
+            .pr(px(10.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .rounded_full()
+            .cursor_pointer()
+            .bg(t.col(d.field))
+            .hover(|s| s.bg(t.col(d.hover)))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), chosen, width, choose: choose.clone() });
+                cx.notify();
+            }))
+            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(icon(Icon::ChevronUpDown, 11., t.col(d.text2)))
+    }
+
+    fn popup_layer(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let popup = self.popup.as_ref()?;
+        let d = &t.definition;
+        let height = (popup.titles.len() as f32 * 26. + 12.).min(HEIGHT - 16.);
+        let viewport = window.viewport_size();
+        let left = popup.position.x.min(viewport.width - px(popup.width + 24.)).max(px(8.));
+        let top = popup.position.y.min(viewport.height - px(height + 8.)).max(px(8.));
+        let mut list = div()
+            .id("popup-list")
+            .absolute()
+            .left(left)
+            .top(top)
+            .w(px(popup.width))
+            .max_h(px(height))
+            .overflow_y_scroll()
+            .p(px(5.))
+            .rounded(px(d.radii.small + 3.))
+            .bg(t.col(d.background))
+            .border_1()
+            .border_color(t.col(d.line))
+            .shadow(card_shadow(t))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        for (ix, title) in popup.titles.iter().enumerate() {
+            let choose = popup.choose.clone();
+            list = list.child(
+                sans(div(), t, text_style::BODY, 400)
+                    .id(ix)
+                    .h(px(26.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .rounded(px(d.radii.small))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.col(d.selection)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.popup = None;
+                        choose(ix, this, cx);
+                        cx.notify();
+                    }))
+                    .child(div().w(px(12.)).flex_shrink_0().children((popup.chosen == Some(ix)).then(|| icon(Icon::Check, 12., t.col(d.palette.accent)))))
+                    .child(div().flex_1().min_w_0().truncate().child(title.clone())),
+            );
+        }
+        let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
+            this.popup = None;
+            cx.notify();
+        });
+        Some(deferred(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close).child(list)).into_any_element())
+    }
+
+    fn field(&self, t: &Theme, field: &Entity<TextField>, window: &Window, cx: &App) -> Div {
+        let d = &t.definition;
+        let is_focused = field.read(cx).focus_handle(cx).is_focused(window);
+        div()
+            .w(px(CONTROL_WIDTH))
+            .h(px(metrics::control::REGULAR))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .bg(t.col(d.field))
+            .when(is_focused, |f| {
+                f.shadow(vec![gpui::BoxShadow {
+                    color: hsla(t.accent().with_alpha(0.55)),
+                    offset: gpui::point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: false,
+                }])
+            })
+            .child(div().flex_1().min_w_0().child(field.clone()))
+    }
+
+    fn message(&self, t: &Theme, is_error: bool, text: String) -> AnyElement {
+        let d = &t.definition;
+        let (glyph, color) = if is_error { (Icon::StatusInvalid, d.destructive[1]) } else { (Icon::StatusWarning, d.modified) };
+        div()
+            .flex()
+            .gap(px(6.))
+            .child(div().pt(px(1.)).flex_shrink_0().child(icon(glyph, 13., t.col(color))))
+            .child(sans(div().flex_1().min_w_0(), t, 12., 400).text_color(t.col(d.text2)).child(text))
+            .into_any_element()
+    }
+
+    fn button(&self, t: &Theme, id: &'static str, label: &'static str) -> Stateful<Div> {
+        let d = &t.definition;
+        sans(div(), t, 12., d.quiet_button_weight)
+            .id(id)
+            .h(px(metrics::control::SMALL))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .cursor_pointer()
+            .bg(t.col(d.field))
+            .hover(|s| s.bg(t.col(d.hover)))
+            .child(label)
+    }
+
+    // MARK: Panes
+
+    fn git_pane(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut sections = Vec::new();
+        if let Some((path, _)) = &self.git.locked {
+            let message = format!(
+                "Couldn't update your Git configuration because a lock file already exists at {}.\n\nAnother tool may be changing the configuration, or a Git process may have quit without removing the lock file. Delete the lock file and try again?",
+                path.display()
+            );
+            let button = self.button(t, "delete-lock", "Delete Lock File and Try Again").on_click(cx.listener(|this, _, _, cx| this.delete_lock_file(cx)));
+            sections.push(self.section(t, None, vec![self.message_row(t, false, message, Some(button))]));
+        }
+        if let Some(problem) = &self.git.problem {
+            sections.push(self.section(t, None, vec![self.message_row(t, true, problem.clone(), None)]));
+        }
+        let author = match &self.git.loaded {
+            Err(message) => {
+                let again = self.button(t, "load-again", "Try Again").on_click(cx.listener(|this, _, _, cx| {
+                    this.load_git(cx);
+                    cx.notify();
+                }));
+                vec![self.message_row(t, true, message.clone(), Some(again))]
+            }
+            Ok(_) => {
+                let invalid = !is_valid_author_name(self.name.read(cx).text());
+                let problem = invalid.then(|| self.message(t, true, "The name is made only of characters Git doesn't allow.".into()));
+                vec![
+                    self.tall_row(t, "Name", None, self.field(t, &self.name, window, cx), problem),
+                    self.row(t, "Email", Some("Used for your commits."), self.field(t, &self.email, window, cx)),
+                ]
+            }
+        };
+        sections.push(self.section(t, Some("Author"), author));
+
+        let choices = [("main", BranchChoice::Main), ("master", BranchChoice::Master), ("Other…", BranchChoice::Other)];
+        let segments = self.segments(
+            t,
+            "default-branch",
+            self.git.branch,
+            &choices,
+            |this, choice, cx| {
+                this.git.branch = choice;
+                let current = this.git.loaded.as_ref().map(|s| s.default_branch.clone()).unwrap_or_default();
+                let name = match choice {
+                    BranchChoice::Main => "main",
+                    BranchChoice::Master => "master",
+                    BranchChoice::Other => return,
+                };
+                if this.git.loaded.is_ok() && current != name {
+                    this.write_git("init.defaultBranch", name.into(), cx);
+                }
+            },
+            cx,
+        );
+        let mut branch = vec![self.row(t, "Name for new repositories", Some("GitHub uses main. Some tools still expect master."), segments)];
+        if self.git.branch == BranchChoice::Other {
+            let typed = self.branch.read(cx).text().to_string();
+            let name = sanitized_ref_name(&typed);
+            let note = (name != typed).then(|| {
+                let (is_error, text) = if name.is_empty() { (true, format!("{typed} is not a valid name.")) } else { (false, format!("Will be saved as {name}.")) };
+                self.message(t, is_error, text)
+            });
+            branch.push(self.tall_row(t, "Branch name", None, self.field(t, &self.branch, window, cx), note));
+        }
+        sections.push(self.section(t, Some("Default branch"), branch));
+        let edit = self.button(t, "edit-config", "Edit Global Git Config…").on_click(cx.listener(|this, _, _, cx| this.edit_global_config(cx)));
+        sections.push(self.section(t, Some("Global config"), vec![self.row(t, "These settings edit your global Git config file", None, edit)]));
+        sections
+    }
+
+    fn message_row(&self, t: &Theme, is_error: bool, message: String, button: Option<Stateful<Div>>) -> Div {
+        div()
+            .min_h(px(ROW_HEIGHT))
+            .py(px(ROW_PADDING))
+            .flex()
+            .items_center()
+            .gap(px(ROW_SPACING))
+            .child(div().flex_1().min_w_0().child(self.message(t, is_error, message)))
+            .children(button)
+    }
+
+    fn integrations_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        use crate::integrations::{editors, shells, Tool};
+        let p = self.preferences(cx);
+        // The one picked shows even when it's gone; Settings never changes it.
+        let titled = |tools: &[Tool], picked: &Option<String>| {
+            let mut titles: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+            let mut chosen = (!titles.is_empty()).then_some(0);
+            if let Some(name) = picked {
+                chosen = titles.iter().position(|t| t == name).or_else(|| {
+                    titles.push(format!("{name} (Not Installed)"));
+                    Some(titles.len() - 1)
+                });
+            }
+            (titles, chosen)
+        };
+        let (found, shells) = (editors(), shells());
+        let (titles, chosen) = titled(&found, &p.editor);
+        let mut editor = Vec::new();
+        if titles.is_empty() {
+            let d = &t.definition;
+            let install = sans(div(), t, 12., 500).id("install-editor").cursor_pointer().text_color(t.col(d.link)).child("Install Visual Studio Code?");
+            let install = install.on_click(cx.listener(|_, _, _, cx| cx.open_url("https://code.visualstudio.com")));
+            editor.push(
+                div()
+                    .min_h(px(ROW_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(sans(div(), t, 12., 400).text_color(t.col(d.text3)).child("No other editors found."))
+                    .child(install),
+            );
+        } else {
+            let choose: Choose = Rc::new(move |ix, this, cx| {
+                if let Some(name) = found.get(ix).map(|t| t.name) {
+                    this.change(|p| p.editor = Some(name.into()), cx);
+                }
+            });
+            let control = self.pop_up(t, "editor", CONTROL_WIDTH, titles, chosen, choose, cx);
+            editor.push(self.row(t, "Editor", Some("Used by Open in External Editor."), control));
+        }
+        let (titles, chosen) = titled(&shells, &p.shell);
+        let choose: Choose = Rc::new(move |ix, this, cx| {
+            if let Some(name) = shells.get(ix).map(|t| t.name) {
+                this.change(|p| p.shell = Some(name.into()), cx);
+            }
+        });
+        let control = self.pop_up(t, "shell", CONTROL_WIDTH, titles, chosen, choose, cx);
+        let shell = self.row(t, "Shell", Some("Used by Open in Terminal."), control);
+        vec![self.section(t, Some("External editor"), editor), self.section(t, Some("Terminal"), vec![shell])]
+    }
+
+    fn appearance_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = self.preferences(cx);
+        let look = p.look;
+        let system = crate::preferences::system_accent();
+        let mut themes = div().flex().gap(px(12.)).py(px(3.));
+        for theme in DesignTheme::ALL {
+            let preview = Theme::new(Look { theme, ..look }.definition(system), t.appearance);
+            themes = themes.child(self.theme_card(t, theme, look.theme == theme, &preview, cx));
+        }
+        let theme_row = self.tall_row(t, "Theme", None, div(), Some(themes.into_any_element()));
+
+        let palettes = DesignPalette::ALL.map(|palette| {
+            let fill = t.c(Look { palette, ..look }.definition(system).palette_swatch(palette));
+            self.swatch(t, format!("palette-{}", palette.title()), fill, palette == look.palette, move |p| p.look.palette = palette, cx)
+        });
+        let backgrounds = BackgroundTint::ALL.map(|background| {
+            let fill = Look { background, ..look }.definition(system).background_swatch();
+            self.swatch(t, format!("background-{}", background.title()), fill, background == look.background, move |p| p.look.background = background, cx)
+        });
+        let summary = if look.palette == DesignPalette::System { "Your accent color in Windows".to_string() } else { look.palette.summary() };
+        let appearances = [("System", AppAppearance::System), ("Light", AppAppearance::Light), ("Dark", AppAppearance::Dark)];
+        let colors = vec![
+            self.row(t, "Palette", Some(&summary), div().flex().gap(px(10.)).p(px(3.)).children(palettes)),
+            self.row(t, "Background", Some(look.background.title()), div().flex().gap(px(10.)).p(px(3.)).children(backgrounds)),
+            self.row(
+                t,
+                "Appearance",
+                None,
+                self.segments(t, "appearance", p.appearance, &appearances, |this, value, cx| this.change(|p| p.appearance = value, cx), cx),
+            ),
+        ];
+
+        let tab = self.main.read(cx).store.diff.tab_size;
+        let mut sizes = TAB_SIZES.to_vec();
+        if !sizes.contains(&tab) {
+            sizes.push(tab);
+            sizes.sort_unstable();
+        }
+        let titles = sizes.iter().map(|s| if *s == 4 { "4 (default)".to_string() } else { s.to_string() }).collect();
+        let chosen = sizes.iter().position(|s| *s == tab);
+        let choose_tab: Choose = Rc::new(move |ix, this, cx| {
+            let size = sizes[ix];
+            this.main.update(cx, |main, cx| main.change_diff_preferences(|d| d.tab_size = size, cx));
+        });
+        let code = vec![
+            self.row(t, "Text size", Some("View ▸ Bigger (Ctrl+=) and Smaller (Ctrl+−) change it too."), self.stepper(t, &p, cx)),
+            self.row(t, "Diff tab size", None, self.pop_up(t, "tab-size", CONTROL_WIDTH, titles, chosen, choose_tab, cx)),
+        ];
+
+        let shown = p.formatting();
+        let titled = |formats: &[&'static str]| formats.iter().map(|f| format!("{} ({f})", formatting::example(f))).collect::<Vec<_>>();
+        let dates = self.pop_up(
+            t,
+            "date-format",
+            290.,
+            titled(&DATE_FORMATS),
+            DATE_FORMATS.iter().position(|f| *f == shown.date),
+            Rc::new(|ix, this, cx| this.change(|p| p.date_format = Some(DATE_FORMATS[ix].into()), cx)),
+            cx,
+        );
+        let times = self.pop_up(
+            t,
+            "time-format",
+            220.,
+            titled(&TIME_FORMATS),
+            TIME_FORMATS.iter().position(|f| *f == shown.time),
+            Rc::new(|ix, this, cx| this.change(|p| p.time_format = Some(TIME_FORMATS[ix].into()), cx)),
+            cx,
+        );
+        let numbers = self.pop_up(
+            t,
+            "number-format",
+            CONTROL_WIDTH,
+            NumberFormat::ALL.map(NumberFormat::example).to_vec(),
+            NumberFormat::ALL.iter().position(|f| *f == shown.number),
+            Rc::new(|ix, this, cx| this.change(|p| p.number_format = Some(NumberFormat::ALL[ix]), cx)),
+            cx,
+        );
+        let formats = vec![
+            self.toggle_row(t, "Prefer absolute dates over relative", None, p.prefers_absolute_dates, |p, on| p.prefers_absolute_dates = on, cx),
+            self.row(t, "Date format", None, dates),
+            self.row(t, "Time format", None, times),
+            self.row(t, "Number format", None, numbers),
+        ];
+        let sidebar = vec![self.toggle_row(
+            t,
+            "Always show worktree list",
+            Some("Shows Worktrees in the sidebar even when a repository has just one."),
+            p.always_shows_worktrees,
+            |p, on| p.always_shows_worktrees = on,
+            cx,
+        )];
+        vec![
+            self.section(t, Some("Look"), vec![theme_row]),
+            self.section(t, Some("Colors"), colors),
+            self.section(t, Some("Code"), code),
+            self.section(t, Some("Dates and numbers"), formats),
+            self.section(t, Some("Sidebar"), sidebar),
+        ]
+    }
+
+    fn swatch(&self, t: &Theme, id: String, fill: Color, is_chosen: bool, choose: impl Fn(&mut Preferences) + 'static, cx: &mut Context<Self>) -> Stateful<Div> {
+        let d = &t.definition;
+        div()
+            .id(SharedString::from(id))
+            .size(px(SWATCH))
+            .rounded_full()
+            .bg(hsla(fill))
+            .border_1()
+            .border_color(t.col(d.line))
+            .cursor_pointer()
+            .when(is_chosen, |s| s.shadow(self.ring(t)))
+            .on_click(cx.listener(move |this, _, _, cx| this.change(&choose, cx)))
+    }
+
+    /// The chosen one's ring: the accent, a point off its edge.
+    fn ring(&self, t: &Theme) -> Vec<gpui::BoxShadow> {
+        let ring = |color, spread| gpui::BoxShadow { color, offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(spread), inset: false };
+        vec![ring(t.col(t.definition.palette.accent), 3.), ring(t.col(t.definition.background), 1.)]
+    }
+
+    /// A small preview of a theme with its name under it.
+    fn theme_card(&self, t: &Theme, theme: DesignTheme, is_chosen: bool, shown: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let d = &shown.definition;
+        let bar = |color: Dynamic, width: f32| div().w(px(width)).h(px(3.)).rounded_full().bg(shown.col(color).opacity(0.7));
+        let dot = |color: Dynamic| div().size(px(5.)).rounded_full().bg(shown.col(color));
+        let sidebar = div()
+            .w(px(38.))
+            .h_full()
+            .p(px(5.))
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .bg(shown.col(if d.is_frost() { d.backdrop } else { d.sidebar }))
+            .child(div().h(px(11.)).rounded(px(4.)).pl(px(5.)).flex().items_center().bg(shown.col(d.sidebar_selection)).child(bar(d.sidebar_selection_text, 14.)))
+            .child(div().pl(px(5.)).child(bar(d.text3, 18.)))
+            .child(div().pl(px(5.)).child(bar(d.text3, 12.)));
+        let content = div()
+            .flex_1()
+            .my(px(4.))
+            .mr(px(4.))
+            .p(px(6.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .rounded(px(if d.is_frost() { 4. } else { 5. }))
+            .bg(shown.col(d.background))
+            .when(d.is_frost(), |c| c.border_1().border_color(shown.col(d.line)))
+            .child(
+                div()
+                    .h(px(12.))
+                    .pl(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(px(4.))
+                    .bg(shown.col(d.selection))
+                    .child(dot(d.palette.accent))
+                    .child(bar(d.text2, 26.)),
+            )
+            .child(div().pl(px(5.)).flex().items_center().gap(px(4.)).child(dot(d.trunk())).child(bar(d.text3, 22.)))
+            .child(
+                div()
+                    .w(px(34.))
+                    .h(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(shown.col(d.palette.prominent))
+                    .child(bar(d.palette.prominent_text, 14.)),
+            );
+        div()
+            .id(theme.title())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(6.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.look.theme = theme, cx)))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(64.))
+                    .flex()
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .bg(shown.col(d.backdrop))
+                    .border_1()
+                    .border_color(t.col(t.definition.line))
+                    .when(is_chosen, |c| c.shadow(self.ring(t)))
+                    .child(sidebar)
+                    .child(content),
+            )
+            .child(
+                sans(div(), t, 12., if is_chosen { 600 } else { 400 })
+                    .text_color(t.col(if is_chosen { t.definition.text } else { t.definition.text2 }))
+                    .child(theme.title()),
+            )
+    }
+
+    fn stepper(&self, t: &Theme, p: &Preferences, cx: &mut Context<Self>) -> Div {
+        let d = &t.definition;
+        let half = |id: &'static str, glyph: Icon, next: Option<f32>, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .w(px(28.))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .when(next.is_none(), |h| h.opacity(0.4))
+                .when_some(next, |h, next| {
+                    h.cursor_pointer().hover(|s| s.bg(t.col(d.hover))).on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.code_size = next, cx)))
+                })
+                .child(icon(glyph, 10., t.col(d.text2)))
+        };
+        div()
+            .h(px(metrics::control::REGULAR))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .bg(t.col(d.field))
+            .child(half("smaller", Icon::Minimize, p.code_size_stepped(false), cx))
+            .child(mono(div().w(px(44.)).text_center(), t, 12., 500).child(format!("{:.0}%", p.code_size * 100.)))
+            .child(half("bigger", Icon::Plus, p.code_size_stepped(true), cx))
+    }
+
+    fn prompts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let p = self.preferences(cx);
+        type Flag = fn(&mut Confirmations) -> &mut bool;
+        let rows: [(&'static str, Flag); 8] = [
+            ("Removing repositories", |c| &mut c.remove_repository),
+            ("Discarding changes", |c| &mut c.discard),
+            ("Discarding a stash", |c| &mut c.discard_stash),
+            ("Checking out a commit", |c| &mut c.checkout_commit),
+            ("Force pushing", |c| &mut c.force_push),
+            ("Undoing a commit", |c| &mut c.undo_commit),
+            ("Removing worktrees", |c| &mut c.remove_worktree),
+            ("Quitting with an unfinished commit message", |c| &mut c.quit_with_message),
+        ];
+        let mut confirm = p.confirm;
+        let asks = rows.map(|(title, flag)| {
+            let is_on = *flag(&mut confirm);
+            self.toggle_row(t, title, None, is_on, move |p, on| *flag(&mut p.confirm) = on, cx)
+        });
+        let strategies = [
+            ("Ask me where my changes should go", ChangesStrategy::Ask),
+            ("Always bring my changes to the new branch", ChangesStrategy::Bring),
+            ("Always stash them on the current branch", ChangesStrategy::Stash),
+        ];
+        let d = t.definition;
+        let radios = strategies.map(|(title, strategy)| {
+            let is_chosen = p.changes_strategy == strategy;
+            let mark = div().size(px(18.)).flex_shrink_0().rounded_full().flex().items_center().justify_center();
+            let mark = if is_chosen {
+                mark.bg(t.col(d.palette.accent)).child(div().size(px(7.)).rounded_full().bg(t.col(d.palette.marks)))
+            } else {
+                mark.bg(t.col(d.background)).border(px(1.5)).border_color(t.col(d.line2))
+            };
+            div().child(
+                div()
+                    .id(title)
+                    .min_h(px(39.))
+                    .py(px(ROW_PADDING))
+                    .flex()
+                    .items_center()
+                    .gap(px(11.))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.changes_strategy = strategy, cx)))
+                    .child(mark)
+                    .child(sans(div(), t, text_style::BODY, if is_chosen { 600 } else { 500 }).child(title)),
+            )
+        });
+        let length = self.toggle_row(
+            t,
+            "Warn when a summary is long",
+            Some("Shows a hint while a commit's summary runs past 50 characters."),
+            p.warns_of_long_summaries,
+            |p, on| p.warns_of_long_summaries = on,
+            cx,
+        );
+        vec![
+            self.section(t, Some("Ask before"), asks.into()),
+            self.section(t, Some("Switching branches with changes"), radios.into()),
+            self.section(t, Some("Commit messages"), vec![length]),
+        ]
+    }
+
+    fn sidebar(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let d = &t.definition;
+        let is_tiled = !d.is_frost();
+        let mut list = div()
+            .w(px(if is_tiled { 200. } else { 180. }))
+            .h_full()
+            .flex_shrink_0()
+            .px(px(metrics::sidebar::ROW_INSET))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .bg(t.col(d.sidebar))
+            .when(!is_tiled, |s| s.border_r_1().border_color(t.col(d.line)))
+            .child(div().h(px(HEADER_HEIGHT + 2.)).flex_shrink_0().window_control_area(WindowControlArea::Drag));
+        for pane in Pane::ALL {
+            let is_selected = pane == self.pane;
+            let color = t.c(pane.color());
+            let tile = div()
+                .size(px(22.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(22. * 0.31))
+                .bg(linear_gradient(180., linear_color_stop(hsla(color.blended(0.18, Color::WHITE)), 0.), linear_color_stop(hsla(color), 1.)))
+                .child(icon(pane.symbol(), 22. * 0.53 + 1., gpui::white()));
+            let symbol = icon(pane.symbol(), 16., t.col(if is_selected { d.sidebar_selection_icon } else { d.text2 }));
+            list = list.child(
+                sans(div(), t, text_style::BODY, if is_selected { 600 } else { 500 })
+                    .id(pane.title())
+                    .h(px(if is_tiled { 34. } else { 30. }))
+                    .px(px(if is_tiled { 6. } else { 8. }))
+                    .flex()
+                    .items_center()
+                    .gap(px(if is_tiled { 10. } else { 8. }))
+                    .rounded(px(d.radii.row))
+                    .cursor_pointer()
+                    .when(is_selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
+                    .when(!is_selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pane = pane;
+                        cx.notify();
+                    }))
+                    .map(|r| if is_tiled { r.child(tile) } else { r.child(symbol) })
+                    .child(pane.title()),
+            );
+        }
+        list
+    }
+}
+
+impl Render for SettingsWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme(cx);
+        let d = t.definition;
+        let sections = match self.pane {
+            Pane::Git => self.git_pane(&t, window, cx),
+            Pane::Integrations => self.integrations_pane(&t, cx),
+            Pane::Appearance => self.appearance_pane(&t, cx),
+            Pane::Prompts => self.prompts_pane(&t, cx),
+        };
+        let is_cards = !d.is_frost();
+        let title = if is_cards { sans(div(), &t, text_style::TITLE, 700) } else { sans(div(), &t, text_style::HEADLINE, 600) };
+        let header = div()
+            .h(px(HEADER_HEIGHT))
+            .flex_shrink_0()
+            .pl(px(if is_cards { 24. } else { 20. }))
+            .flex()
+            .items_center()
+            .when(!is_cards, |h| h.border_b_1().border_color(t.col(d.line)))
+            .child(div().flex_1().h_full().flex().items_center().window_control_area(WindowControlArea::Drag).child(title.child(self.pane.title())))
+            .child(
+                div()
+                    .id("close-settings")
+                    .w(px(46.))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .window_control_area(WindowControlArea::Close)
+                    .hover(|s| s.bg(t.col(d.hover)))
+                    .child(icon(Icon::Close, 14., t.col(d.text2))),
+            );
+        let popup = self.popup_layer(&t, window, cx);
+        sans(div(), &t, text_style::BODY, 500)
+            .size_full()
+            .relative()
+            .flex()
+            .text_color(t.col(d.text))
+            .bg(t.col(if is_cards { d.backdrop } else { d.background }))
+            .child(self.sidebar(&t, cx))
+            .child(div().flex_1().min_w_0().flex().flex_col().child(header).child(self.page(&t, sections)))
+            .children(popup)
+    }
+}
+
+fn home() -> PathBuf {
+    std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
+fn failure(error: &GitError) -> String {
+    format!("Couldn't update your Git configuration. {}", crate::branches::describe_branch_error(error))
+}

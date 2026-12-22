@@ -42,7 +42,7 @@ pub fn hue(name: &str, email: &str) -> f64 {
 pub fn color(name: &str, email: &str) -> Dynamic {
     let h = hue(name, email);
     let pure = hsb_pure(h);
-    let oklch_hue = crate::branch_colors::hue_of(pure);
+    let oklch_hue = crate::oklch::hue(pure);
     Dynamic::new(oklch(0.64, 0.12, oklch_hue), oklch(0.52, 0.09, oklch_hue))
 }
 

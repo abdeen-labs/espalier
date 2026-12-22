@@ -11,7 +11,8 @@ use crate::diff_view::DiffPlace;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
 use crate::style::{card_shadow, mono, sans, ThemeExt};
-use crate::views::{relative_time, MainWindow};
+use crate::formatting::relative_time;
+use crate::views::MainWindow;
 
 /// Metrics.CommitDetail, for the card header.
 pub(crate) const CARD_PADDING: f32 = 16.0;
@@ -36,8 +37,17 @@ pub(crate) const COUNT_PILL_HEIGHT: f32 = 22.0;
 const COUNT_PILL_PADDING: f32 = 8.0;
 const COUNT_PILL_SPACING: f32 = 2.0;
 /// Diffs: code at 11.5 in lines 20 high (Metrics.Diff), and the gutter.
-pub(crate) const DIFF_CODE_SIZE: f32 = 11.5;
-pub(crate) const DIFF_LINE_HEIGHT: f32 = 20.0;
+const DIFF_CODE_SIZE: f32 = 11.5;
+const DIFF_LINE_HEIGHT: f32 = 20.0;
+
+/// The size of diffs' code, and its lines' height, at the size picked.
+pub(crate) fn code_size(t: &Theme) -> f32 {
+    DIFF_CODE_SIZE * t.code_zoom
+}
+
+pub(crate) fn line_height(t: &Theme) -> f32 {
+    (DIFF_LINE_HEIGHT * t.code_zoom).round()
+}
 
 /// The status tile's letter and color.
 pub(crate) fn status_look(t: &Theme, kind: AppFileStatusKind) -> (&'static str, Dynamic) {

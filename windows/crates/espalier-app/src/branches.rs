@@ -59,8 +59,17 @@ pub enum Sheet {
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
     CreateRepository(crate::home::CreateSheet),
+    KeyboardShortcuts,
     /// A question before something that can't be taken back.
     Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
+}
+
+/// A question before something that can't be taken back.
+pub struct Question {
+    pub title: String,
+    pub message: String,
+    pub button: String,
+    pub action: crate::discarding::Confirmed,
 }
 
 /// A message under the toolbar after something failed or needs a word.
@@ -100,8 +109,15 @@ impl MainWindow {
         }
         match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
             (Some(current), false) => {
-                self.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
-                cx.notify();
+                use crate::preferences::ChangesStrategy as Preferred;
+                match self.store.preferences.changes_strategy {
+                    Preferred::Ask => {
+                        self.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
+                        cx.notify();
+                    }
+                    Preferred::Bring => self.run_switch(target, ChangesStrategy::Bring, cx),
+                    Preferred::Stash => self.run_switch(target, ChangesStrategy::LeaveOnCurrent, cx),
+                }
             }
             _ => self.run_switch(target, ChangesStrategy::LeaveOnCurrent, cx),
         }
@@ -178,6 +194,40 @@ impl MainWindow {
         Some(name)
     }
 
+    /// Asks before `question`'s action, or does it at once where the
+    /// settings say it needn't ask.
+    pub(crate) fn ask(&mut self, question: Question, cx: &mut Context<Self>) {
+        let Question { title, message, button, action } = question;
+        if self.asks_before(&action) {
+            self.sheet = Some(Sheet::Confirm { title, message, button, action });
+            cx.notify();
+        } else {
+            self.run_confirmed(action, cx);
+        }
+    }
+
+    pub(crate) fn asks_before(&self, action: &crate::discarding::Confirmed) -> bool {
+        use crate::discarding::Confirmed;
+        let confirm = &self.store.preferences.confirm;
+        match action {
+            // Several files at once always ask.
+            Confirmed::DiscardFiles(files) => confirm.discard || files.len() > 1,
+            Confirmed::DiscardLines { .. } => confirm.discard,
+            Confirmed::DiscardStash { .. } => confirm.discard_stash,
+            // Undoing a merge always asks.
+            Confirmed::UndoCommit { sha } => {
+                confirm.undo_commit
+                    || self.snapshot.as_ref().is_ok_and(|s| s.commits.iter().any(|c| c.sha == *sha && c.parent_shas.len() > 1))
+            }
+            // Removing a missing one to check out its branch always asks.
+            Confirmed::RemoveWorktree { for_branch, .. } => confirm.remove_worktree || for_branch.is_some(),
+            Confirmed::RemoveRepository(_) => confirm.remove_repository,
+            Confirmed::ForcePush => confirm.force_push,
+            Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
+            _ => true,
+        }
+    }
+
     /// The sheet's default button.
     pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
         if !self.can_confirm_sheet(cx) {
@@ -188,6 +238,7 @@ impl MainWindow {
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
+            Some(Sheet::KeyboardShortcuts) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -532,6 +583,7 @@ impl MainWindow {
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
+            Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
             Sheet::Confirm { title, message, button, action } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
             }
@@ -582,7 +634,7 @@ impl MainWindow {
             Sheet::RenameBranch { name, old, upstream } => {
                 let warning = upstream.as_ref().map(|u| {
                     let text = format!("This branch tracks {u}. Renaming it won't change the branch's name on the remote.");
-                    self.icon_line(crate::icons::Icon::StatusWarning, espalier_theme::orchard::HONEY, self.theme.definition.text2, text)
+                    self.icon_line(crate::icons::Icon::StatusWarning, self.theme.definition.modified, self.theme.definition.text2, text)
                 });
                 let content = div().flex().flex_col().gap(px(SHEET_SPACING)).children(warning).child(self.branch_name_content(name, Some(old), cx));
                 ("Rename Branch".into(), None, SHEET_STANDARD_WIDTH, "Rename".into(), Some(content))
@@ -635,7 +687,7 @@ impl MainWindow {
             let (glyph, color) = if is_error {
                 (crate::icons::Icon::StatusInvalid, self.theme.definition.delete)
             } else {
-                (crate::icons::Icon::StatusWarning, espalier_theme::orchard::HONEY)
+                (crate::icons::Icon::StatusWarning, self.theme.definition.modified)
             };
             self.icon_line(glyph, color, color, text)
         }))
@@ -730,7 +782,9 @@ impl MainWindow {
     }
 
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.modal_card(title, message, width, content, Some("Cancel".into()), confirm, self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
+        // A sheet that only shows something has nothing to cancel.
+        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts))).then(|| "Cancel".into());
+        self.modal_card(title, message, width, content, cancel, confirm, self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
     }
 
     /// A modal card centred over a scrim: the title, the message, what's

@@ -34,6 +34,10 @@ pub struct Store {
     pub sidebar_expanded: std::collections::BTreeMap<String, bool>,
     #[serde(default)]
     pub history_scope: crate::repo::HistoryScope,
+    #[serde(default)]
+    pub sidebar_hidden: bool,
+    #[serde(default)]
+    pub preferences: crate::preferences::Preferences,
     /// How diffs show.
     #[serde(default)]
     pub diff: crate::diff_view::DiffPreferences,

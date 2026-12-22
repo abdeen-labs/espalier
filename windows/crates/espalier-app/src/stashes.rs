@@ -10,7 +10,7 @@ use espalier_git::{apply_stash, create_stash_entry, drop_stash, get_changed_file
 use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div};
 
-use crate::branches::{describe_branch_error, Notice, Sheet};
+use crate::branches::{describe_branch_error, Notice};
 use crate::changes::{tinted_pill, ROW_HEIGHT, ROW_INSET, ROW_PADDING};
 use crate::detail::{split_path, HEADER_HEIGHT, HEADER_PADDING, TILE_SIZE};
 use crate::discarding::Confirmed;
@@ -152,13 +152,12 @@ impl MainWindow {
         if self.busy.is_some() {
             return;
         }
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Discard Stash?".into(),
             message: "Are you sure you want to discard these stashed changes?".into(),
             button: "Discard".into(),
             action: Confirmed::DiscardStash { sha },
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn discard_stash_now(&mut self, sha: String, cx: &mut Context<Self>) {

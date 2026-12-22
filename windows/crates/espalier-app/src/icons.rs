@@ -116,6 +116,13 @@ icons! {
     NoNewline => "ban", "nosign";
     Ellipsis => "ellipsis", "ellipsis";
     Pencil => "pencil", "pencil";
+    Hint => "lightbulb", "lightbulb";
+    Menu => "menu", "line.3.horizontal";
+    Settings => "settings", "gearshape";
+    Appearance => "paintbrush", "paintbrush.fill";
+    Prompts => "message-square-text", "text.bubble.fill";
+    Integrations => "hammer", "hammer.fill";
+    Terminal => "terminal", "terminal";
     // Windows' caption buttons.
     Minimize => "minus", "minus";
     Maximize => "square", "square";

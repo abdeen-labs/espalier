@@ -168,7 +168,7 @@ impl MainWindow {
         let has_changes = !s.status.files.is_empty();
         let resetting = s.status.current_branch.as_ref().map(|b| format!("Resetting {b} to this commit")).unwrap_or_else(|| "Resetting to this commit".into());
         let what = format!("{resetting} undoes the commits after it. Their changes stay in Changes.");
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Reset to Commit?".into(),
             message: if has_changes {
                 format!("{what}\n\nYou have uncommitted changes, and resetting to an earlier commit might lose some of them.")
@@ -177,8 +177,7 @@ impl MainWindow {
             },
             button: if has_changes { "Reset Anyway" } else { "Reset" }.into(),
             action: Confirmed::ResetTo { sha },
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn reset_now(&mut self, sha: String, cx: &mut Context<Self>) {
@@ -189,6 +188,18 @@ impl MainWindow {
             cx,
             move |rt, path, opts| reset_to(rt, path, &sha, opts),
             move |this, result| this.report_operation(result.map(|_| OperationResult::Completed), format!("Reset {branch} to {short}")),
+        );
+    }
+
+    pub(crate) fn request_checkout_commit(&mut self, sha: String, cx: &mut Context<Self>) {
+        self.ask(
+            crate::branches::Question {
+                title: "Check Out Commit?".into(),
+                message: "Checking out a commit puts you on a detached HEAD, so you'll no longer be on any branch.".into(),
+                button: "Check Out".into(),
+                action: Confirmed::CheckOutCommit { sha },
+            },
+            cx,
         );
     }
 
@@ -235,13 +246,12 @@ impl MainWindow {
     }
 
     pub(crate) fn request_delete_tag(&mut self, name: String, cx: &mut Context<Self>) {
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: format!("Delete Tag {name}?"),
             message: "The tag is deleted from this repository. A copy you've pushed stays on its remote.".into(),
             button: "Delete Tag".into(),
             action: Confirmed::DeleteTag { name },
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn delete_tag_now(&mut self, name: String, cx: &mut Context<Self>) {

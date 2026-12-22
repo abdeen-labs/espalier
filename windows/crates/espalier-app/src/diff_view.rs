@@ -22,7 +22,7 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 
 use crate::changes::{block_ranges, checkbox_sized, hunk_ranges, Check, INCLUDED, INCLUDED_NUMBER_CELL};
-use crate::detail::{split_path, tint, DIFF_CODE_SIZE, DIFF_LINE_HEIGHT, HEADER_HEIGHT, HEADER_PADDING, HEADER_TILE_SIZE};
+use crate::detail::{split_path, tint, code_size, line_height, HEADER_HEIGHT, HEADER_PADDING, HEADER_TILE_SIZE};
 use crate::diff_images::{ImageDiffType, Images};
 use crate::diff_text::{changed_ranges, columns, Laid};
 use crate::icons::{icon, Icon};
@@ -428,7 +428,7 @@ impl Table {
     }
 
     fn number(&self, number: Option<u32>, color: Hsla) -> Div {
-        mono(div(), &self.theme, DIFF_CODE_SIZE * NUMBER_SCALE, 400)
+        mono(div(), &self.theme, code_size(&self.theme) * NUMBER_SCALE, 400)
             .w(px(self.number_width))
             .h_full()
             .flex_shrink_0()
@@ -511,9 +511,9 @@ impl Table {
         let numbers = if self.key.is_split { 1. } else { 2. };
         let start = if self.staging.is_some() && !self.key.is_split { HANDLE_WIDTH } else { 0. };
         let gutter = start + numbers * self.number_width;
-        let row = mono(div(), &self.theme, DIFF_CODE_SIZE, 400)
+        let row = mono(div(), &self.theme, code_size(&self.theme), 400)
             .id(("hunk", ix))
-            .h(px(DIFF_LINE_HEIGHT))
+            .h(px(line_height(&self.theme)))
             .w_full()
             .flex()
             .items_center()
@@ -552,7 +552,7 @@ impl Table {
                     .child("No newline at end of file")
             })
         };
-        let row = mono(div(), &self.theme, DIFF_CODE_SIZE, 400).h(px(DIFF_LINE_HEIGHT)).w_full().flex().text_color(color).whitespace_nowrap();
+        let row = mono(div(), &self.theme, code_size(&self.theme), 400).h(px(line_height(&self.theme))).w_full().flex().text_color(color).whitespace_nowrap();
         let handle = || self.staging.is_some().then(|| div().w(px(HANDLE_WIDTH)).flex_shrink_0());
         if self.key.is_split {
             row.child(note(before, self.halves.0, 1.)).children(handle()).child(note(after, self.halves.1, 1.)).into_any_element()
@@ -564,7 +564,7 @@ impl Table {
     fn lines(&self, row: usize, (before, after, part): (Option<usize>, Option<usize>, usize), blocks: &HashMap<usize, Vec<usize>>, cx: &mut Context<MainWindow>) -> AnyElement {
         let changed: Vec<usize> = [before, after].into_iter().flatten().filter(|ix| self.diff.lines[*ix].is_change()).collect();
         let block = changed.first().and_then(|ix| blocks.get(ix)).cloned().unwrap_or_default();
-        let mut line = mono(div(), &self.theme, DIFF_CODE_SIZE, 400).h(px(DIFF_LINE_HEIGHT)).w_full().flex().items_center().whitespace_nowrap();
+        let mut line = mono(div(), &self.theme, code_size(&self.theme), 400).h(px(line_height(&self.theme))).w_full().flex().items_center().whitespace_nowrap();
         let handle = self.staging.is_some().then(|| self.handle(row, &changed, block.clone(), cx));
         if self.key.is_split {
             let divider = || div().w(px(1.)).h_full().flex_shrink_0().bg(self.theme.col(self.theme.definition.line));
@@ -695,7 +695,7 @@ impl MainWindow {
     /// The width of a character of the diff's code.
     pub(crate) fn measure_code(&mut self, window: &Window) {
         let fonts = self.theme.definition.fonts;
-        let size = px(DIFF_CODE_SIZE * fonts.code_scale);
+        let size = px(code_size(&self.theme) * fonts.code_scale);
         let system = window.text_system();
         let font = system.resolve_font(&gpui::font(fonts.code_family));
         self.code_width = system.ch_advance(font, size).map_or(f32::from(size) * 0.6, f32::from);
@@ -989,7 +989,7 @@ impl MainWindow {
             .child(list)
             .when(!is_wrapped, |d| {
                 d.on_scroll(cx.listener(move |this, event: &gpui::ScrollEvent, _, cx| {
-                    let delta = event.delta.pixel_delta(px(DIFF_LINE_HEIGHT));
+                    let delta = event.delta.pixel_delta(px(line_height(&this.theme)));
                     let moved = f32::from(if event.modifiers.shift && delta.x == px(0.) { delta.y } else { delta.x });
                     if moved == 0. {
                         return;

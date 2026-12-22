@@ -73,7 +73,7 @@ impl FieldLook {
         use crate::style::ThemeExt;
         let d = &theme.definition;
         FieldLook {
-            font: gpui::Font { family: d.fonts.text_family.into(), weight: gpui::FontWeight(400.), ..gpui::font(d.fonts.text_family) },
+            font: gpui::Font { family: d.fonts.text_family.into(), weight: gpui::FontWeight(crate::style::drawn_weight(theme, 400)), ..gpui::font(d.fonts.text_family) },
             size: gpui::px(13.0 * d.fonts.text_scale),
             line_height: gpui::px(18.),
             color: theme.col(d.text),
@@ -128,6 +128,11 @@ impl TextField {
             is_selecting: false,
             read_only: false,
         }
+    }
+
+    pub fn set_look(&mut self, look: FieldLook, cx: &mut Context<Self>) {
+        self.look = look;
+        cx.notify();
     }
 
     pub fn text(&self) -> &str {

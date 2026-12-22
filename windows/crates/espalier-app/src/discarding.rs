@@ -11,7 +11,7 @@ use crate::icons::{icon, Icon};
 use crate::style::{hsla, sans, ThemeExt};
 use espalier_theme::text_style;
 
-use crate::branches::{Notice, Sheet};
+use crate::branches::Notice;
 use crate::changes::Inclusion;
 use crate::views::{MainWindow, Place};
 
@@ -31,6 +31,8 @@ pub enum Confirmed {
     ForcePush,
     DeleteRemoteBranch { remote: String, branch: String },
     ResetTo { sha: String },
+    CheckOutCommit { sha: String },
+    Quit,
     DeleteTag { name: String },
     DiscardStash { sha: String },
 }
@@ -69,13 +71,12 @@ impl MainWindow {
         }
         let everything = files.len() == all.len() && files.len() > 1;
         let names: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: if everything { "Discard All Changes?" } else { "Discard Changes?" }.into(),
             message: discard_message(&names),
             button: if everything { "Discard All Changes" } else { "Discard Changes" }.into(),
             action: Confirmed::DiscardFiles(files),
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn request_discard_all(&mut self, cx: &mut Context<Self>) {
@@ -84,13 +85,12 @@ impl MainWindow {
             return;
         }
         let names: Vec<String> = all.iter().map(|f| f.path.clone()).collect();
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Discard All Changes?".into(),
             message: discard_message(&names),
             button: "Discard All Changes".into(),
             action: Confirmed::DiscardFiles(all),
-        });
-        cx.notify();
+        }, cx);
     }
 
     pub(crate) fn request_discard_lines(&mut self, path: String, lines: Vec<usize>, cx: &mut Context<Self>) {
@@ -103,13 +103,12 @@ impl MainWindow {
         for line in lines {
             selection.set(line, true);
         }
-        self.sheet = Some(Sheet::Confirm {
+        self.ask(crate::branches::Question {
             title: "Discard Changes?".into(),
             message: format!("The selected changes to {path} will be discarded.\n\nThis can't be undone."),
             button: "Discard Changes".into(),
             action: Confirmed::DiscardLines { file, diff, selection },
-        });
-        cx.notify();
+        }, cx);
     }
 
     /// Undo, asking first when there are changes or it's a merge commit.
@@ -129,8 +128,7 @@ impl MainWindow {
         } else {
             format!("You have uncommitted changes, and undoing the merge commit might lose some of them.\n\n{merge_warning}")
         };
-        self.sheet = Some(Sheet::Confirm { title: "Undo Commit?".into(), message, button: "Undo Anyway".into(), action: Confirmed::UndoCommit { sha } });
-        cx.notify();
+        self.ask(crate::branches::Question { title: "Undo Commit?".into(), message, button: "Undo Anyway".into(), action: Confirmed::UndoCommit { sha } }, cx);
     }
 
     pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
@@ -178,6 +176,8 @@ impl MainWindow {
             Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
             Confirmed::ForcePush => self.force_push_now(cx),
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
+            Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, cx),
+            Confirmed::Quit => cx.quit(),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
             Confirmed::DiscardStash { sha } => self.discard_stash_now(sha, cx),
@@ -315,7 +315,7 @@ impl MainWindow {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child(format!("Committed {}", crate::views::relative_time(commit.author.seconds))))
+                        .child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child(format!("Committed {}", crate::formatting::relative_time(commit.author.seconds))))
                         .child(sans(div().truncate(), &t, text_style::BODY, 600).text_color(t.col(d.text)).child(commit.summary.clone())),
                 )
                 .child(undo)

@@ -10,22 +10,28 @@ mod branch_place;
 mod branches;
 mod changes;
 mod detail;
+mod commands;
 mod commits;
 mod conflicts;
 mod diff_images;
 mod diff_text;
 mod diff_view;
 mod discarding;
+mod formatting;
 mod graph_view;
 mod home;
 mod icons;
+mod integrations;
 mod menu;
+mod preferences;
+mod settings;
 mod repo;
 mod sidebar;
 mod stashes;
 mod store;
 mod style;
 mod text_field;
+mod tooltip;
 mod views;
 mod worktrees;
 
@@ -33,7 +39,7 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use espalier_git::GitRuntime;
-use espalier_theme::{metrics, Appearance, Theme};
+use espalier_theme::metrics;
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 
 use crate::views::MainWindow;
@@ -49,17 +55,10 @@ fn load_fonts(cx: &App) {
 fn main() {
     // A folder named on the command line opens; else the one open last.
     let path = std::env::args_os().nth(1).map(PathBuf::from);
-    let appearance = match std::env::var("ESPALIER_APPEARANCE").as_deref() {
-        Ok("dark") => Appearance::Dark,
-        _ => Appearance::Light,
-    };
-
-    let theme = Theme::default_look(appearance);
     let runtime = GitRuntime::locate();
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
         text_field::bind_keys(cx);
-        views::bind_keys(cx);
         // Test runs of a debug build open on the leftmost screen, behind
         // whatever is in use.
         let is_test = cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some();
@@ -85,7 +84,7 @@ fn main() {
                 window_min_size: Some(size(px(metrics::window::MINIMUM_WIDTH), px(metrics::window::MINIMUM_HEIGHT))),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| MainWindow::new(theme, runtime.as_ref().ok().cloned(), path.clone(), window, cx)),
+            move |window, cx| cx.new(|cx| MainWindow::new(runtime.as_ref().ok().cloned(), path.clone(), window, cx)),
         )
         .detach_and_log_err(cx);
         if !is_test {

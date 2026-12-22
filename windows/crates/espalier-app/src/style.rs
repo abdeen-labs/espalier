@@ -26,7 +26,13 @@ pub fn sans<E: Styled>(el: E, theme: &Theme, size: f32, weight: Weight) -> E {
     let fonts = theme.definition.fonts;
     el.font_family(fonts.text_family)
         .text_size(px(size * fonts.text_scale))
-        .font_weight(FontWeight(weight as f32))
+        .font_weight(FontWeight(drawn_weight(theme, weight)))
+}
+
+/// The weight the text face draws `weight` at: Frost's Regular is its
+/// Medium.
+pub fn drawn_weight(theme: &Theme, weight: Weight) -> f32 {
+    f32::from(if weight == 400 { theme.definition.fonts.text_regular } else { weight })
 }
 
 /// The theme's code face at `size` and `weight`.

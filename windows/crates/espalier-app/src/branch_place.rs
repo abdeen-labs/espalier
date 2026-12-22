@@ -418,7 +418,7 @@ impl MainWindow {
                 (Some((Icon::StatusClean, d.add)), format!("This will merge {count} {commits} from {name} into {current}"), true)
             }
             (_, MergeCheck::Done(Mergeability::Conflicts(n))) => (
-                Some((Icon::StatusWarning, espalier_theme::orchard::HONEY)),
+                Some((Icon::StatusWarning, self.theme.definition.modified)),
                 format!("There will be {n} conflicted {} when merging {name} into {current}", if n == 1 { "file" } else { "files" }),
                 true,
             ),
@@ -612,8 +612,7 @@ impl MainWindow {
             }
             ("Delete Branch?", message, Confirmed::DeleteBranch { name, upstream, include_upstream: false })
         };
-        self.sheet = Some(Sheet::Confirm { title: title.into(), message, button: "Delete".into(), action });
-        cx.notify();
+        self.ask(crate::branches::Question { title: title.into(), message, button: "Delete".into(), action }, cx);
     }
 
     /// Where HEAD goes before the current branch is deleted: the default
