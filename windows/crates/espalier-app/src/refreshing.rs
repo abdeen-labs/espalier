@@ -58,8 +58,8 @@ impl MainWindow {
         self.refresh.is_running = true;
         self.refresh.is_stale = false;
         let generation = self.refresh.generation;
-        let (path, theme, scope, limit) = (self.path.clone(), self.theme.definition, self.store.history_scope, self.history_limit);
-        let task = cx.background_executor().spawn(async move { RepoSnapshot::load(&runtime, &path, &theme, scope, limit).map_err(|e| e.to_string()) });
+        let (path, theme, request) = (self.path.clone(), self.theme.definition, self.history_request());
+        let task = cx.background_executor().spawn(async move { RepoSnapshot::load(&runtime, &path, &theme, &request).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let fresh = task.await;
             this.update(cx, |this, cx| {

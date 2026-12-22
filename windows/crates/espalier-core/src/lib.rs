@@ -3,5 +3,6 @@
 //! change a repository, and what a search matches.
 
 pub mod graph;
+pub mod merge_summary;
 pub mod search;
 pub mod watch;

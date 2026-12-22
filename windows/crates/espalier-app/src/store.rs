@@ -35,6 +35,8 @@ pub struct Store {
     #[serde(default)]
     pub history_scope: crate::repo::HistoryScope,
     #[serde(default)]
+    pub history_style: crate::simple::HistoryStyle,
+    #[serde(default)]
     pub sidebar_hidden: bool,
     #[serde(default)]
     pub preferences: crate::preferences::Preferences,

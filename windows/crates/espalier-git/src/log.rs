@@ -224,6 +224,55 @@ pub fn get_commits(
     parse_commits(&output.stdout)
 }
 
+/// Reads commits as `get_commits` does, each with how many files it changed
+/// from its first parent. `revisions` go to git as given.
+pub fn get_commits_with_file_counts(
+    runtime: &GitRuntime,
+    path: &Path,
+    revisions: &[&str],
+    limit: Option<usize>,
+    additional_args: &[&str],
+) -> Result<Vec<(Commit, usize)>, GitError> {
+    if revisions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let format = format!("--format={}", COMMIT_FORMAT.join("%x00"));
+    let limit = limit.map(|l| format!("--max-count={l}"));
+    let mut args: Vec<&str> = vec!["log", "--date=raw"];
+    args.extend(limit.as_deref());
+    args.extend(["-z", &format, "--encoding=UTF-8", "--no-show-signature", "--no-color"]);
+    // --root and --diff-merges are given so log.showRoot and log.diffMerges
+    // can't change the counts.
+    args.extend(["--raw", "-M", "--root", "--diff-merges=first-parent"]);
+    args.extend_from_slice(additional_args);
+    args.extend_from_slice(revisions);
+    args.push("--");
+    let output = runtime.git(&args, path, "getCommitsWithChangedFileCounts", &ExecOptions::default())?;
+    parse_commits_with_raw_entries(&output.stdout)
+}
+
+/// Parses commits each followed, when it has changes, by a newline and its
+/// `--raw -z` entries: `:100644 100644 5716ca5 db3c77d M`, then the path, or
+/// for a rename or copy both paths.
+fn parse_commits_with_raw_entries(stdout: &[u8]) -> Result<Vec<(Commit, usize)>, GitError> {
+    let tokens: Vec<&[u8]> = stdout.split(|b| *b == 0).collect();
+    let keys = COMMIT_FORMAT.len();
+    let mut commits = Vec::new();
+    let mut i = 0;
+    while i + keys < tokens.len() {
+        let commit = parse_commit(&tokens[i..i + keys])?;
+        i += keys;
+        let mut files = 0;
+        while let Some(entry) = tokens.get(i).map(|t| t.strip_prefix(b"\n").unwrap_or(t)).filter(|t| t.starts_with(b":")) {
+            let status = entry.rsplit(|b| *b == b' ').next().and_then(|s| s.first());
+            i += if matches!(status, Some(b'R' | b'C')) { 3 } else { 2 };
+            files += 1;
+        }
+        commits.push((commit, files));
+    }
+    Ok(commits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

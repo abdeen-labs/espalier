@@ -343,7 +343,7 @@ impl MainWindow {
     /// above or below it.
     pub(crate) fn drop_commit(&mut self, dragged: &CommitDrag, target_ix: usize, zone: DropZone, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
-        let Some(target) = s.commits.get(target_ix).cloned() else { return };
+        let Some(target) = self.listed_commits(s).get(target_ix).cloned() else { return };
         if target.sha == dragged.sha {
             return;
         }
@@ -376,7 +376,7 @@ impl MainWindow {
                 // below the row over it, or the top.
                 let before = match zone {
                     DropZone::Below => Some(target.sha.clone()),
-                    _ => target_ix.checked_sub(1).and_then(|i| s.commits.get(i)).map(|c| c.sha.clone()).filter(|c| *c != sha),
+                    _ => target_ix.checked_sub(1).and_then(|i| self.listed_commits(s).get(i)).map(|c| c.sha.clone()).filter(|c| *c != sha),
                 };
                 let before = match (zone, before) {
                     (DropZone::Above, None) if target_ix == 0 => None,

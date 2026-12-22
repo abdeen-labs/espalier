@@ -29,6 +29,7 @@ mod searching;
 mod settings;
 mod repo;
 mod sidebar;
+mod simple;
 mod stashes;
 mod store;
 mod style;

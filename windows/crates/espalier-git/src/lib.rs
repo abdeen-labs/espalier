@@ -22,7 +22,7 @@ mod worktrees;
 pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, GlobalSettings};
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
-pub use log::{get_commits, Commit, CommitIdentity};
+pub use log::{get_commits, get_commits_with_file_counts, Commit, CommitIdentity};
 pub use merging::{
     abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, in_progress, is_conflicted,
     is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase, resolve_block, resolve_block_in_file, resolve_with_side,

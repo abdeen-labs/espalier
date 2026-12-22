@@ -173,6 +173,38 @@ impl BranchColors {
         self.tone_colors.color(self.tones[name_index(local, self.tones.len())])
     }
 
+    /// A branch's color, local or remote.
+    pub fn color_of(&self, name: &str, is_remote: bool, remotes: &[String]) -> Dynamic {
+        if is_remote {
+            return self.color_for_remote_branch(name, remotes);
+        }
+        self.color_for_branch(name).unwrap_or_else(|| match self.tones.len() {
+            0 => self.trunk,
+            count => self.tone_colors.color(self.tones[name_index(name, count)]),
+        })
+    }
+
+    /// The color of a branch a merge brought in: its own while it exists,
+    /// else a tone no branch has, by its name, or by the merge's SHA when
+    /// the merge names none.
+    pub fn color_for_merged_branch(&self, name: Option<&str>, is_pull_request: bool, merge: &str, remotes: &[String]) -> Dynamic {
+        if let Some(name) = name {
+            if let Some(color) = self.color_for_branch(name) {
+                return color;
+            }
+            if remotes.iter().any(|r| name.strip_prefix(r.as_str()).is_some_and(|rest| rest.starts_with('/'))) {
+                return self.color_for_remote_branch(name, remotes);
+            }
+            if let Some(color) = self.color_for_branch(local_name(name, remotes)).filter(|_| is_pull_request) {
+                return color;
+            }
+        }
+        match self.other_tones() {
+            free if free.is_empty() => self.trunk,
+            free => self.tone_colors.color(free[name_index(name.unwrap_or(merge), free.len())]),
+        }
+    }
+
     /// The tones no branch has (all of them when fewer than two are free),
     /// for lines no local branch starts.
     pub fn other_tones(&self) -> Vec<Tone> {

@@ -52,7 +52,7 @@ const REMOTE_TINT_SCALE: f32 = 0.6;
 /// Frost's gray tag label, and its remote branches' outline.
 const NEUTRAL_TINT: f32 = 0.14;
 const REMOTE_OUTLINE: f32 = 0.45;
-const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
+pub(crate) const UNPUSHED_GLYPH_SIZE: f32 = 10.0;
 
 /// The place the window shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +114,7 @@ pub struct MainWindow {
     /// The toolbar's search field, and what it found.
     pub(crate) search_field: gpui::Entity<crate::text_field::TextField>,
     pub(crate) search: crate::searching::SearchState,
+    pub(crate) simple: crate::simple::SimpleState,
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
@@ -203,6 +204,7 @@ impl MainWindow {
             sidebar_filter,
             search_field,
             search: Default::default(),
+            simple: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
             pending_message: None,
             store,
@@ -225,34 +227,29 @@ impl MainWindow {
         if self.path.as_os_str().is_empty() {
             return;
         }
-        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, self.store.history_scope, self.history_limit);
+        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, &self.history_request());
         self.apply_snapshot(fresh.map(Rc::new).map_err(|e| e.to_string()));
+    }
+
+    pub(crate) fn history_request(&self) -> crate::repo::HistoryRequest {
+        crate::repo::HistoryRequest {
+            scope: self.store.history_scope,
+            style: self.store.history_style,
+            branch: self.shown_branch(),
+            limit: self.history_limit,
+        }
     }
 
     /// Shows what was read, keeping what's selected where it still exists.
     pub(crate) fn apply_snapshot(&mut self, fresh: Result<Rc<RepoSnapshot>, String>) {
         self.refresh.generation += 1;
-        let selected_sha = self
-            .snapshot
-            .as_ref()
-            .ok()
-            .and_then(|s| self.selected_commit.and_then(|i| self.listed_commits(s).get(i)).map(|c| c.sha.clone()));
+        let selected = self.selected_sha();
         let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
         self.snapshot = fresh;
+        self.take_line();
         self.reconcile_branch();
-        if !unchanged {
-            // The selected commit, where it is now: a commit never changes,
-            // so its files and diff stay.
-            let ix = self
-                .snapshot
-                .as_ref()
-                .ok()
-                .and_then(|s| selected_sha.and_then(|sha| self.listed_commits(s).iter().position(|c| c.sha == sha)));
-            match ix {
-                Some(ix) if self.changeset.is_some() => self.selected_commit = Some(ix),
-                _ if self.snapshot.as_ref().is_ok_and(|s| !self.listed_commits(s).is_empty()) => self.select_commit(ix.unwrap_or(0)),
-                _ => {}
-            }
+        if !unchanged || self.is_simple() {
+            self.select_again(selected);
         }
         self.update_search();
         self.reconcile_conflicts();
@@ -384,7 +381,7 @@ fn history_row_height(t: &Theme) -> f32 {
     if t.definition.is_frost() { 32. } else { 42. }
 }
 
-fn history_avatar(t: &Theme) -> f32 {
+pub(crate) fn history_avatar(t: &Theme) -> f32 {
     if t.definition.is_frost() { 20. } else { 22. }
 }
 
@@ -796,37 +793,11 @@ impl MainWindow {
             .items_center()
             .px(px(14.))
             .gap(px(10.))
-            .child(
-                // The Simple and Graph segments, Graph chosen.
-                div()
-                    .h(px(metrics::control::REGULAR))
-                    .p(px(2.))
-                    .flex()
-                    .rounded_full()
-                    .bg(t.col(t.definition.field))
-                    .child(
-                        sans(div(), &t, text_style::BODY, 600)
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_color(t.col(t.definition.text2))
-                            .child(icon(Icon::SimpleList, 13., t.col(t.definition.text2)))
-                            .child("Simple"),
-                    )
-                    .child(
-                        sans(div(), &t, text_style::BODY, 600)
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .child(icon(Icon::Graph, 13., t.col(t.definition.text)))
-                            .rounded_full()
-                            .bg(t.col(t.definition.segment_selection))
-                            .shadow(card_shadow(&t))
-                            .child("Graph"),
-                    ),
-            )
+            .child(self.style_segments(cx));
+        let header = if self.is_simple() {
+            header.children(s.status.current_branch.as_ref().map(|name| self.branch_name_label(name)))
+        } else {
+            header
             .child(
                 // A small quiet capsule (12 in the quiet weight, 26 high)
                 // with its chevron at 9 in tertiary text, 6 after the title.
@@ -869,19 +840,40 @@ impl MainWindow {
                                 n => format!("{}{} commits", crate::formatting::count(n), if s.is_complete { "" } else { "+" }),
                             }),
                     ),
-            );
+            )
+        };
 
         let header = self.branch_header(s, cx).unwrap_or(header);
+        let column = if self.is_simple() { metrics::columns::SIMPLE_LIST } else { metrics::columns::GRAPH_LIST };
         let card = self
             .card()
-            .flex_basis(px(metrics::columns::GRAPH_LIST.ideal))
+            .flex_basis(px(column.ideal))
             .flex_shrink(1.)
-            .min_w(px(metrics::columns::GRAPH_LIST.min))
+            .min_w(px(column.min))
             .child(header)
             .children(self.search_status(cx))
             .children(self.unreached_banner(cx));
         if let Some(message) = self.empty_comparison(s) {
             return card.child(message);
+        }
+
+        if self.is_simple() {
+            let rows = self.simple.commits.len();
+            if rows == 0 {
+                let note = sans(div().flex_1().flex().items_center().justify_center(), &t, 12., 400).text_color(t.col(t.definition.text3));
+                return card.child(note.child("No commits yet"));
+            }
+            let list = uniform_list(
+                "simple-history",
+                rows,
+                cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
+                    this.load_more_near_end(range.end, cx);
+                    range.map(|ix| div().w_full().px(px(8.)).children(this.simple_row(ix, cx)).into_any_element()).collect()
+                }),
+            )
+            .track_scroll(&self.history_scroll)
+            .flex_1();
+            return card.children(self.base_banner(s, cx)).child(list);
         }
 
         let commits = self.listed_commits(s).to_vec();
@@ -1048,12 +1040,7 @@ impl MainWindow {
         }
         // Medium titles; bold for HEAD's commit.
         let is_head = Some(graph_row) == graph.head_row;
-        let weight = match (t.definition.is_frost(), is_head) {
-            (false, true) => 700,
-            (false, false) => 500,
-            (true, true) => 600,
-            (true, false) => 400,
-        };
+        let weight = commit_title_weight(t, is_head);
         let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text3)) } else { summary };
         // The unpushed arrow: an accent arrow right after the title.
@@ -1074,6 +1061,16 @@ impl MainWindow {
             .child(sans(div().flex_shrink_0().opacity(opacity), t, 12., 400).text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
             .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, history_row_height(&self.theme), cx)))
             .into_any_element()
+    }
+}
+
+/// A commit title's weight: medium, and bold for HEAD's commit.
+pub(crate) fn commit_title_weight(t: &Theme, is_head: bool) -> u16 {
+    match (t.definition.is_frost(), is_head) {
+        (false, true) => 700,
+        (false, false) => 500,
+        (true, true) => 600,
+        (true, false) => 400,
     }
 }
 

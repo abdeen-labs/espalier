@@ -97,6 +97,7 @@ impl MainWindow {
         self.branch = Default::default();
         self.rewrite = None;
         self.history_limit = crate::repo::HISTORY_PAGE;
+        self.simple = Default::default();
         self.sidebar_filter.update(cx, |f, cx| f.set_text("", cx));
         self.snapshot = Err(String::new());
         self.reload();

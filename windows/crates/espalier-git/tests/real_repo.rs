@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use espalier_git::{get_changed_files, get_commit_diff, get_commits, get_status, AppFileStatusKind, DiffLineKind, ExecOptions, GitRuntime};
+use espalier_git::{get_changed_files, get_commit_diff, get_commits, get_commits_with_file_counts, get_status, AppFileStatusKind, DiffLineKind, ExecOptions, GitRuntime};
 
 fn hermetic(home: &Path) -> ExecOptions {
     let mut options = ExecOptions::default();
@@ -111,4 +111,42 @@ fn reads_a_commits_files_and_a_files_diff() {
     let diff = get_commit_diff(&rt, dir, &sha, x).unwrap();
     assert!(diff.lines.iter().any(|l| l.text == "changed"));
     assert!(!diff.lines.iter().any(|l| l.text == "TWO"));
+}
+
+#[test]
+fn counts_the_files_each_commit_of_a_line_changed() {
+    let rt = GitRuntime::locate().expect("run windows/scripts/fetch-git.ps1 first");
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    let opts = hermetic(home.path());
+    let git = |args: &[&str]| run(&rt, dir, &opts, args);
+
+    git(&["init", "-b", "main"]);
+    // Settings that would change the counts.
+    git(&["config", "log.showRoot", "false"]);
+    git(&["config", "log.diffMerges", "off"]);
+    for name in ["a.txt", "b.txt"] {
+        fs::write(dir.join(name), "one\ntwo\nthree\n").unwrap();
+    }
+    git(&["add", "."]);
+    git(&["commit", "-m", "Root"]);
+    git(&["commit", "--allow-empty", "-m", "Empty"]);
+    git(&["switch", "-c", "side"]);
+    git(&["mv", "a.txt", "moved.txt"]);
+    git(&["commit", "-m", "Rename"]);
+    fs::write(dir.join("c.txt"), "c\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-m", "Add"]);
+    git(&["switch", "main"]);
+    git(&["merge", "--no-ff", "-m", "Merge branch 'side'", "side"]);
+
+    let list = |revisions: &[&str], limit, args: &[&str]| -> Vec<(String, usize)> {
+        get_commits_with_file_counts(&rt, dir, revisions, limit, args).unwrap().into_iter().map(|(c, files)| (c.summary, files)).collect()
+    };
+    let rows = |rows: &[(&str, usize)]| rows.iter().map(|(s, n)| (s.to_string(), *n)).collect::<Vec<_>>();
+    assert_eq!(list(&["main"], None, &["--first-parent"]), rows(&[("Merge branch 'side'", 2), ("Empty", 0), ("Root", 2)]));
+    // What the merge brought in; a rename is one file.
+    assert_eq!(list(&["main^2", "^main^1"], None, &["--topo-order"]), rows(&[("Add", 1), ("Rename", 1)]));
+    assert_eq!(list(&["main"], Some(1), &["--first-parent"]), rows(&[("Merge branch 'side'", 2)]));
 }

@@ -7,6 +7,8 @@ use espalier_core::graph::{is_first_node_of_track, GraphCommit, GraphLayout, Gra
 use espalier_git::{get_commits, get_status, CheckoutTarget, Commit, ExecOptions, GitError, GitRuntime, StatusResult};
 use espalier_theme::{BranchColors, ThemeDefinition, TrackPalette};
 
+use crate::simple::{Base, HistoryStyle, Line, LineRequest, Unpushed};
+
 /// A local branch, as the sidebar lists it.
 #[derive(Clone, Debug)]
 pub struct Branch {
@@ -91,6 +93,10 @@ pub struct RepoSnapshot {
     pub revisions: Vec<String>,
     /// Whether History has every commit it could show.
     pub is_complete: bool,
+    /// The simple list's commits; None while History shows the graph.
+    pub line: Option<std::sync::Arc<Line>>,
+    /// The default branch, and its commit.
+    pub base: Option<Base>,
     /// The tags and their commits, newest version first.
     pub tags: Vec<(String, String)>,
     /// The commit each branch's upstream is on, by the branch's name.
@@ -128,6 +134,16 @@ pub const HISTORY_PAGE: usize = 1_000;
 /// How many unpushed commits are looked for.
 const LOCAL_COMMIT_LIMIT: usize = 100;
 
+/// What History needs of the repository.
+#[derive(Clone, Debug)]
+pub struct HistoryRequest {
+    pub scope: HistoryScope,
+    pub style: HistoryStyle,
+    /// The branch the simple list shows instead of the current one.
+    pub branch: Option<String>,
+    pub limit: usize,
+}
+
 impl RepoSnapshot {
     /// The entries the app stashed on the current branch, newest first.
     pub fn current_stashes(&self) -> impl Iterator<Item = &espalier_git::StashEntry> {
@@ -135,7 +151,8 @@ impl RepoSnapshot {
         self.stashes.iter().filter(move |e| e.branch.is_some() && e.branch.as_deref() == current)
     }
 
-    pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition, scope: HistoryScope, limit: usize) -> Result<Self, GitError> {
+    pub fn load(runtime: &GitRuntime, path: &Path, theme: &ThemeDefinition, request: &HistoryRequest) -> Result<Self, GitError> {
+        let (scope, limit) = (request.scope, request.limit);
         // Starting git is slow on Windows, so what doesn't depend on another
         // answer is asked for at once, in two rounds.
         let options = &ExecOptions::default();
@@ -199,7 +216,7 @@ impl RepoSnapshot {
         // HEAD, then for Local Branches every local branch and its upstream,
         // or for All Branches every branch and tag (HistorySource.revisions),
         // in topological order.
-        let upstream_tips = branches
+        let upstream_tips: HashMap<String, String> = branches
             .iter()
             .filter_map(|b| Some((b.name.clone(), remote_tips.get(b.upstream.as_ref()?)?.clone())))
             .collect();
@@ -252,7 +269,19 @@ impl RepoSnapshot {
 
         let current = status.current_branch.clone();
         let current_upstream = branches.iter().find(|b| b.is_current).and_then(|b| b.upstream.clone());
-        let (commits, line_counts, local, merge_base) = std::thread::scope(|scope| {
+        let base = default_tip.clone().map(|tip| match local_default {
+            Some(b) => Base { name: b.name.clone(), is_remote: false, tip },
+            None => Base { name: format!("origin/{default_name}"), is_remote: true, tip },
+        });
+        // A shown branch that's gone gives way to the current one.
+        let shown = request.branch.clone().filter(|r| match r.strip_prefix("refs/remotes/") {
+            Some(name) => remote_branches.iter().any(|(n, _)| n == name),
+            None => branches.iter().any(|b| b.reference() == *r),
+        });
+        let refs_of = RefTips { branches: &branches, remote_branches: &remote_branches, upstream_tips: &upstream_tips, has_remotes: !remotes.is_empty() };
+        let line_request = (request.style == HistoryStyle::Simple).then(|| refs_of.line_request(shown, &status, base.clone(), limit));
+        let (commits, line_counts, local, merge_base, line) = std::thread::scope(|scope| {
+            let line = line_request.map(|request| scope.spawn(|| Line::load(runtime, path, request)));
             let commits = scope.spawn(|| if revisions.is_empty() { Ok(Vec::new()) } else { get_commits(runtime, path, None, Some(limit), None, &args) });
             let line_counts = scope.spawn(|| espalier_git::get_line_counts(runtime, path, &status.files, status.current_tip.is_some(), options));
             let local = scope.spawn(|| match (&current, &current_upstream, &head) {
@@ -266,9 +295,10 @@ impl RepoSnapshot {
                 (Some(head), Some(tip)) if !revisions.contains(tip) => git_line(runtime, path, &["merge-base", head, tip]),
                 _ => None,
             };
-            (join(commits), join(line_counts), join(local), merge_base)
+            (join(commits), join(line_counts), join(local), merge_base, line.map(join))
         });
         let commits = commits?;
+        let line = line.transpose()?.map(std::sync::Arc::new);
         let line_counts = line_counts.unwrap_or_default();
         let local_commits = local?.into_iter().map(|c| c.sha).collect();
 
@@ -323,6 +353,8 @@ impl RepoSnapshot {
             name,
             status,
             is_complete: commits.len() < limit,
+            line,
+            base,
             commits,
             branches,
             remote_branches,
@@ -345,6 +377,18 @@ impl RepoSnapshot {
             git_dir,
             conflict_markers,
         })
+    }
+
+    /// What to read for the simple list of the current branch, or of the
+    /// other one `branch` names.
+    pub fn line_request(&self, branch: Option<String>, limit: usize) -> LineRequest {
+        let tips = RefTips {
+            branches: &self.branches,
+            remote_branches: &self.remote_branches,
+            upstream_tips: &self.upstream_tips,
+            has_remotes: !self.remotes.is_empty(),
+        };
+        tips.line_request(branch, &self.status, self.base.clone(), limit)
     }
 
     /// The graph of a comparison's commits, and its tracks' colors.
@@ -385,6 +429,36 @@ impl RepoSnapshot {
     /// A remote branch's color.
     pub fn remote_branch_color(&self, name: &str) -> espalier_theme::Dynamic {
         self.branch_colors.color_for_remote_branch(name, &self.remotes)
+    }
+}
+
+struct RefTips<'a> {
+    branches: &'a [Branch],
+    remote_branches: &'a [(String, String)],
+    upstream_tips: &'a HashMap<String, String>,
+    has_remotes: bool,
+}
+
+impl RefTips<'_> {
+    fn line_request(&self, branch: Option<String>, status: &StatusResult, base: Option<Base>, limit: usize) -> LineRequest {
+        let remote = branch.as_deref().and_then(|r| r.strip_prefix("refs/remotes/"));
+        let local = match &branch {
+            Some(reference) => reference.strip_prefix("refs/heads/"),
+            None => status.current_branch.as_deref(),
+        };
+        let head = match (&branch, remote) {
+            (None, _) => status.current_tip.clone(),
+            (Some(_), Some(name)) => self.remote_branches.iter().find(|(n, _)| n == name).map(|(_, tip)| tip.clone()),
+            (Some(_), None) => self.branches.iter().find(|b| Some(b.name.as_str()) == local).map(|b| b.tip.clone()),
+        };
+        let name = remote.or(local);
+        let unpushed = match local.filter(|_| self.has_remotes) {
+            None => Unpushed::Never,
+            Some(name) => self.upstream_tips.get(name).map_or(Unpushed::Remotes, |tip| Unpushed::Upstream(tip.clone())),
+        };
+        // On the default branch itself, or a detached HEAD, there's none.
+        let base = base.filter(|b| name.is_some_and(|n| n != b.name));
+        LineRequest { branch, head, base, unpushed, limit }
     }
 }
 

@@ -99,6 +99,13 @@ pub struct BranchState {
     unreached: Option<(Place, String)>,
 }
 
+impl BranchState {
+    /// Takes away the note that the place's commit isn't listed.
+    pub fn clear_notice(&mut self) {
+        self.unreached = None;
+    }
+}
+
 impl MainWindow {
     /// The branch whose place shows, when it isn't the current one.
     fn other_branch<'a>(&self, s: &'a RepoSnapshot) -> Option<(String, &'a str, &'a str)> {
@@ -116,7 +123,11 @@ impl MainWindow {
 
     /// The commits of the list History, a tag or a branch shows.
     pub(crate) fn listed_commits<'a>(&'a self, s: &'a RepoSnapshot) -> &'a [Commit] {
-        self.listed_comparison().map_or(&s.commits, |c| &c.commits)
+        match self.listed_comparison() {
+            Some(comparison) => &comparison.commits,
+            None if self.is_simple() => &self.simple.commits,
+            None => &s.commits,
+        }
     }
 
     /// Opens a branch's place on its history.
@@ -227,6 +238,12 @@ impl MainWindow {
     /// reach it, the list says so and offers every branch.
     pub(crate) fn reveal(&mut self, sha: &str, name: &str) {
         self.branch.unreached = None;
+        if self.is_simple() {
+            if !self.reveal_on_line(sha) {
+                self.branch.unreached = Some((self.place.clone(), name.to_string()));
+            }
+            return;
+        }
         loop {
             let Ok(s) = &self.snapshot else { return };
             if let Some(ix) = s.commits.iter().position(|c| c.sha == sha) {
@@ -269,45 +286,18 @@ impl MainWindow {
     /// that shows every branch.
     pub(crate) fn unreached_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
         let (_, name) = self.branch.unreached.as_ref().filter(|(place, _)| *place == self.place)?;
-        let t = self.theme;
-        let d = &t.definition;
+        if self.is_simple() {
+            let head = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
+            let button = self
+                .small_button("show-in-graph", "Show in Graph")
+                .on_click(cx.listener(|this, _, _, cx| this.set_history_style(crate::simple::HistoryStyle::Graph, cx)));
+            return Some(self.history_banner(Icon::Hidden, name, &format!(" isn\u{2019}t in {head}\u{2019}s history."), Some(button)));
+        }
         let scope = self.store.history_scope;
-        let accent = t.c(d.palette.accent);
-        Some(
-            div()
-                .flex_shrink_0()
-                .mx(px(6.))
-                .mt(px(8.))
-                .mb(px(4.))
-                .pl(px(8.))
-                .pr(px(12.))
-                .py(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .rounded(px(d.radii.card))
-                .bg(t.col(d.quiet))
-                .shadow(card_shadow(&t))
-                .child(
-                    div()
-                        .size(px(24.))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(hsla(accent.with_alpha(0.12)))
-                        .child(icon(Icon::Hidden, 12., hsla(accent))),
-                )
-                .child(
-                    sans(div().flex_1().min_w_0(), &t, 12., 400)
-                        .text_color(t.col(d.text2))
-                        .child(format!("{name} isn\u{2019}t in the graph, which shows {}.", scope.title())),
-                )
-                .children((scope != HistoryScope::AllBranches).then(|| {
-                    self.small_button("show-all-branches", "Show All Branches").on_click(cx.listener(|this, _, _, cx| this.set_history_scope(HistoryScope::AllBranches, cx)))
-                })),
-        )
+        let button = (scope != HistoryScope::AllBranches).then(|| {
+            self.small_button("show-all-branches", "Show All Branches").on_click(cx.listener(|this, _, _, cx| this.set_history_scope(HistoryScope::AllBranches, cx)))
+        });
+        Some(self.history_banner(Icon::Hidden, name, &format!(" isn\u{2019}t in the graph, which shows {}.", scope.title()), button))
     }
 
     /// A small quiet capsule: 12 in the quiet weight, 26 high.

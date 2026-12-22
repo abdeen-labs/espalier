@@ -8,7 +8,7 @@
 use std::rc::Rc;
 
 use espalier_core::graph::{EdgeKind, GraphEdge, GraphLayout, GraphRow};
-use espalier_theme::{metrics::graph as m, Color, Theme, TrackPalette};
+use espalier_theme::{metrics::graph as m, Color, Dynamic, Theme, TrackPalette};
 use gpui::{
     canvas, fill, point, prelude::*, px, size, Bounds, ContentMask, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
     Point, StrokeOptions, Window,
@@ -493,6 +493,148 @@ impl Painter<'_> {
         if let Some(hole) = hole {
             self.circle(window, center, hole * g.node_scale, bg);
         }
+    }
+}
+
+/// One row's part of the simple list's rail (SimpleRail): the branch as one
+/// line, and beside it an expanded merge's commits.
+#[derive(Clone, Copy, Debug)]
+pub struct Rail {
+    pub node: RailNode,
+    pub node_color: Dynamic,
+    pub top: Option<Dynamic>,
+    pub bottom: Option<Dynamic>,
+    /// A merge's line leaving on a short diagonal; it fades out, or goes on
+    /// to the merge's commits.
+    pub stub: Option<(Dynamic, bool)>,
+    /// The line merged commits sit on, and whether it ends here.
+    pub side: Option<(Dynamic, bool)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RailNode {
+    Head,
+    Commit,
+    Merge,
+    Merged,
+}
+
+pub const RAIL_WIDTH: f32 = 40.0;
+const RAIL_X: f32 = 18.0;
+const MERGED_X: f32 = 34.0;
+const RAIL_STUB_DIAGONAL: f32 = 4.0;
+const RAIL_STUB_TURN_END: f32 = 14.0;
+const RAIL_FADE_START: f32 = 6.0;
+
+/// The rail's cell; `background` fills the node's gap and hole.
+pub fn rail_cell(theme: &Theme, rail: Rail, row_height: f32, background: Color, node_opacity: f32) -> impl gpui::IntoElement {
+    let theme = *theme;
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let g = Geometry::new(&theme, 1, row_height);
+            let p = RailPainter { origin: bounds.origin, width: g.line_width };
+            let color = |c: Dynamic| hsla(theme.c(c));
+            let middle = (row_height / 2.0).round();
+            if let Some(top) = rail.top {
+                p.line(window, &[(RAIL_X, 0.0), (RAIL_X, middle)], color(top));
+            }
+            if let Some(bottom) = rail.bottom {
+                p.line(window, &[(RAIL_X, middle), (RAIL_X, row_height)], color(bottom));
+            }
+            if let Some((side, fades)) = rail.side {
+                p.line(window, &[(MERGED_X, 0.0), (MERGED_X, middle)], color(side));
+                p.down(window, MERGED_X, middle, middle + RAIL_FADE_START, row_height, color(side), fades);
+            }
+            if let Some((stub, fades)) = rail.stub {
+                // A diagonal, a turn down, then on to the row's bottom.
+                let (start, control, end) = (
+                    (RAIL_X + RAIL_STUB_DIAGONAL, middle + RAIL_STUB_DIAGONAL),
+                    (MERGED_X, middle + 2.0 * RAIL_STUB_DIAGONAL),
+                    (MERGED_X, middle + RAIL_STUB_TURN_END),
+                );
+                let mut line = vec![(RAIL_X, middle), start];
+                const STEPS: usize = 12;
+                line.extend((1..=STEPS).map(|i| {
+                    let t = i as f32 / STEPS as f32;
+                    let mix = |a: f32, b: f32, c: f32| (1.0 - t) * (1.0 - t) * a + 2.0 * (1.0 - t) * t * b + t * t * c;
+                    (mix(start.0, control.0, end.0), mix(start.1, control.1, end.1))
+                }));
+                line.push((MERGED_X, row_height));
+                p.fading_down(window, &line, middle + RAIL_FADE_START, row_height, color(stub), fades);
+            }
+            let sizes = g.sizes;
+            let (radius, hole) = match rail.node {
+                RailNode::Head => (sizes.head_dot, Some(sizes.head_hole)),
+                RailNode::Commit => (sizes.dot, None),
+                RailNode::Merge | RailNode::Merged => (sizes.dot, Some(sizes.merge_hole)),
+            };
+            let center = (if rail.node == RailNode::Merged { MERGED_X } else { RAIL_X }, middle);
+            let gap = hsla(background);
+            p.circle(window, center, radius + DOT_GAP, gap);
+            p.circle(window, center, radius, color(rail.node_color).opacity(node_opacity));
+            if let Some(hole) = hole {
+                p.circle(window, center, hole, gap);
+            }
+        },
+    )
+    .w(px(RAIL_WIDTH))
+    .h(px(row_height))
+}
+
+struct RailPainter {
+    origin: Point<Pixels>,
+    width: f32,
+}
+
+impl RailPainter {
+    fn line(&self, window: &mut Window, points: &[(f32, f32)], color: impl Into<gpui::Background>) {
+        let style = StrokeOptions { line_width: self.width, line_cap: LineCap::Butt, line_join: LineJoin::Round, ..Default::default() };
+        let mut builder = PathBuilder::stroke(px(self.width)).with_style(PathStyle::Stroke(style));
+        for (i, (x, y)) in points.iter().enumerate() {
+            let p = point(self.origin.x + px(*x), self.origin.y + px(*y));
+            if i == 0 { builder.move_to(p) } else { builder.line_to(p) }
+        }
+        if let Ok(path) = builder.build() {
+            window.paint_path(path, color);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn down(&self, window: &mut Window, x: f32, from: f32, fade_start: f32, to: f32, color: Hsla, fades: bool) {
+        self.fading_down(window, &[(x, from), (x, to)], fade_start, to, color, fades);
+    }
+
+    /// Strokes a line that only goes down, fading from `fade_start` to its
+    /// end when it `fades`.
+    fn fading_down(&self, window: &mut Window, points: &[(f32, f32)], fade_start: f32, end: f32, color: Hsla, fades: bool) {
+        if !fades {
+            self.line(window, points, color);
+            return;
+        }
+        // In slices one high, each a little fainter: the points where the
+        // line crosses y.
+        let at = |y: f32| {
+            let next = points.iter().position(|p| p.1 >= y).unwrap_or(points.len() - 1).max(1);
+            let (a, b) = (points[next - 1], points[next]);
+            let t = if b.1 > a.1 { ((y - a.1) / (b.1 - a.1)).clamp(0.0, 1.0) } else { 1.0 };
+            (a.0 + (b.0 - a.0) * t, y)
+        };
+        let mut solid: Vec<_> = points.iter().copied().filter(|p| p.1 < fade_start).collect();
+        solid.push(at(fade_start));
+        self.line(window, &solid, color);
+        let mut y = fade_start;
+        while y < end {
+            let to = (y + 1.0).min(end);
+            let alpha = 1.0 - ((y + to) / 2.0 - fade_start) / (end - fade_start);
+            self.line(window, &[at(y), at(to)], color.opacity(alpha));
+            y = to;
+        }
+    }
+
+    fn circle(&self, window: &mut Window, (x, y): (f32, f32), radius: f32, color: Hsla) {
+        let origin = point(self.origin.x + px(x - radius), self.origin.y + px(y - radius));
+        window.paint_quad(fill(Bounds::new(origin, size(px(radius * 2.0), px(radius * 2.0))), color).corner_radii(px(radius)));
     }
 }
 

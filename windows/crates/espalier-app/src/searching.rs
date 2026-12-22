@@ -90,6 +90,7 @@ impl MainWindow {
             return;
         }
         self.search = SearchState { place, ..Default::default() };
+        self.sync_line();
         let prompt = self.search_prompt();
         self.search_field.update(cx, |field, cx| {
             field.set_placeholder(prompt, cx);
@@ -155,19 +156,24 @@ impl MainWindow {
         let Some(sha) = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| c.sha.clone()) else { return };
         self.search.current = Some(sha);
         self.select_commit(ix);
-        let first = usize::from(self.listed_comparison().is_none());
-        self.history_scroll.scroll_to_item(ix + first, gpui::ScrollStrategy::Center);
+        self.history_scroll.scroll_to_item(ix + self.first_commit_row(), gpui::ScrollStrategy::Center);
     }
 
     fn can_load_more(&self) -> bool {
+        if self.is_simple() {
+            return self.simple.line.as_ref().is_some_and(|l| !l.is_complete);
+        }
         self.listed_comparison().is_none() && self.snapshot.as_ref().is_ok_and(|s| !s.is_complete)
     }
 
     /// Loads the next page once the list shows near its end.
     pub(crate) fn load_more_near_end(&mut self, last_shown: usize, cx: &mut Context<Self>) {
-        let count = self.snapshot.as_ref().map_or(0, |s| s.commits.len());
+        let (count, listed) = match &self.simple.line {
+            Some(line) if self.is_simple() => (line.len(), self.simple.commits.len()),
+            _ => self.snapshot.as_ref().map_or((0, 0), |s| (s.commits.len(), s.commits.len())),
+        };
         // A larger limit than what's loaded is already on its way.
-        if self.can_load_more() && last_shown + PREFETCH_DISTANCE >= count && self.history_limit <= count {
+        if self.can_load_more() && last_shown + PREFETCH_DISTANCE >= listed && self.history_limit <= count {
             self.history_limit += HISTORY_PAGE;
             self.refresh(cx);
         }
