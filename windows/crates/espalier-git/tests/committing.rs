@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use espalier_git::{
-    create_commit, get_line_counts, get_status, get_working_directory_diff, DiffLineKind, ExecOptions, FileDiff, FileToCommit, GitRuntime, LineSelection,
+    create_commit, files_diff_text, get_line_counts, get_status, get_working_directory_diff, DiffLineKind, ExecOptions, FileDiff, FileToCommit, GitRuntime, LineSelection,
     WorkingDirectoryFile,
 };
 
@@ -327,4 +327,38 @@ fn counts_each_files_lines() {
     assert_eq!(counts.get("untracked.txt"), Some(&(2, 0)));
     assert_eq!(counts.get("renamed.txt"), Some(&(0, 0)));
     assert_eq!(counts.get("bin.dat"), None);
+}
+
+#[test]
+fn the_text_of_a_commit_to_be_leaves_the_index_alone() {
+    let repo = Repo::new();
+    let text = |files: &[FileToCommit], amending: Option<&str>| files_diff_text(&repo.rt, repo.path(), files, amending, &repo.opts).unwrap();
+    // Before the first commit, with no index at all.
+    repo.write("a.txt", b"one\ntwo\n");
+    let first = text(&[lines_where(&repo, "a.txt", |_, l| l == "one")], None);
+    assert!(first.contains("+one") && !first.contains("+two"), "{first}");
+    repo.commit_all("First");
+    let root = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    assert!(text(&[], Some(&root)).contains("+two"), "amending the first commit compares with nothing");
+
+    repo.write("a.txt", b"one\nthree\n");
+    repo.write("b [1].txt", b"bee\n");
+    repo.write("Cargo.lock", b"locked\n");
+    repo.write("staged.txt", b"by hand\n");
+    repo.git(&["add", "staged.txt"]);
+    let index = || fs::read(repo.path().join(".git/index")).unwrap();
+    let before = index();
+    let diff = text(&["a.txt", "b [1].txt", "Cargo.lock"].map(|n| whole(repo.file(n))), None);
+    assert!(diff.contains("+three") && diff.contains("+bee"), "{diff}");
+    assert!(!diff.contains("locked") && !diff.contains("by hand"), "{diff}");
+    // Alone, a lock file is what there is to say.
+    assert!(text(&[whole(repo.file("Cargo.lock"))], None).contains("+locked"));
+    assert_eq!(text(&[], None), "");
+    assert_eq!(index(), before);
+
+    // Amending adds the commit's own changes.
+    repo.commit("Second", &[whole(repo.file("b [1].txt"))]).unwrap();
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let amended = text(&[whole(repo.file("a.txt"))], Some(&head));
+    assert!(amended.contains("+bee") && amended.contains("+three") && !amended.contains("+one"), "{amended}");
 }

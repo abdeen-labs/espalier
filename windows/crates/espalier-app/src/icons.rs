@@ -120,6 +120,7 @@ icons! {
     Menu => "menu", "line.3.horizontal";
     Settings => "settings", "gearshape";
     Appearance => "paintbrush", "paintbrush.fill";
+    Sparkles => "sparkles", "sparkles";
     Prompts => "message-square-text", "text.bubble.fill";
     Integrations => "hammer", "hammer.fill";
     Terminal => "terminal", "terminal";

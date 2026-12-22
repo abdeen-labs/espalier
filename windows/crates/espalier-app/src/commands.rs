@@ -56,6 +56,7 @@ pub enum Command {
     RenameBranch,
     DeleteBranch,
     Commit,
+    GenerateMessage,
     GoToMessage,
     Amend,
     UndoCommit,
@@ -161,6 +162,7 @@ const MENUS: [(&str, &[Row]); 7] = [
         "Commit",
         &[
             keyed(C::Commit, "ctrl-enter"),
+            keyed(C::GenerateMessage, "ctrl-alt-g"),
             keyed(C::GoToMessage, "ctrl-j"),
             row(C::Amend),
             LINE,
@@ -183,6 +185,10 @@ const MENUS: [(&str, &[Row]); 7] = [
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = espalier, no_json)]
 struct RunCommand(usize, usize);
+
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = espalier, no_json)]
+struct CloseFront;
 
 /// "ctrl-shift-n" as Windows writes it: "Ctrl+Shift+N".
 pub fn shortcut_label(key: &str) -> String {
@@ -241,6 +247,7 @@ impl Command {
             C::RenameBranch => "Rename…",
             C::DeleteBranch => "Delete…",
             C::Commit => "Commit Changes",
+            C::GenerateMessage => "Generate Commit Message",
             C::GoToMessage => "Go to Commit Message",
             C::Amend => "Amend Last Commit",
             C::UndoCommit => "Undo Commit…",
@@ -273,8 +280,19 @@ impl MainWindow {
                 }
             }
         }
+        bindings.push(KeyBinding::new("escape", CloseFront, None));
         cx.bind_keys(bindings);
         let (this, handle) = (cx.entity().downgrade(), window.window_handle());
+        // Escape closes what's in front in this window.
+        let main = this.clone();
+        gpui::App::on_action(cx, move |_: &CloseFront, cx: &mut gpui::App| {
+            if cx.active_window().is_none_or(|active| active == handle) {
+                let main = main.clone();
+                cx.defer(move |cx| {
+                    let _ = main.update(cx, |this, cx| this.close_front(cx));
+                });
+            }
+        });
         gpui::App::on_action(cx, move |RunCommand(m, r): &RunCommand, cx: &mut gpui::App| {
             let Some((command, _)) = MENUS[*m].1[*r] else { return };
             let this = this.clone();
@@ -440,6 +458,7 @@ impl MainWindow {
                 (idle && Some(reference) != current.as_ref()).then(|| Some(MenuAction::DeleteBranch(reference.clone())))
             }
             C::Commit => done(self.busy.is_none() && self.place == Place::Changes),
+            C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
             C::GoToMessage => done(snapshot.is_some()),
             C::Amend => done(idle && snapshot.is_some_and(|s| s.status.current_tip.is_some())),
             C::UndoCommit => self.undoable_commit().filter(|_| idle).map(|c| Some(MenuAction::UndoCommit(c.sha.clone()))),
@@ -545,6 +564,10 @@ impl MainWindow {
             C::NewBranch => self.open_new_branch(window, cx),
             C::CreatePullRequest => self.create_pull_request(cx),
             C::Commit => self.commit(cx),
+            C::GenerateMessage => {
+                self.show_place(Place::Changes, cx);
+                self.generate_message(cx);
+            }
             C::GoToMessage => {
                 self.show_place(Place::Changes, cx);
                 self.pending_focus = Some(self.changes.summary.read(cx).focus_handle(cx));

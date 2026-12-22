@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use espalier_ai::{AuthKind, Feature};
 use espalier_git::{config_lock_file, global_config_path, global_settings, is_valid_author_name, sanitized_ref_name, set_global_value};
 use espalier_git::{ExecOptions, GitError, GlobalSettings};
 use espalier_theme::{metrics, text_style, BackgroundTint, Color, DesignPalette, DesignTheme, Dynamic, Look, Theme};
@@ -37,10 +38,11 @@ pub enum Pane {
     Integrations,
     Appearance,
     Prompts,
+    Ai,
 }
 
 impl Pane {
-    const ALL: [Self; 5] = [Self::Accounts, Self::Git, Self::Integrations, Self::Appearance, Self::Prompts];
+    const ALL: [Self; 6] = [Self::Accounts, Self::Git, Self::Integrations, Self::Appearance, Self::Prompts, Self::Ai];
 
     fn title(self) -> &'static str {
         match self {
@@ -49,6 +51,7 @@ impl Pane {
             Self::Integrations => "Integrations",
             Self::Appearance => "Appearance",
             Self::Prompts => "Prompts",
+            Self::Ai => "AI",
         }
     }
 
@@ -59,6 +62,7 @@ impl Pane {
             Self::Integrations => Icon::Integrations,
             Self::Appearance => Icon::Appearance,
             Self::Prompts => Icon::Prompts,
+            Self::Ai => Icon::Sparkles,
         }
     }
 
@@ -69,6 +73,7 @@ impl Pane {
             Self::Integrations => Dynamic::fixed(0xE0A21B, 0xC48A10),
             Self::Appearance => Dynamic::fixed(0xD34B8E, 0xBA3D7C),
             Self::Prompts => Dynamic::fixed(0x1C9C9A, 0x178685),
+            Self::Ai => Dynamic::fixed(0x9061D6, 0x7D52C2),
         }
     }
 }
@@ -79,6 +84,8 @@ type Choose = Rc<dyn Fn(usize, &mut SettingsWindow, &mut Context<SettingsWindow>
 struct PopUp {
     position: Point<Pixels>,
     titles: Vec<String>,
+    /// Headings, by the choice each is above.
+    headings: Vec<(usize, String)>,
     chosen: Option<usize>,
     width: f32,
     choose: Choose,
@@ -470,6 +477,21 @@ impl SettingsWindow {
     /// A pop-up's capsule: the choice, and the list it opens on a click.
     #[allow(clippy::too_many_arguments)]
     fn pop_up(&self, t: &Theme, id: &'static str, width: f32, titles: Vec<String>, chosen: Option<usize>, choose: Choose, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.sectioned_pop_up(t, id, width, titles, Vec::new(), chosen, choose, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sectioned_pop_up(
+        &self,
+        t: &Theme,
+        id: &'static str,
+        width: f32,
+        titles: Vec<String>,
+        headings: Vec<(usize, String)>,
+        chosen: Option<usize>,
+        choose: Choose,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let d = &t.definition;
         let title = chosen.and_then(|ix| titles.get(ix).cloned()).unwrap_or_default();
         sans(div(), t, text_style::BODY, 500)
@@ -486,7 +508,7 @@ impl SettingsWindow {
             .bg(t.col(d.field))
             .hover(|s| s.bg(t.col(d.hover)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), chosen, width, choose: choose.clone() });
+                this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), headings: headings.clone(), chosen, width, choose: choose.clone() });
                 cx.notify();
             }))
             .child(div().flex_1().min_w_0().truncate().child(title))
@@ -496,7 +518,7 @@ impl SettingsWindow {
     fn popup_layer(&self, t: &Theme, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let popup = self.popup.as_ref()?;
         let d = &t.definition;
-        let height = (popup.titles.len() as f32 * 26. + 12.).min(HEIGHT - 16.);
+        let height = ((popup.titles.len() + popup.headings.len()) as f32 * 26. + 12.).min(HEIGHT - 16.);
         let viewport = window.viewport_size();
         let left = popup.position.x.min(viewport.width - px(popup.width + 24.)).max(px(8.));
         let top = popup.position.y.min(viewport.height - px(height + 8.)).max(px(8.));
@@ -517,6 +539,11 @@ impl SettingsWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         for (ix, title) in popup.titles.iter().enumerate() {
             let choose = popup.choose.clone();
+            if let Some((_, heading)) = popup.headings.iter().find(|(at, _)| *at == ix) {
+                list = list.child(
+                    sans(div(), t, 11., 600).h(px(26.)).flex_shrink_0().px(px(8.)).flex().items_center().text_color(t.col(d.text3)).child(div().truncate().child(heading.clone())),
+                );
+            }
             list = list.child(
                 sans(div(), t, text_style::BODY, 400)
                     .id(ix)
@@ -817,15 +844,173 @@ impl SettingsWindow {
     }
 
     /// Opens the sign-in sheet, which is on the main window.
-    fn sign_in(&mut self, enterprise: bool, again: Option<espalier_github::Account>, cx: &mut Context<Self>) {
-        self.account_problem = None;
-        self.main.update(cx, |main, cx| main.open_sign_in(enterprise, again.as_ref(), cx));
+    /// Does something in the main window, where its sheet opens.
+    fn in_main_window(&mut self, act: impl FnOnce(&mut MainWindow, &mut Context<MainWindow>), cx: &mut Context<Self>) {
+        self.main.update(cx, act);
         if cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some() {
             return;
         }
         for window in cx.windows().into_iter().filter_map(|w| w.downcast::<MainWindow>()) {
             let _ = window.update(cx, |_, window, _| window.activate_window());
         }
+    }
+
+    fn note_row(&self, t: &Theme, text: &str) -> Div {
+        div().py(px(ROW_PADDING)).child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(text.to_string()))
+    }
+
+    fn ai_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let d = &t.definition;
+        let p = self.preferences(cx);
+        let switch = self.toggle_row(
+            t,
+            "Use AI features",
+            Some("Generate commit messages and resolve conflicts with models from providers you set up. When off, Espalier shows no AI features and sends nothing to any provider."),
+            p.ai_enabled,
+            |p, on| p.ai_enabled = on,
+            cx,
+        );
+        if !p.ai_enabled {
+            return vec![self.section(t, None, vec![switch])];
+        }
+        let settings = &self.main.read(cx).ai.settings;
+        let providers = settings.providers().to_vec();
+        let models: Vec<(String, String)> = settings
+            .models()
+            .map(|(p, m)| (p.id.clone(), m.reasoning_effort.map_or(m.name.clone(), |e| format!("{} ({})", m.name, e.title()))))
+            .collect();
+        let chosen = Feature::ALL.map(|f| settings.model(f).and_then(|(p, m)| settings.models().position(|(q, n)| p.id == q.id && m.id == n.id)));
+        let agreed: Vec<(espalier_ai::Provider, Vec<Feature>)> =
+            providers.iter().map(|p| (p.clone(), settings.agreed(p))).filter(|(_, features)| !features.is_empty()).collect();
+
+        let mut rows = Vec::new();
+        if providers.is_empty() {
+            rows.push(self.note_row(t, "Add a provider to use your own API keys with OpenAI-compatible endpoints, Azure, Anthropic, or local providers like Ollama."));
+        }
+        for provider in &providers {
+            let count = provider.models.len();
+            let detail = format!("{} · {}", crate::provider_sheet::kind_short_title(provider.kind), if count == 1 { "1 model".into() } else { format!("{} models", formatting::count(count)) });
+            let (id, name, auth) = (provider.id.clone(), provider.name.clone(), provider.auth_kind);
+            let act: Choose = Rc::new(move |ix, this, cx| {
+                let (id, name) = (id.clone(), name.clone());
+                this.in_main_window(
+                    move |main, cx| {
+                        if ix == 0 {
+                            return main.open_provider_sheet(Some(&id), cx);
+                        }
+                        let message = match auth {
+                            AuthKind::ApiKey => "Its API key will also be removed from Windows' Credential Manager.",
+                            AuthKind::Bearer => "Its bearer token will also be removed from Windows' Credential Manager.",
+                            AuthKind::None => "Models that use it will no longer be available.",
+                        };
+                        let action = crate::discarding::Confirmed::RemoveAiProvider(id);
+                        main.ask(crate::branches::Question { title: format!("Remove \"{name}\"?"), message: message.into(), button: "Remove".into(), action }, cx);
+                    },
+                    cx,
+                );
+            });
+            let more = div()
+                .id(SharedString::from(format!("provider-{}", provider.id)))
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(|s| s.bg(t.col(d.hover)))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                    let titles = vec!["Edit…".to_string(), "Remove…".to_string()];
+                    this.popup = Some(PopUp { position: event.position(), titles, headings: Vec::new(), chosen: None, width: 140., choose: act.clone() });
+                    cx.notify();
+                }))
+                .child(icon(Icon::Ellipsis, 15., t.col(d.text2)));
+            let badge = espalier_ai::is_local_address(&provider.base_url)
+                .then(|| sans(div(), t, 11., 500).px(px(7.)).py(px(1.)).rounded_full().bg(t.col(d.field)).text_color(t.col(d.text2)).child("Local"));
+            rows.push(
+                div()
+                    .min_h(px(ROW_HEIGHT))
+                    .py(px(ROW_PADDING))
+                    .flex()
+                    .items_center()
+                    .gap(px(ROW_SPACING))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().flex().items_center().gap(px(8.)).child(sans(div(), t, text_style::BODY, 500).truncate().child(provider.name.clone())).children(badge))
+                            .child(sans(div(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(detail)),
+                    )
+                    .child(more),
+            );
+        }
+        let add = self.button(t, "add-provider", "Add Provider…").on_click(cx.listener(|this, _, _, cx| this.in_main_window(|main, cx| main.open_provider_sheet(None, cx), cx)));
+        rows.push(div().min_h(px(ROW_HEIGHT)).py(px(ROW_PADDING)).flex().items_center().justify_end().child(add));
+
+        let mut choices = Vec::new();
+        if models.is_empty() {
+            choices.push(self.note_row(t, "Add a provider with at least one model to choose the models AI features use."));
+        } else {
+            let mut headings: Vec<(usize, String)> = Vec::new();
+            for (ix, (provider, _)) in models.iter().enumerate() {
+                if ix == 0 || models[ix - 1].0 != *provider {
+                    headings.push((ix, providers.iter().find(|p| p.id == *provider).map(|p| p.name.clone()).unwrap_or_default()));
+                }
+            }
+            let pickers = [("ai-commit-model", "Commit messages", None), ("ai-conflict-model", "Conflict resolution", Some("Model changes apply to future conflict resolutions."))];
+            for ((feature, chosen), (id, title, description)) in Feature::ALL.into_iter().zip(chosen).zip(pickers) {
+                // "None" shows until one of several is chosen.
+                let offset = usize::from(chosen.is_none());
+                let mut titles: Vec<String> = chosen.is_none().then(|| "None".to_string()).into_iter().collect();
+                titles.extend(models.iter().map(|(_, title)| title.clone()));
+                let headings = headings.iter().map(|(ix, heading)| (ix + offset, heading.clone())).collect();
+                let choose: Choose = Rc::new(move |ix, this, cx| {
+                    let Some(ix) = ix.checked_sub(offset) else { return };
+                    this.main.update(cx, |main, cx| {
+                        if let Err(message) = main.ai.settings.choose_model(feature, ix) {
+                            main.notice = Some(crate::branches::Notice { message, is_error: true });
+                        }
+                        cx.notify();
+                    });
+                });
+                let picker = self.sectioned_pop_up(t, id, CONTROL_WIDTH, titles, headings, chosen.or(Some(0)), choose, cx);
+                choices.push(self.row(t, title, description, picker));
+            }
+        }
+        choices.push(self.toggle_row(t, "Always use AI when conflicts are detected", None, p.always_uses_ai_for_conflicts, |p, on| p.always_uses_ai_for_conflicts = on, cx));
+
+        let mut sharing = vec![self.note_row(t, "Espalier sends diffs and file contents only to the providers you choose, and asks before the first request to each one.")];
+        if agreed.is_empty() {
+            sharing.push(self.note_row(t, "You haven't allowed any provider to receive your data."));
+        }
+        for (provider, features) in agreed {
+            let titles = match features.as_slice() {
+                [Feature::CommitMessageGeneration, _] => "Commit messages, conflict resolution",
+                [Feature::CommitMessageGeneration] => "Commit messages",
+                _ => "Conflict resolution",
+            };
+            let host = espalier_ai::Disclosure::of(features[0], &provider).host;
+            let id = provider.id.clone();
+            let revoke = self.button(t, SharedString::from(format!("revoke-{id}")), "Revoke").on_click(cx.listener(move |this, _, _, cx| {
+                this.main.update(cx, |main, cx| {
+                    if let Err(message) = main.ai.settings.revoke(&id) {
+                        main.notice = Some(crate::branches::Notice { message, is_error: true });
+                    }
+                    cx.notify();
+                });
+            }));
+            sharing.push(self.row(t, &provider.name, Some(&format!("{titles} · {host}")), revoke));
+        }
+        vec![
+            self.section(t, None, vec![switch]),
+            self.section(t, Some("Providers"), rows),
+            self.section(t, Some("Models"), choices),
+            self.section(t, Some("Data sharing"), sharing),
+        ]
+    }
+
+    fn sign_in(&mut self, enterprise: bool, again: Option<espalier_github::Account>, cx: &mut Context<Self>) {
+        self.account_problem = None;
+        self.in_main_window(|main, cx| main.open_sign_in(enterprise, again.as_ref(), cx), cx);
     }
 
     fn integrations_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
@@ -1112,13 +1297,14 @@ impl SettingsWindow {
     fn prompts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let p = self.preferences(cx);
         type Flag = fn(&mut Confirmations) -> &mut bool;
-        let rows: [(&'static str, Flag); 8] = [
+        let rows: [(&'static str, Flag); 9] = [
             ("Removing repositories", |c| &mut c.remove_repository),
             ("Discarding changes", |c| &mut c.discard),
             ("Discarding a stash", |c| &mut c.discard_stash),
             ("Checking out a commit", |c| &mut c.checkout_commit),
             ("Force pushing", |c| &mut c.force_push),
             ("Undoing a commit", |c| &mut c.undo_commit),
+            ("Replacing a message with a generated one", |c| &mut c.override_message),
             ("Removing worktrees", |c| &mut c.remove_worktree),
             ("Quitting with an unfinished commit message", |c| &mut c.quit_with_message),
         ];
@@ -1231,6 +1417,7 @@ impl Render for SettingsWindow {
             Pane::Integrations => self.integrations_pane(&t, cx),
             Pane::Appearance => self.appearance_pane(&t, cx),
             Pane::Prompts => self.prompts_pane(&t, cx),
+            Pane::Ai => self.ai_pane(&t, cx),
         };
         let is_cards = !d.is_frost();
         let title = if is_cards { sans(div(), &t, text_style::TITLE, 700) } else { sans(div(), &t, text_style::HEADLINE, 600) };

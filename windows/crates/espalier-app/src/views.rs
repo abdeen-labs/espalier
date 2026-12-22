@@ -109,8 +109,10 @@ pub struct MainWindow {
     pub(crate) branch: crate::branch_place::BranchState,
     pub(crate) github: crate::github::GitHubState,
     pub(crate) pull: crate::pull_requests::PullRequestView,
-    /// The window's width when it was last drawn.
+    pub(crate) ai: crate::ai::AiState,
+    /// The window's size when it was last drawn.
     pub(crate) window_width: f32,
+    pub(crate) window_height: f32,
     /// Counts the sign-ins started.
     pub(crate) sign_ins: u64,
     /// Where the current branch was before a rewrite that's running.
@@ -135,6 +137,21 @@ pub struct MainWindow {
     pub(crate) pending_message: Option<String>,
     /// The repositories added and the app's other saved state.
     pub(crate) store: crate::store::Store,
+}
+
+impl MainWindow {
+    /// Closes the menu, sheet, alert or popover in front, or stops writing
+    /// the commit message.
+    pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
+        if self.menu.take().is_some() {
+        } else if self.sheet.is_some() {
+            self.cancel_sheet(cx);
+        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
+        } else {
+            self.cancel_generation(cx);
+        }
+        cx.notify();
+    }
 }
 
 /// Where popovers under the location control start.
@@ -211,7 +228,9 @@ impl MainWindow {
             branch: Default::default(),
             github: crate::github::GitHubState::load(),
             pull: Default::default(),
+            ai: crate::ai::AiState::load(),
             window_width: metrics::window::DEFAULT_WIDTH,
+            window_height: metrics::window::DEFAULT_HEIGHT,
             sign_ins: 0,
             rewrite: None,
             next_worktree: None,
@@ -313,6 +332,7 @@ impl Render for MainWindow {
         self.follow_place(cx);
         self.follow_github(cx);
         self.window_width = window.viewport_size().width.into();
+        self.window_height = window.viewport_size().height.into();
         if let Place::PullRequest(number) = self.place {
             self.load_pull_request_changes(number, cx);
         }
@@ -394,6 +414,7 @@ impl Render for MainWindow {
             .children(toast)
             .children(popover)
             .children(self.checks_popover(window, cx))
+            .children(self.sparkle_popover(window, cx))
             .children(sheet)
             .children(alert)
             .children(menu)

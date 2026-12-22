@@ -21,7 +21,7 @@ const SHEET_SPACING: f32 = 20.;
 const SHEET_TITLE_SPACING: f32 = 4.;
 /// Metrics.Sheet's widths.
 pub(crate) const SHEET_COMPACT_WIDTH: f32 = 420.;
-const SHEET_STANDARD_WIDTH: f32 = 520.;
+pub(crate) const SHEET_STANDARD_WIDTH: f32 = 520.;
 /// ChoiceList's rows.
 const CHOICE_SPACING: f32 = 6.;
 const CHOICE_H_PADDING: f32 = 12.;
@@ -62,6 +62,10 @@ pub enum Sheet {
     KeyboardShortcuts,
     /// "Sign In to GitHub.com" or an Enterprise server.
     SignIn(crate::sign_in::SignInSheet),
+    /// "Add Provider" or "Edit Provider".
+    Provider(Box<crate::provider_sheet::ProviderSheet>),
+    /// "Send Changes to X?", before the first request to a provider.
+    AiConsent(espalier_ai::Disclosure),
     /// A question before something that can't be taken back.
     Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
 }
@@ -227,6 +231,7 @@ impl MainWindow {
             Confirmed::ForcePush => confirm.force_push,
             Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
             Confirmed::CommitFiltered => confirm.commit_filtered,
+            Confirmed::ReplaceMessage => confirm.override_message,
             _ => true,
         }
     }
@@ -239,12 +244,16 @@ impl MainWindow {
         if matches!(self.sheet, Some(Sheet::SignIn(_))) {
             return self.confirm_sign_in(cx);
         }
+        if matches!(self.sheet, Some(Sheet::Provider(_))) {
+            return self.confirm_provider(cx);
+        }
         match self.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
-            Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_)) => {}
+            Some(Sheet::AiConsent(disclosure)) => self.agree_to_send(disclosure, cx),
+            Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
                 let text = name.read(cx).text().trim().to_string();
                 let Some(runtime) = self.runtime.clone() else { return };
@@ -331,7 +340,13 @@ impl MainWindow {
     }
 
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
-        self.sheet = None;
+        let is_model = match &mut self.sheet {
+            Some(Sheet::Provider(sheet)) => sheet.close_model(),
+            _ => false,
+        };
+        if !is_model {
+            self.sheet = None;
+        }
         cx.notify();
     }
 
@@ -613,6 +628,8 @@ impl MainWindow {
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
+            Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
+            Sheet::AiConsent(disclosure) => return self.consent_layer(disclosure, cx),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
             Sheet::Confirm { title, message, button, action } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))

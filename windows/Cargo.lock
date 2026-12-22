@@ -1048,10 +1048,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "espalier-ai"
+version = "0.1.0"
+dependencies = [
+ "espalier-github",
+ "getrandom 0.3.4",
+ "jiff",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "espalier-app"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "espalier-ai",
  "espalier-core",
  "espalier-git",
  "espalier-github",

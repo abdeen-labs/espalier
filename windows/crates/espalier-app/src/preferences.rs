@@ -81,6 +81,9 @@ pub struct Preferences {
     pub confirm: Confirmations,
     pub changes_strategy: ChangesStrategy,
     pub warns_of_long_summaries: bool,
+    /// Off hides every AI feature and sends nothing.
+    pub ai_enabled: bool,
+    pub always_uses_ai_for_conflicts: bool,
     /// The editor and shell picked by name; a custom one by its command.
     pub editor: Option<String>,
     pub shell: Option<String>,
@@ -100,6 +103,8 @@ impl Default for Preferences {
             confirm: Confirmations::default(),
             changes_strategy: ChangesStrategy::Ask,
             warns_of_long_summaries: false,
+            ai_enabled: true,
+            always_uses_ai_for_conflicts: false,
             editor: None,
             shell: None,
         }
@@ -166,6 +171,9 @@ impl MainWindow {
         change(&mut self.store.preferences);
         if self.store.preferences != before {
             self.store.save();
+            if !self.store.preferences.ai_enabled {
+                self.reset_generation(cx);
+            }
             self.apply_preferences(cx);
         }
     }

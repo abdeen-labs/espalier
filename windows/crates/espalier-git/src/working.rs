@@ -420,6 +420,71 @@ pub fn commit_files(
     Ok(head.stdout_text().trim().to_string())
 }
 
+/// The most text `files_diff_text` gives.
+const MAX_DIFF_TEXT: usize = 10 * 1024 * 1024;
+
+/// Files left out of `files_diff_text` when others changed too: they say
+/// little, at length.
+const LOCK_FILES: [&str; 20] = [
+    "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb", "cargo.lock", "poetry.lock", "pipfile.lock",
+    "uv.lock", "gemfile.lock", "composer.lock", "go.sum", "podfile.lock", "package.resolved", "flake.lock", "mix.lock", "pubspec.lock",
+    "gradle.lockfile", "packages.lock.json",
+];
+
+/// The diff of the commit `files` would make, or the commit `amending`
+/// would become with them. They're staged in a copy of the index, so the
+/// repository's own is only read (getFilesDiffText).
+pub fn files_diff_text(runtime: &GitRuntime, path: &Path, files: &[FileToCommit], amending: Option<&str>, base: &ExecOptions) -> Result<String, GitError> {
+    const NAME: &str = "getFilesDiffText";
+    let failed = |e: std::io::Error| GitError::Parse(format!("Couldn't copy the index. {e}"));
+    let index = runtime.git(&["rev-parse", "--git-path", "index"], path, NAME, base)?.stdout_text();
+    let index = path.join(index.trim_end_matches(['\r', '\n']));
+    let folder = tempfile::tempdir().map_err(failed)?;
+    let copy = folder.path().join("index");
+    match std::fs::copy(&index, &copy) {
+        Ok(_) => {}
+        // Nothing was ever staged.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(failed(error)),
+    }
+    let mut options = base.clone();
+    options.env.insert("GIT_INDEX_FILE".into(), Some(copy.to_string_lossy().into_owned()));
+    unstage_all(runtime, path, &options)?;
+    stage_files(runtime, path, files, &options)?;
+
+    let against = match amending {
+        Some(sha) => {
+            let parent = format!("{sha}^");
+            let mut quiet = base.clone();
+            quiet.success_exit_codes = vec![0, 1];
+            let has_parent = runtime.git(&["rev-parse", "--verify", "--quiet", &parent], path, NAME, &quiet)?.exit_code == 0;
+            if has_parent {
+                Some(parent)
+            } else {
+                let mut empty = base.clone();
+                empty.stdin = Some(Vec::new());
+                Some(runtime.git(&["hash-object", "-t", "tree", "--stdin"], path, NAME, &empty)?.stdout_text().trim().to_string())
+            }
+        }
+        None => None,
+    };
+    let diff = |specs: &[String]| {
+        let mut args = vec!["diff", "--no-ext-diff", "--patch-with-raw", "--no-color", "--staged"];
+        args.extend(against.as_deref());
+        args.push("--");
+        args.extend(specs.iter().map(String::as_str));
+        let output = runtime.git(&args, path, NAME, &options)?;
+        if output.stdout.len() > MAX_DIFF_TEXT {
+            return Err(GitError::Parse("Diff is too large to render".into()));
+        }
+        Ok(output.stdout_text())
+    };
+    let mut specs = vec![":(top)".to_string()];
+    specs.extend(LOCK_FILES.map(|name| format!(":(top,exclude,glob,icase)**/{name}")));
+    let rest = diff(&specs)?;
+    if rest.is_empty() { diff(&[]) } else { Ok(rest) }
+}
+
 /// Empties the index of changes: it matches HEAD again.
 pub fn unstage_all(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
     runtime.git(&["reset", "--", "."], path, "unstageAll", base).map(|_| ())

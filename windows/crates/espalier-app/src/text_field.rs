@@ -15,7 +15,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
     text_field,
-    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit, Clear]
+    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit, Clear, FocusNext, FocusPrevious]
 );
 
 /// The keys a text field takes (the platform's: Ctrl on Windows).
@@ -43,6 +43,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", Enter, context),
         KeyBinding::new("ctrl-enter", Submit, context),
         KeyBinding::new("escape", Clear, context),
+        KeyBinding::new("tab", FocusNext, context),
+        KeyBinding::new("shift-tab", FocusPrevious, context),
     ]);
 }
 
@@ -55,6 +57,9 @@ pub enum FieldEvent {
     /// Ctrl+Enter: commit.
     Submit,
 }
+
+/// What a secret's characters are drawn as.
+const DOT: &str = "\u{2022}";
 
 /// How a field draws its text.
 #[derive(Clone)]
@@ -108,6 +113,10 @@ pub struct TextField {
     read_only: bool,
     /// A search field, which Escape empties.
     is_search: bool,
+    /// A key: drawn as dots, and never copied.
+    is_secret: bool,
+    /// How far a one-line field is scrolled sideways.
+    scroll_x: Pixels,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -115,7 +124,7 @@ impl EventEmitter<FieldEvent> for TextField {}
 impl TextField {
     pub fn new(cx: &mut Context<Self>, placeholder: impl Into<SharedString>, multiline: bool, look: FieldLook) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: String::new(),
             placeholder: placeholder.into(),
             multiline,
@@ -131,7 +140,28 @@ impl TextField {
             is_selecting: false,
             read_only: false,
             is_search: false,
+            is_secret: false,
+            scroll_x: px(0.),
         }
+    }
+
+    /// Draws dots for the text and keeps it off the clipboard.
+    pub fn secret(mut self) -> Self {
+        self.is_secret = true;
+        self
+    }
+
+    /// Where an index of the text is in what's drawn.
+    fn shown_index(&self, index: usize) -> usize {
+        if self.is_secret { self.content[..index].chars().count() * DOT.len() } else { index }
+    }
+
+    /// Where an index of what's drawn is in the text.
+    fn index_of_shown(&self, index: usize) -> usize {
+        if !self.is_secret {
+            return index;
+        }
+        self.content.char_indices().nth(index / DOT.len()).map_or(self.content.len(), |(i, _)| i)
     }
 
     /// Makes Escape empty the field.
@@ -308,13 +338,13 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() {
+        if !self.is_secret && !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()));
         }
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected_range.is_empty() && !self.read_only {
+        if !self.is_secret && !self.selected_range.is_empty() && !self.read_only {
             cx.write_to_clipboard(ClipboardItem::new_string(self.content[self.selected_range.clone()].to_string()));
             self.replace_text_in_range(None, "", window, cx);
         }
@@ -325,6 +355,11 @@ impl TextField {
     fn on_mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = true;
         let index = self.index_for_position(event.position);
+        if event.click_count >= 2 && self.is_secret {
+            self.move_to(0, window, cx);
+            self.select_to(self.content.len(), window, cx);
+            return;
+        }
         if event.click_count >= 2 {
             // A double click selects the word.
             let (start, end) = self
@@ -409,8 +444,8 @@ impl TextField {
     /// The index nearest a point in the window.
     fn index_for_position(&self, position: Point<Pixels>) -> usize {
         let Some(bounds) = self.last_bounds else { return 0 };
-        let local = point(position.x - bounds.left(), position.y - bounds.top() + self.scroll_y);
-        self.index_for_local(local)
+        let local = point(position.x - bounds.left() + self.scroll_x, position.y - bounds.top() + self.scroll_y);
+        self.index_of_shown(self.index_for_local(local))
     }
 
     fn index_for_local(&self, local: Point<Pixels>) -> usize {
@@ -510,7 +545,7 @@ impl EntityInputHandler for TextField {
     fn text_for_range(&mut self, range: Range<usize>, actual: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
         let range = self.range_from_utf16(&range);
         actual.replace(self.range_to_utf16(&range));
-        Some(self.content[range].to_string())
+        Some(if self.is_secret { DOT.repeat(self.content[range].encode_utf16().count()) } else { self.content[range].to_string() })
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
@@ -577,12 +612,12 @@ impl EntityInputHandler for TextField {
 
     fn bounds_for_range(&mut self, range: Range<usize>, bounds: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
         let range = self.range_from_utf16(&range);
-        let start = self.position_for_index(range.start);
-        let end = self.position_for_index(range.end);
+        let start = self.position_for_index(self.shown_index(range.start));
+        let end = self.position_for_index(self.shown_index(range.end));
         let top = bounds.top() - self.scroll_y;
         Some(Bounds::from_corners(
-            point(bounds.left() + start.x, top + start.y),
-            point(bounds.left() + end.x, top + end.y + self.look.line_height),
+            point(bounds.left() + start.x - self.scroll_x, top + start.y),
+            point(bounds.left() + end.x - self.scroll_x, top + end.y + self.look.line_height),
         ))
     }
 
@@ -621,6 +656,8 @@ impl Render for TextField {
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrevious, window, cx| window.focus_prev(cx)))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
@@ -681,10 +718,12 @@ impl Element for TextElement {
         let lh = look.line_height;
         let (text, color) = if field.content.is_empty() {
             (field.placeholder.to_string(), look.placeholder)
+        } else if field.is_secret {
+            (DOT.repeat(field.content.chars().count()), look.color)
         } else {
             (field.content.clone(), look.color)
         };
-        let marked = if field.content.is_empty() { None } else { field.marked_range.clone() };
+        let marked = if field.content.is_empty() || field.is_secret { None } else { field.marked_range.clone() };
         let wrap = field.multiline.then_some(bounds.size.width);
         // Each paragraph shaped on its own, wrapped to the field's width.
         let mut layout = Vec::new();
@@ -721,8 +760,8 @@ impl Element for TextElement {
         }
         let text_height = top.max(lh);
         let is_placeholder = field.content.is_empty();
-        let selected = field.selected_range.clone();
-        let cursor = field.cursor_offset();
+        let selected = field.shown_index(field.selected_range.start)..field.shown_index(field.selected_range.end);
+        let cursor = field.shown_index(field.cursor_offset());
         let (selection_color, caret_color) = (look.selection, look.caret);
         let field_layout = layout;
         let scroll = field.scroll_y;
@@ -740,7 +779,15 @@ impl Element for TextElement {
             }
             point(px(0.), px(0.))
         };
-        let origin = point(bounds.left(), bounds.top() - scroll);
+        // A one-line field scrolls sideways to keep the caret in sight.
+        let mut scroll_x = px(0.);
+        if !field.multiline && !is_placeholder && field.focus_handle.is_focused(window) {
+            let caret_x = position(cursor).x;
+            let width = field_layout.first().map_or(px(0.), |(_, line, _)| line.size(lh).width);
+            let room = (bounds.size.width - px(2.)).max(px(0.));
+            scroll_x = field.scroll_x.min((width - room).max(px(0.))).max(caret_x - room).min(caret_x);
+        }
+        let origin = point(bounds.left() - scroll_x, bounds.top() - scroll);
         let mut quads = Vec::new();
         let mut caret = None;
         if selected.is_empty() {
@@ -762,6 +809,7 @@ impl Element for TextElement {
         self.field.update(cx, |field, _| {
             field.text_height = text_height;
             field.last_bounds = Some(bounds);
+            field.scroll_x = scroll_x;
         });
         Prepaint { lines: field_layout, is_placeholder, quads, caret }
     }
@@ -779,14 +827,14 @@ impl Element for TextElement {
         let field = self.field.read(cx);
         let focus = field.focus_handle.clone();
         let lh = field.look.line_height;
-        let scroll = field.scroll_y;
+        let (scroll_x, scroll) = (field.scroll_x, field.scroll_y);
         window.handle_input(&focus, ElementInputHandler::new(bounds, self.field.clone()), cx);
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             for quad in prepaint.quads.drain(..) {
                 window.paint_quad(quad);
             }
             for (_, line, top) in &prepaint.lines {
-                let _ = line.paint(point(bounds.left(), bounds.top() + *top - scroll), lh, gpui::TextAlign::Left, Some(bounds), window, cx);
+                let _ = line.paint(point(bounds.left() - scroll_x, bounds.top() + *top - scroll), lh, gpui::TextAlign::Left, Some(bounds), window, cx);
             }
             if focus.is_focused(window) {
                 if let Some(caret) = prepaint.caret.take() {

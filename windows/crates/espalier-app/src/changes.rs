@@ -58,6 +58,8 @@ const NOTE_CARD_PADDING: f32 = 11.0;
 const SUMMARY_TOP: f32 = 12.0;
 const SUMMARY_BOTTOM: f32 = 2.0;
 const DESCRIPTION_PADDING: f32 = 4.0;
+const FOOTER_HEIGHT: f32 = 34.0;
+const FOOTER_PADDING: f32 = 4.0;
 const COMPOSER_AVATAR: f32 = 20.0;
 const INSET_SMALL: f32 = 8.0;
 /// The pillow (Metrics.PillowButtons, Metrics.CommitButton).
@@ -373,7 +375,7 @@ impl MainWindow {
     fn can_commit(&self, cx: &Context<Self>) -> bool {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let has_summary = !summary.is_empty() || placeholder.is_some_and(|p| !p.is_empty());
-        (!included.is_empty() || self.changes.amending.is_some()) && has_summary && !self.changes.committing
+        (!included.is_empty() || self.changes.amending.is_some()) && has_summary && !self.changes.committing && !self.ai.is_generating()
     }
 
     pub(crate) fn commit_now(&mut self, cx: &mut Context<Self>) {
@@ -389,7 +391,7 @@ impl MainWindow {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
         let amend = self.changes.amending.is_some();
-        if (included.is_empty() && !amend) || summary.is_empty() || self.changes.committing {
+        if (included.is_empty() && !amend) || summary.is_empty() || self.changes.committing || self.ai.is_generating() {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
@@ -709,6 +711,11 @@ impl MainWindow {
             .and_then(|s| s.author.clone())
             .unwrap_or_default();
         let is_split = t.definition.is_frost();
+        // The author sits in the footer, or by the summary without one.
+        let author = self.avatar(&author_name, &author_email, COMPOSER_AVATAR);
+        let sparkle = self.sparkle(cx);
+        let has_footer = sparkle.is_some();
+        let (beside, footer) = if has_footer { (None, Some(author)) } else { (Some(author), None) };
         let card = div()
             .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
             .bg(t.col(t.definition.background))
@@ -734,10 +741,22 @@ impl MainWindow {
                                 .tooltip(crate::tooltip::tooltip(&t, "Great commit summaries are under 50 characters. Put more detail in the description.")),
                         )
                     })
-                    .child(self.avatar(&author_name, &author_email, COMPOSER_AVATAR)),
+                    .children(beside),
             )
             .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
-            .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).pb(px(NOTE_CARD_PADDING)).child(self.changes.description.clone()));
+            .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING))).child(self.changes.description.clone()))
+            .children(footer.map(|author| {
+                div()
+                    .h(px(FOOTER_HEIGHT))
+                    .pl(px(FOOTER_PADDING))
+                    .pr(px(NOTE_CARD_PADDING))
+                    .flex()
+                    .items_center()
+                    .when(is_split, |f| f.border_t_1().border_color(t.col(t.definition.line)))
+                    .children(sparkle)
+                    .child(div().flex_1())
+                    .child(author)
+            }));
 
         let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         let amending = self.changes.amending.is_some();
@@ -745,7 +764,7 @@ impl MainWindow {
         let enabled = if merging {
             self.unresolved_file().is_none() && !summary.is_empty() && self.busy.is_none()
         } else {
-            (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing
+            (!included.is_empty() || amending) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing && !self.ai.is_generating()
         };
         let lead = if merging {
             if self.busy.as_deref() == Some("Committing merge") { "Committing Merge".to_string() } else { "Commit Merge".to_string() }
@@ -769,6 +788,7 @@ impl MainWindow {
             .when(is_split, |c| c.border_t_1().border_color(t.col(t.definition.line)))
             .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
+            .children(self.generation_failure(cx))
             .child(
                 self.pillow(lead, if amending || merging { None } else { branch }, self.changes.committing, enabled)
                     .id("commit")

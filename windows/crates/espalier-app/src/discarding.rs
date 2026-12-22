@@ -34,6 +34,9 @@ pub enum Confirmed {
     CheckOutCommit { sha: String },
     CommitFiltered,
     Quit,
+    /// Writes a commit message over the one typed.
+    ReplaceMessage,
+    RemoveAiProvider(String),
     DeleteTag { name: String },
     DiscardStash { sha: String },
     /// Signs in again to an account that was signed out.
@@ -139,6 +142,8 @@ impl MainWindow {
     pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
         match action {
             Confirmed::SignIn(account) => self.open_sign_in(crate::sign_in::is_enterprise(&account), Some(&account), cx),
+            Confirmed::ReplaceMessage => self.generate_unless_unsure(true, cx),
+            Confirmed::RemoveAiProvider(id) => self.remove_ai_provider(&id, cx),
             Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),
             Confirmed::RerunChecks { number, failed_only, only } => self.rerun_checks(number, failed_only, only, cx),
             Confirmed::DiscardFiles(files) => {

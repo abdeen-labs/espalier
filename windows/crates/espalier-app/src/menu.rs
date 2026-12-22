@@ -40,6 +40,8 @@ pub enum MenuAction {
     ShowInExplorer(PathBuf),
     /// Starts or stops amending the last commit.
     ToggleAmend,
+    /// A choice in the AI provider's sheet.
+    Provider(crate::provider_sheet::ProviderChoice),
     ToggleFilter(crate::searching::FilterOption),
     ClearFilters,
     /// Asks, then undoes the last commit.
@@ -357,6 +359,7 @@ impl MainWindow {
             MenuAction::ToggleFilter(option) => self.toggle_filter(option, cx),
             MenuAction::ClearFilters => self.clear_filters(cx),
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),
+            MenuAction::Provider(choice) => self.choose_in_provider(choice, cx),
             MenuAction::ToggleAmend => self.toggle_amend(window, cx),
             MenuAction::UndoCommit(sha) => self.request_undo(sha, cx),
             MenuAction::CheckOutBranch(reference) => self.request_switch(&reference, cx),

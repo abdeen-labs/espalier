@@ -1,0 +1,20 @@
+[package]
+name = "espalier-ai"
+description = "Espalier's AI features: the user's own providers, and the prompts and answers for commit messages."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+espalier-github = { path = "../espalier-github" }
+getrandom = "0.3"
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
