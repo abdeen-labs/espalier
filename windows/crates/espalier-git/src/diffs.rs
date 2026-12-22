@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::changes::{commit_diff_output, parse_unified_diff, CommittedFile, FileDiff};
+use crate::changes::{commit_diff_output, range_diff_output, parse_unified_diff, CommittedFile, FileDiff};
 use crate::runner::{ExecOptions, GitOutput, GitRuntime};
 use crate::status::{AppFileStatusKind, FileEntry, SubmoduleStatus, WorkingDirectoryFile};
 use crate::working::working_diff_output;
@@ -44,38 +44,40 @@ pub struct SubmoduleDiff {
     pub new_sha: Option<String>,
 }
 
-/// Where a diff is from: a commit, or the working copy.
+/// Where a diff is from: a commit, one commit to another, or the working
+/// copy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DiffSource {
     Commit { sha: String, file: CommittedFile },
+    Range { base: String, head: String, file: CommittedFile },
     Working(WorkingDirectoryFile),
 }
 
 impl DiffSource {
     pub fn path(&self) -> &str {
         match self {
-            DiffSource::Commit { file, .. } => &file.path,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => &file.path,
             DiffSource::Working(file) => &file.path,
         }
     }
 
     pub fn kind(&self) -> AppFileStatusKind {
         match self {
-            DiffSource::Commit { file, .. } => file.kind,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.kind,
             DiffSource::Working(file) => file.status.kind(),
         }
     }
 
     fn old_path(&self) -> &str {
         match self {
-            DiffSource::Commit { file, .. } => file.old_path.as_deref().unwrap_or(&file.path),
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.old_path.as_deref().unwrap_or(&file.path),
             DiffSource::Working(file) => file.old_path.as_deref().unwrap_or(&file.path),
         }
     }
 
     fn submodule(&self) -> Option<SubmoduleStatus> {
         match self {
-            DiffSource::Commit { file, .. } => {
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => {
                 file.is_submodule.then_some(SubmoduleStatus { commit_changed: true, modified_changes: false, untracked_changes: false })
             }
             DiffSource::Working(file) => match &file.status {
@@ -101,6 +103,10 @@ impl DiffSource {
                 (!is_new).then(|| blob(&format!("{sha}^"), self.old_path())).flatten(),
                 (!is_deleted).then(|| blob(sha, &file.path)).flatten(),
             ),
+            DiffSource::Range { base, head, file } => (
+                (!is_new).then(|| blob(base, self.old_path())).flatten(),
+                (!is_deleted).then(|| blob(head, &file.path)).flatten(),
+            ),
             DiffSource::Working(file) => (
                 (!is_new).then(|| blob("HEAD", self.old_path())).flatten(),
                 (!is_deleted).then(|| std::fs::read(path.join(&file.path)).ok()).flatten(),
@@ -121,6 +127,7 @@ impl DiffSource {
         let extra: &[&str] = if hides_whitespace { &["-w"] } else { &[] };
         let output = match self {
             DiffSource::Commit { sha, file } => commit_diff_output(runtime, path, sha, file, extra)?,
+            DiffSource::Range { base, head, file } => range_diff_output(runtime, path, (base, head), file, extra)?,
             DiffSource::Working(file) => working_diff_output(runtime, path, file, base, extra)?,
         };
         if let Some(status) = self.submodule() {

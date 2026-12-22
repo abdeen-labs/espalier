@@ -1,0 +1,264 @@
+//! GitHub, offline: canned answers, and a record of what was asked.
+
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use espalier_github::*;
+
+#[derive(Default)]
+struct Mock {
+    answers: Mutex<VecDeque<Result<Response, TransportError>>>,
+    asked: Mutex<Vec<(String, Vec<(&'static str, String)>, String, bool)>>,
+}
+
+impl Mock {
+    fn answering(answers: &[(u16, &str)]) -> Self {
+        let mock = Self::default();
+        for (status, body) in answers {
+            mock.answers.lock().unwrap().push_back(Ok(Response { status: *status, link: None, body: body.as_bytes().to_vec() }));
+        }
+        mock
+    }
+}
+
+impl Transport for Mock {
+    fn send(&self, r: Request) -> Result<Response, TransportError> {
+        self.asked.lock().unwrap().push((r.url, r.headers, String::from_utf8(r.body).unwrap(), r.follows_redirects));
+        self.answers.lock().unwrap().pop_front().expect("an unexpected request")
+    }
+}
+
+fn account(login: &str, endpoint: &str, token: &str) -> Account {
+    Account {
+        login: login.into(),
+        endpoint: endpoint.into(),
+        token: token.into(),
+        emails: vec![],
+        avatar_url: String::new(),
+        id: 1,
+        name: String::new(),
+        client_id: None,
+        token_expires_at: None,
+    }
+}
+
+const CODE: &str = r#"{"device_code":"dev","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#;
+
+#[test]
+fn an_enterprise_address_needs_https_and_a_client_id() {
+    assert_eq!(Endpoint::enterprise("ghe.example.com", "id").unwrap().api, "https://ghe.example.com/api/v3");
+    assert_eq!(Endpoint::enterprise(" https://acme.ghe.com/ ", "id").unwrap().api, "https://api.acme.ghe.com");
+    assert_eq!(html_url("https://api.acme.ghe.com"), "https://acme.ghe.com");
+    assert_eq!(Endpoint::enterprise("github.com", "").unwrap(), Endpoint::dot_com());
+    assert!(Endpoint::enterprise("github.com.evil.example", "id").unwrap().api.contains("evil.example"));
+    assert_eq!(Endpoint::enterprise("http://ghe.example.com", "id"), Err(SignInError::Address(AddressError::NotHttps)));
+    assert_eq!(Endpoint::enterprise("  ", "id"), Err(SignInError::Address(AddressError::Invalid)));
+    assert_eq!(Endpoint::enterprise("ghe.example.com", " "), Err(SignInError::MissingClientId));
+}
+
+#[test]
+fn signs_in_once_the_code_is_authorized() {
+    let mock = Mock::answering(&[
+        (200, CODE),
+        (200, r#"{"error":"authorization_pending"}"#),
+        (200, r#"{"error":"slow_down","interval":30}"#),
+        (200, r#"{"access_token":"tok","token_type":"bearer","scope":"repo"}"#),
+        (200, r#"{"login":"octo","id":7,"name":null,"avatar_url":"a"}"#),
+        (200, r#"[{"email":"b@x.com","primary":false},{"email":"a@x.com","primary":true}]"#),
+    ]);
+    let flow = DeviceFlow { endpoint: Endpoint::dot_com(), transport: &mock };
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+    let code = flow.request_code(now).ok().unwrap();
+    assert_eq!(code.user_code, "WDJB-MJHT");
+    let mut poller = Poller::new(&code);
+    assert!(!poller.is_expired(now + Duration::from_secs(899)) && poller.is_expired(now + Duration::from_secs(900)));
+    assert!(matches!(flow.poll(&code, now), Ok(Poll::Pending)));
+    let Ok(Poll::SlowDown(interval)) = flow.poll(&code, now) else { panic!("slow down") };
+    poller.slow_down(interval);
+    assert_eq!(poller.wait(), Duration::from_secs(30));
+    poller.slow_down(None);
+    assert_eq!(poller.wait(), Duration::from_secs(35));
+    let Ok(Poll::Token(token)) = flow.poll(&code, now) else { panic!("a token") };
+    let account = flow.account(token).ok().unwrap();
+    assert_eq!((account.login.as_str(), account.name.as_str(), account.token.as_str()), ("octo", "octo", "tok"));
+    assert_eq!(account.emails, ["a@x.com", "b@x.com"]);
+
+    let asked = mock.asked.lock().unwrap();
+    // The device code goes to the server's own page and isn't redirected.
+    assert_eq!(asked[1].0, "https://github.com/login/oauth/access_token");
+    assert!(asked[..4].iter().all(|a| !a.3 && a.1.iter().all(|h| h.0 != "Authorization")));
+    assert!(asked[0].2.contains("scope=repo%20user%20workflow"));
+    assert!(asked[4].1.contains(&("Authorization", "Bearer tok".into())));
+}
+
+#[test]
+fn a_refused_or_broken_sign_in_says_why() {
+    let poll = |status, body: &str| {
+        let mock = Mock::answering(&[(200, CODE), (status, body)]);
+        let flow = DeviceFlow { endpoint: Endpoint::dot_com(), transport: &mock };
+        let code = flow.request_code(SystemTime::now()).ok().unwrap();
+        flow.poll(&code, SystemTime::now()).err()
+    };
+    assert_eq!(poll(200, r#"{"error":"access_denied"}"#), Some(SignInError::AccessDenied));
+    assert_eq!(poll(400, r#"{"error":"expired_token"}"#), Some(SignInError::ExpiredToken));
+    assert_eq!(poll(200, r#"{"error":7}"#), Some(SignInError::Failed));
+    assert_eq!(poll(502, "<html>"), Some(SignInError::Failed));
+    for body in ["<html>", "{}", r#"{"access_token":""}"#, r#"{"access_token":"a b"}"#, r#"{"access_token":"a","token_type":"mac"}"#, r#"{"access_token":"a","expires_in":-1}"#] {
+        assert_eq!(poll(200, body), Some(SignInError::InvalidToken), "{body}");
+    }
+    let code = |body: &str| {
+        let mock = Mock::answering(&[(200, body)]);
+        DeviceFlow { endpoint: Endpoint::dot_com(), transport: &mock }.request_code(SystemTime::now()).err()
+    };
+    assert_eq!(code(r#"{"error":"device_flow_disabled"}"#), Some(SignInError::DeviceFlowDisabled));
+    // A page that isn't on the web is never opened.
+    assert_eq!(code(&CODE.replace("https://github.com/login/device", "file:///c:/windows")), Some(SignInError::InvalidResponse));
+    assert_eq!(code(&CODE.replace("900", "0")), Some(SignInError::InvalidResponse));
+}
+
+#[test]
+fn tokens_are_kept_out_of_the_accounts_file() {
+    let dir = std::env::temp_dir().join(format!("espalier-accounts-{}", std::process::id()));
+    let file = dir.join("accounts.json");
+    let mut store = AccountsStore::load(Some(file.clone()), Box::new(MemorySecrets::default()));
+    store.add(account("corp", "https://ghe.example.com/api/v3", "t-corp")).unwrap();
+    store.add(account("octo", DOT_COM_API, "t-old")).unwrap();
+    store.add(account("Octo", DOT_COM_API, "t-new")).unwrap();
+    let logins: Vec<_> = store.accounts().iter().map(|a| (a.login.as_str(), a.token.as_str())).collect();
+    assert_eq!(logins, [("Octo", "t-new"), ("corp", "t-corp")]);
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(!written.contains("t-corp") && !written.contains("t-new"));
+
+    // Without its token an account is kept, to sign in to again.
+    let reloaded = AccountsStore::load(Some(file.clone()), Box::new(MemorySecrets::default()));
+    assert_eq!((reloaded.accounts().len(), reloaded.unreadable().len()), (0, 2));
+    // One unreadable entry doesn't lose the others.
+    std::fs::write(&file, r#"[{"login":1},{"login":"octo","endpoint":"https://api.github.com","id":1}]"#).unwrap();
+    assert_eq!(AccountsStore::load(Some(file), Box::new(MemorySecrets::default())).unreadable().len(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+struct Stuck;
+impl SecretStore for Stuck {
+    fn get(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(Some("t".into()))
+    }
+    fn set(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+        Ok(())
+    }
+    fn delete(&self, _: &str) -> Result<(), String> {
+        Err("denied".into())
+    }
+}
+
+#[test]
+fn an_account_stays_until_its_token_is_deleted() {
+    let mut store = AccountsStore::load(None, Box::new(Stuck));
+    store.add(account("octo", DOT_COM_API, "t")).unwrap();
+    assert!(store.remove(&account("octo", DOT_COM_API, "").key()).is_err());
+    assert_eq!(store.accounts().len(), 1);
+}
+
+#[test]
+fn only_the_rejected_token_signs_an_account_out() {
+    let mut store = AccountsStore::load(None, Box::new(MemorySecrets::default()));
+    store.add(account("octo", DOT_COM_API, "new")).unwrap();
+    assert!(store.invalidate(DOT_COM_API, "old").is_none());
+    assert!(store.invalidate("https://ghe.example.com/api/v3", "new").is_none());
+    let gone = store.invalidate(DOT_COM_API, "new").unwrap();
+    assert!(gone.token.is_empty() && store.accounts().is_empty());
+}
+
+#[test]
+fn a_repository_uses_the_named_account_or_the_only_one() {
+    let mut store = AccountsStore::load(None, Box::new(MemorySecrets::default()));
+    store.add(account("one", DOT_COM_API, "1")).unwrap();
+    assert_eq!(store.account_for(DOT_COM_API, None).unwrap().login, "one");
+    assert!(store.account_for("https://ghe.example.com/api/v3", None).is_none());
+    store.add(account("two", DOT_COM_API, "2")).unwrap();
+    assert!(store.account_for(DOT_COM_API, None).is_none());
+    assert_eq!(store.account_for(DOT_COM_API, Some("TWO")).unwrap().login, "two");
+    assert!(store.account_for(DOT_COM_API, Some("three")).is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn credential_manager_keeps_replaces_and_deletes_a_secret() {
+    let key = format!("test-{}", std::process::id());
+    let store = CredentialManager;
+    assert_eq!(store.get(&key).unwrap(), None);
+    store.set(&key, "octo", "first").unwrap();
+    store.set(&key, "octo", "sécond").unwrap();
+    let read = store.get(&key);
+    store.delete(&key).unwrap();
+    assert_eq!(read.unwrap().as_deref(), Some("sécond"));
+    assert_eq!(store.get(&key).unwrap(), None);
+    store.delete(&key).unwrap();
+}
+
+fn pull(number: u64) -> String {
+    let side = |owner: &str, name: &str| {
+        format!(r#"{{"ref":"{name}","sha":"abc","repo":{{"name":"app","owner":{{"login":"{owner}"}},"html_url":"h","clone_url":"c"}}}}"#)
+    };
+    format!(
+        r#"{{"number":{number},"title":"T","created_at":"2026-01-02T03:04:05Z","user":null,"body":null,"head":{},"base":{}}}"#,
+        side("fork", "topic"),
+        side("octo", "main")
+    )
+}
+
+#[test]
+fn loads_every_page_and_sends_the_token_only_to_its_server() {
+    let mock = Mock::default();
+    // The next page's link names another host; only its path is used.
+    let link = r#"<https://evil.example/api/v3/repositories/1/pulls?page=2>; rel="next", <https://x/y>; rel="last""#;
+    let page = |body: String, link: Option<&str>| Ok(Response { status: 200, link: link.map(Into::into), body: body.into_bytes() });
+    mock.answers.lock().unwrap().extend([page(format!("[{}]", pull(3)), Some(link)), page(format!("[{},{}]", pull(9), pull(3)), None)]);
+    let api = Api { endpoint: "https://ghe.example.com/api/v3", token: "t", transport: &mock };
+    let pulls = api.open_pull_requests("octo", "app").unwrap();
+    assert_eq!(pulls.iter().map(|p| p.number).collect::<Vec<_>>(), [9, 3]);
+    assert_eq!(pulls[0].head_label(), "fork:topic");
+    assert_eq!(mock.asked.lock().unwrap()[1].0, "https://ghe.example.com/api/v3/repositories/1/pulls?page=2");
+}
+
+#[test]
+fn an_error_says_what_github_says() {
+    let mock = Mock::answering(&[(422, r#"{"message":"Validation Failed","errors":[{"message":"no commits"},"other"]}"#), (500, "oops"), (200, "oops")]);
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
+    let fail = || api.repository("o", "n").unwrap_err();
+    assert_eq!(fail(), ApiError::Status { status: 422, message: "Validation Failed (no commits, other)".into() });
+    assert!(matches!(fail(), ApiError::Status { status: 500, .. }));
+    assert_eq!(fail(), ApiError::Unreadable);
+}
+
+#[test]
+fn checks_join_statuses_runs_and_their_steps() {
+    let run = |id: u64, name: &str, conclusion: &str| {
+        format!(r#"{{"id":{id},"name":"{name}","status":"completed","conclusion":{conclusion},"started_at":"2026-01-01T00:00:00Z","completed_at":"2026-01-01T00:01:04Z","html_url":"u","app":{{"name":"GitHub Actions"}},"check_suite":{{"id":5}}}}"#)
+    };
+    let runs = format!(r#"{{"check_runs":[{},{},{}]}}"#, run(1, "test", "\"failure\""), run(2, "Build", "\"success\""), run(2, "Build", "\"success\""));
+    let mock = Mock::answering(&[
+        (200, r#"{"statuses":[{"id":9,"state":"pending","target_url":"","context":"deploy"}]}"#),
+        (200, &runs),
+        (200, r#"{"workflow_runs":[{"id":11,"name":"CI","event":"pull_request"}]}"#),
+        (200, r#"{"jobs":[{"id":1,"html_url":"job","steps":[{"name":"Run","number":2,"status":"completed","conclusion":"failure"}]}]}"#),
+    ]);
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
+    let checks = api.checks("octo", "app", "refs/pull/1/head", true).unwrap().unwrap();
+    assert_eq!(checks.tone, Tone::Failure);
+    assert_eq!(checks.checks.len(), 3);
+    let groups = group_checks(&checks.checks);
+    assert_eq!(groups.iter().map(|g| g.name.as_deref()).collect::<Vec<_>>(), [Some("CI"), Some("Other")]);
+    assert_eq!(groups[0].checks.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Build", "test"]);
+    assert_eq!(groups[0].checks[1].steps.as_ref().unwrap()[0].name, "Run");
+    assert_eq!(groups[0].checks[0].steps, None);
+    assert_eq!(duration_text(Some("2026-01-01T00:00:00Z"), Some("2026-01-01T01:00:05Z")), "1h 0m 5s");
+}
+
+#[test]
+fn a_commit_without_checks_has_none() {
+    let mock = Mock::answering(&[(200, r#"{"statuses":[]}"#), (200, r#"{"check_runs":[]}"#)]);
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
+    assert_eq!(api.checks("octo", "app", "x", true).unwrap(), None);
+}

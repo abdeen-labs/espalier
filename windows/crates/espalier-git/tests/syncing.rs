@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    check_branch_name, create_branch, fast_forward_other_branches, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, push, switch_branch,
+    check_branch_name, create_branch, fast_forward_other_branches, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
     ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
 };
 
@@ -347,4 +347,96 @@ fn fetching_moves_up_only_branches_that_are_just_behind() {
     // has checked out stay.
     assert_eq!(["main", "diverged", "elsewhere"].map(tip).to_vec(), before);
     assert_eq!(clone.git(&["status", "--porcelain"]), "");
+}
+
+fn head_of(remote: &Path, branch: &str) -> PullRequestHead {
+    PullRequestHead { number: 7, owner: "octo".into(), clone_url: remote.to_str().unwrap().into(), branch: branch.into() }
+}
+
+#[test]
+fn urls_name_the_same_repository_over_https_and_ssh() {
+    assert!(urls_match("git@github.com:Octo/Hello.git", "https://GitHub.com/octo/hello"));
+    assert!(!urls_match("https://github.com/octo/hello", "https://example.com/octo/hello"));
+    assert!(!urls_match("https://github.com/octo/hello", "https://github.com/fork/hello"));
+}
+
+#[test]
+fn a_pull_request_from_this_repository_is_fetched_once_it_is_needed() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let bare = remote_from(&source);
+    let repo = Repo::clone_of(&env, bare.path());
+    // Pushed after the clone's last fetch.
+    source.git(&["push", "-q", bare.path().to_str().unwrap(), "main:refs/heads/topic"]);
+    let find = || pull_request_branch(&env.rt, repo.path(), &head_of(bare.path(), "topic"), Some("origin"), &env.opts);
+    assert_eq!(find().unwrap(), "refs/remotes/origin/topic");
+    // The local branch tracking it is used, whatever its name.
+    repo.git(&["branch", "--track", "mine", "origin/topic"]);
+    assert_eq!(find().unwrap(), "refs/heads/mine");
+    assert_eq!(repo.branch().as_deref(), Some("main"), "nothing is checked out");
+}
+
+#[test]
+fn a_forks_pull_request_gets_its_own_remote_and_branch() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let bare = remote_from(&source);
+    let repo = Repo::clone_of(&env, bare.path());
+    source.write("b.txt", "fork\n");
+    source.commit_all("Fork's");
+    // Made from the fork's own main, and a tag has the remote branch's name.
+    let fork = remote_from(&source);
+    repo.git(&["tag", "espalier-octo/main"]);
+    let find = || pull_request_branch(&env.rt, repo.path(), &head_of(fork.path(), "main"), Some("origin"), &env.opts);
+    assert_eq!(find().unwrap(), "refs/heads/pr/7");
+    assert_eq!(repo.head("refs/heads/pr/7"), source.head("main"));
+    assert!(is_fork_remote_marked(&env.rt, repo.path(), "espalier-octo", &env.opts));
+    assert!(!is_fork_remote_marked(&env.rt, repo.path(), "origin", &env.opts));
+    // Again, it's the same branch and remote.
+    assert_eq!(find().unwrap(), "refs/heads/pr/7");
+    assert_eq!(remote_urls(&env.rt, repo.path(), &env.opts).unwrap().len(), 2);
+}
+
+#[test]
+fn a_pull_request_whose_branch_is_gone_says_so_and_a_taken_name_is_kept() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let bare = remote_from(&source);
+    let repo = Repo::clone_of(&env, bare.path());
+    let missing = pull_request_branch(&env.rt, repo.path(), &head_of(bare.path(), "gone"), Some("origin"), &env.opts);
+    assert!(missing.unwrap_err().to_string().starts_with("Couldn't find the branch gone on origin."));
+    // The user's own pr/7 isn't replaced.
+    repo.git(&["branch", "pr/7"]);
+    let before = repo.head("pr/7");
+    source.write("b.txt", "fork\n");
+    source.commit_all("Fork's");
+    let fork = remote_from(&source);
+    assert!(pull_request_branch(&env.rt, repo.path(), &head_of(fork.path(), "main"), Some("origin"), &env.opts).is_err());
+    assert_eq!(repo.head("pr/7"), before);
+}
+
+#[test]
+fn a_pull_requests_changes_start_where_it_left_its_base() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    repo.git(&["switch", "-q", "-c", "topic"]);
+    repo.write("[a].txt", "topic\n");
+    repo.write("a.txt", "one\n2\nthree\n");
+    repo.commit_all("Topic");
+    repo.git(&["switch", "-q", "main"]);
+    repo.write("main.txt", "main\n");
+    repo.commit_all("Main moves on");
+    let changes = |head: &str, bases: &[&str]| {
+        let bases: Vec<String> = bases.iter().map(|b| b.to_string()).collect();
+        pull_request_changes(&env.rt, repo.path(), head, &bases, &env.opts).unwrap()
+    };
+    let range = changes("topic", &["refs/remotes/origin/main", "main"]).unwrap();
+    assert_eq!(range.files.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["[a].txt", "a.txt"]);
+    let source = DiffSource::Range { base: range.base.clone(), head: range.head.clone(), file: range.files.files[1].clone() };
+    let diff = source.load(&env.rt, repo.path(), &env.opts, false).unwrap();
+    assert_eq!(diff.lines.iter().filter(|l| l.is_change()).count(), 2);
+    assert_eq!(source.texts(&env.rt, repo.path(), 1000).0.as_deref(), Some("one\ntwo\nthree\n"));
+    // A commit that isn't here has no changes to show.
+    assert_eq!(changes("0123456789012345678901234567890123456789", &["main"]), None);
+    assert_eq!(changes("topic", &["refs/heads/nowhere"]), None);
 }

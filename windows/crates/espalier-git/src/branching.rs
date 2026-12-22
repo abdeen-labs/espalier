@@ -120,6 +120,13 @@ pub fn create_branch_only(runtime: &GitRuntime, path: &Path, name: &str, start: 
     runtime.git(&["branch", "--no-track", "--", name, start], path, "createBranch", base).map(|_| ())
 }
 
+/// Creates the branch `name` tracking the remote branch `upstream`, by its
+/// full ref, without switching to it.
+pub fn create_branch_tracking(runtime: &GitRuntime, path: &Path, name: &str, upstream: &str, base: &ExecOptions) -> Result<(), GitError> {
+    check_branch_name(runtime, path, name, base).map_err(GitError::Parse)?;
+    runtime.git(&["branch", "--track", "--", name, upstream], path, "createBranch", base).map(|_| ())
+}
+
 /// Checks a tag name the way git will: refused names say why.
 pub fn check_tag_name(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<(), String> {
     if name.trim().is_empty() {

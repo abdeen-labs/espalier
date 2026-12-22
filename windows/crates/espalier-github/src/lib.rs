@@ -1,0 +1,24 @@
+//! GitHub: signing in with a device code, the accounts signed in to, and
+//! what the API says about a repository's pull requests and their checks.
+//! Everything goes through a `Transport`, so tests run offline.
+
+mod accounts;
+mod api;
+mod checks;
+mod endpoints;
+mod http;
+mod oauth;
+mod remotes;
+
+pub use accounts::{Account, AccountsStore, CredentialManager, MemorySecrets, SecretStore};
+pub use api::{Api, FullRepository, Owner, PullRequest, PullRequestRef, Repository};
+pub use checks::{
+    checks_summary, checks_title, duration_text, group_checks, is_failure, Check, CheckConclusion, CheckGroup, CheckStatus, CombinedChecks, Step, Tone,
+    WorkflowRun,
+};
+pub use endpoints::{
+    enterprise_api_url, html_url, is_dot_com, is_dot_com_address, is_ghe, is_github_host, validate_address, AddressError, DOT_COM_API,
+};
+pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
+pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
+pub use remotes::encode_component;

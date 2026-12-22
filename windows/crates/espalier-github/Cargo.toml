@@ -1,0 +1,16 @@
+[package]
+name = "espalier-github"
+description = "Espalier's GitHub client: sign-in, accounts, pull requests and checks."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }

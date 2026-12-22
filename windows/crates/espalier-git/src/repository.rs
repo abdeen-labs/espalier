@@ -56,6 +56,17 @@ pub fn parse_remote(url: &str) -> Option<RemoteUrl> {
     None
 }
 
+/// Whether two URLs name the same repository, over https or SSH
+/// (urlMatchesRemote).
+pub fn urls_match(a: &str, b: &str) -> bool {
+    match (parse_remote(a), parse_remote(b)) {
+        (Some(a), Some(b)) => {
+            a.hostname.eq_ignore_ascii_case(&b.hostname) && a.owner.eq_ignore_ascii_case(&b.owner) && a.name.eq_ignore_ascii_case(&b.name)
+        }
+        _ => a == b,
+    }
+}
+
 /// A repository named by a URL or GitHub's `owner/name` (RepositoryIdentifier).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepositoryIdentifier {

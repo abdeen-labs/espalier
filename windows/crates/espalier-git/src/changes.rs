@@ -50,6 +50,13 @@ pub fn get_changed_files(runtime: &GitRuntime, path: &Path, sha: &str) -> Result
     parse_raw_log_with_numstat(&output.stdout_text())
 }
 
+/// The files changed from the commit `base` to `head`.
+pub fn get_changed_files_between(runtime: &GitRuntime, path: &Path, base: &str, head: &str) -> Result<Changeset, GitError> {
+    let args = ["diff", "-C", "-M", "--raw", "--numstat", "-z", "--no-ext-diff", base, head, "--"];
+    let output = runtime.git(&args, path, "getBranchMergeBaseChangedFiles", &ExecOptions::default())?;
+    parse_raw_log_with_numstat(&output.stdout_text())
+}
+
 fn map_raw_status(status: &str) -> AppFileStatusKind {
     match status.trim() {
         "M" => AppFileStatusKind::Modified,
@@ -197,6 +204,22 @@ pub(crate) fn commit_diff_output(
     args.push(literal_pathspec(&file.path));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     runtime.git(&args, path, "getCommitDiff", &ExecOptions::default())
+}
+
+/// A file's diff from the commit `base` to `head`.
+pub(crate) fn range_diff_output(
+    runtime: &GitRuntime,
+    path: &Path,
+    (base, head): (&str, &str),
+    file: &CommittedFile,
+    extra: &[&str],
+) -> Result<GitOutput, GitError> {
+    let mut args = vec!["diff", "-C", "-M", "--patch", "--no-color", "--no-ext-diff"];
+    args.extend(extra);
+    args.extend([base, head, "--"]);
+    let paths: Vec<String> = file.old_path.iter().chain([&file.path]).map(|p| literal_pathspec(p)).collect();
+    args.extend(paths.iter().map(String::as_str));
+    runtime.git(&args, path, "getBranchMergeBaseDiff", &ExecOptions::default())
 }
 
 /// An invisible character that changes the order text is read in.
