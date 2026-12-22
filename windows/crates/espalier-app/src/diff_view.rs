@@ -89,6 +89,8 @@ impl Default for DiffPreferences {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DiffPlace {
     Changes,
+    /// Everything on the branch, for reading.
+    AllWork,
     History,
     Stash,
     PullRequest,
@@ -167,6 +169,7 @@ impl DiffPane {
     pub fn show(&mut self, source: DiffSource, value: Result<FileDiff, String>) {
         let is_same_file = self.source.as_ref().is_some_and(|s| match (s, &source) {
             (DiffSource::Working(a), DiffSource::Working(b)) => a.path == b.path,
+            (DiffSource::Since { file: a, .. }, DiffSource::Since { file: b, .. }) => a.path == b.path,
             (DiffSource::Resolution { path: a, .. }, DiffSource::Resolution { path: b, .. }) => a == b,
             (a, b) => a == b,
         });
@@ -612,6 +615,7 @@ impl MainWindow {
     pub(crate) fn diff_pane(&self, place: DiffPlace) -> &DiffPane {
         match place {
             DiffPlace::Changes => &self.changes.diff,
+            DiffPlace::AllWork => &self.all_work.diff,
             DiffPlace::History => &self.diff,
             DiffPlace::Stash => &self.stash.diff,
             DiffPlace::PullRequest => &self.pull.diff,
@@ -622,6 +626,7 @@ impl MainWindow {
     pub(crate) fn diff_pane_mut(&mut self, place: DiffPlace) -> &mut DiffPane {
         match place {
             DiffPlace::Changes => &mut self.changes.diff,
+            DiffPlace::AllWork => &mut self.all_work.diff,
             DiffPlace::History => &mut self.diff,
             DiffPlace::Stash => &mut self.stash.diff,
             DiffPlace::PullRequest => &mut self.pull.diff,
@@ -633,7 +638,7 @@ impl MainWindow {
     /// there's no choice.
     pub(crate) fn hides_whitespace(&self, place: DiffPlace) -> Option<bool> {
         match place {
-            DiffPlace::Changes => Some(self.store.diff.hides_whitespace_in_changes),
+            DiffPlace::Changes | DiffPlace::AllWork => Some(self.store.diff.hides_whitespace_in_changes),
             DiffPlace::History => Some(self.store.diff.hides_whitespace_in_history),
             DiffPlace::PullRequest => Some(self.store.diff.hides_whitespace_in_pull_requests),
             DiffPlace::Stash | DiffPlace::Resolution => None,
@@ -655,6 +660,7 @@ impl MainWindow {
         let after = self.store.diff;
         for (place, reloads) in [
             (DiffPlace::Changes, before.hides_whitespace_in_changes != after.hides_whitespace_in_changes),
+            (DiffPlace::AllWork, before.hides_whitespace_in_changes != after.hides_whitespace_in_changes),
             (DiffPlace::History, before.hides_whitespace_in_history != after.hides_whitespace_in_history),
             (DiffPlace::PullRequest, before.hides_whitespace_in_pull_requests != after.hides_whitespace_in_pull_requests),
         ] {
@@ -669,7 +675,7 @@ impl MainWindow {
     /// thread. A diff replaced meanwhile drops what was read for it.
     pub(crate) fn read_diffs(&mut self, cx: &mut Context<Self>) {
         let checker = self.theme.c(self.theme.definition.field);
-        for place in [DiffPlace::Changes, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Resolution] {
+        for place in [DiffPlace::Changes, DiffPlace::AllWork, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Resolution] {
             let Some(runtime) = self.runtime.clone() else { return };
             let path = self.path.clone();
             let svg = cx.svg_renderer();
@@ -834,7 +840,7 @@ impl MainWindow {
         match &diff.content {
             DiffContent::Binary => {
                 let file = self.path.join(source.path());
-                let open = (place == DiffPlace::Changes && file.exists()).then(|| {
+                let open = (matches!(place, DiffPlace::Changes | DiffPlace::AllWork) && file.exists()).then(|| {
                     self.small_button("open-binary", "Open with Default App")
                         .on_click(cx.listener(move |this, _, window, cx| this.run_menu_action(MenuAction::OpenFile(file.clone()), window, cx)))
                         .into_any_element()
@@ -855,7 +861,7 @@ impl MainWindow {
                 )
             }
             DiffContent::Image { .. } => self.image_diff(place, source.kind(), cx),
-            DiffContent::Submodule(submodule) => self.submodule_diff(submodule, place != DiffPlace::Changes, cx),
+            DiffContent::Submodule(submodule) => self.submodule_diff(submodule, !matches!(place, DiffPlace::Changes | DiffPlace::AllWork), cx),
             DiffContent::Text | DiffContent::LargeText if diff.lines.is_empty() => {
                 let (symbol, title) = match source.kind() {
                     AppFileStatusKind::New | AppFileStatusKind::Untracked => (Icon::File, "The file is empty"),
@@ -880,7 +886,7 @@ impl MainWindow {
     fn is_changed_rename(&self, source: &DiffSource) -> bool {
         match source {
             DiffSource::Working(file) => matches!(&file.status, espalier_git::FileEntry::Renamed { score, .. } if score.is_some_and(|s| s < 100)),
-            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.added.unwrap_or(0) + file.deleted.unwrap_or(0) > 0,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } | DiffSource::Since { file, .. } => file.added.unwrap_or(0) + file.deleted.unwrap_or(0) > 0,
             DiffSource::Resolution { .. } => false,
         }
     }
@@ -968,6 +974,7 @@ impl MainWindow {
         let list = uniform_list(
             match place {
                 DiffPlace::Changes => "changes-diff",
+                DiffPlace::AllWork => "all-work-diff",
                 DiffPlace::History => "commit-diff",
                 DiffPlace::Stash => "stash-diff",
                 DiffPlace::Resolution => "resolution-diff",

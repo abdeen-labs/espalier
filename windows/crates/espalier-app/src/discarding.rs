@@ -259,6 +259,7 @@ impl MainWindow {
     /// Starts amending: the last commit's message goes in the composer.
     /// Or stops, putting back what was there.
     pub(crate) fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_all_work(false, cx);
         if self.changes.amending.is_some() {
             self.stop_amending(cx);
             return;

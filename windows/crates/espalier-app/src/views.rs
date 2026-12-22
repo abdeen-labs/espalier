@@ -85,6 +85,7 @@ pub struct MainWindow {
     pub(crate) snapshot: Result<Rc<RepoSnapshot>, String>,
     pub(crate) place: Place,
     pub(crate) changes: ChangesState,
+    pub(crate) all_work: crate::all_work::AllWorkState,
     /// A field to focus at the next draw.
     pub(crate) pending_focus: Option<FocusHandle>,
     /// A sheet without a field holds the keys here; what had them before.
@@ -230,6 +231,7 @@ impl MainWindow {
             snapshot: Err(String::new()),
             place: Place::History,
             changes,
+            all_work: Default::default(),
             pending_focus: None,
             sheet_focus: cx.focus_handle(),
             focus_before_sheet: None,
@@ -380,6 +382,7 @@ impl Render for MainWindow {
         self.follow_ai_conflicts(cx);
         self.apply_glass(window);
         self.measure_code(window);
+        self.update_all_work(cx);
         self.read_diffs(cx);
         let t = self.theme;
         let root = div()

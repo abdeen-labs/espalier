@@ -51,6 +51,8 @@ pub enum DiffSource {
     Commit { sha: String, file: CommittedFile },
     Range { base: String, head: String, file: CommittedFile },
     Working(WorkingDirectoryFile),
+    /// From the commit `base` to the working tree.
+    Since { base: String, file: CommittedFile },
     /// Two texts of a conflicted file: as it is on disk, and as a
     /// resolution would leave it.
     Resolution { path: String, old: String, new: String },
@@ -59,7 +61,7 @@ pub enum DiffSource {
 impl DiffSource {
     pub fn path(&self) -> &str {
         match self {
-            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => &file.path,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } | DiffSource::Since { file, .. } => &file.path,
             DiffSource::Working(file) => &file.path,
             DiffSource::Resolution { path, .. } => path,
         }
@@ -67,7 +69,7 @@ impl DiffSource {
 
     pub fn kind(&self) -> AppFileStatusKind {
         match self {
-            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.kind,
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } | DiffSource::Since { file, .. } => file.kind,
             DiffSource::Working(file) => file.status.kind(),
             DiffSource::Resolution { .. } => AppFileStatusKind::Conflicted,
         }
@@ -75,7 +77,7 @@ impl DiffSource {
 
     fn old_path(&self) -> &str {
         match self {
-            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.old_path.as_deref().unwrap_or(&file.path),
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } | DiffSource::Since { file, .. } => file.old_path.as_deref().unwrap_or(&file.path),
             DiffSource::Working(file) => file.old_path.as_deref().unwrap_or(&file.path),
             DiffSource::Resolution { path, .. } => path,
         }
@@ -83,7 +85,7 @@ impl DiffSource {
 
     fn submodule(&self) -> Option<SubmoduleStatus> {
         match self {
-            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => {
+            DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } | DiffSource::Since { file, .. } => {
                 file.is_submodule.then_some(SubmoduleStatus { commit_changed: true, modified_changes: false, untracked_changes: false })
             }
             DiffSource::Working(file) => match &file.status {
@@ -114,6 +116,10 @@ impl DiffSource {
                 (!is_new).then(|| blob(base, self.old_path())).flatten(),
                 (!is_deleted).then(|| blob(head, &file.path)).flatten(),
             ),
+            DiffSource::Since { base, file } => (
+                (!is_new).then(|| blob(base, self.old_path())).flatten(),
+                (!is_deleted).then(|| std::fs::read(path.join(&file.path)).ok()).flatten(),
+            ),
             DiffSource::Working(file) => (
                 (!is_new).then(|| blob("HEAD", self.old_path())).flatten(),
                 (!is_deleted).then(|| std::fs::read(path.join(&file.path)).ok()).flatten(),
@@ -136,6 +142,7 @@ impl DiffSource {
         let output = match self {
             DiffSource::Commit { sha, file } => commit_diff_output(runtime, path, sha, file, extra)?,
             DiffSource::Range { base, head, file } => range_diff_output(runtime, path, (base, head), file, extra)?,
+            DiffSource::Since { base: from, file } => crate::all_work::since_diff_output(runtime, path, from, file, base, extra)?,
             DiffSource::Working(file) => working_diff_output(runtime, path, file, base, extra)?,
             DiffSource::Resolution { old, new, .. } => crate::resolutions::text_diff_output(runtime, path, old, new, base, extra)?,
         };

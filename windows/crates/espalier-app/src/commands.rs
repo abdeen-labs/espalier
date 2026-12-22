@@ -71,6 +71,8 @@ pub enum Command {
     CreateIssue,
     CompareOnGitHub,
     ViewBranchOnGitHub,
+    AllWork,
+    MarkViewed,
     CreatePullRequest,
     ViewCommitOnGitHub,
     ReportIssue,
@@ -131,6 +133,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::Scope(HistoryScope::CurrentBranch)),
             row(C::Scope(HistoryScope::LocalBranches)),
             row(C::Scope(HistoryScope::AllBranches)),
+            keyed(C::MarkViewed, "ctrl-alt-v"),
             LINE,
             keyed(C::Bigger, "ctrl-="),
             keyed(C::Smaller, "ctrl--"),
@@ -162,7 +165,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ShowWorktrees, "ctrl-alt-w"),
         ],
     ),
-    ("Branch", &[keyed(C::NewBranch, "ctrl-shift-n"), keyed(C::RenameBranch, "ctrl-shift-r"), keyed(C::DeleteBranch, "ctrl-shift-d"), LINE, keyed(C::CompareOnGitHub, "ctrl-shift-c"), keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"), LINE, keyed(C::CreatePullRequest, "ctrl-r")]),
+    ("Branch", &[keyed(C::NewBranch, "ctrl-shift-n"), keyed(C::RenameBranch, "ctrl-shift-r"), keyed(C::DeleteBranch, "ctrl-shift-d"), LINE, keyed(C::CompareOnGitHub, "ctrl-shift-c"), keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"), LINE, keyed(C::AllWork, "ctrl-alt-a"), keyed(C::CreatePullRequest, "ctrl-r")]),
     (
         "Commit",
         &[
@@ -222,6 +225,8 @@ impl Command {
             C::Settings => "Settings…",
             C::Quit => "Quit Espalier",
             C::ShowChanges => "Changes",
+            C::AllWork => "Show All Work",
+            C::MarkViewed => "Mark Viewed",
             C::ShowHistory => "History",
             C::NextPlace => "Next Place",
             C::PreviousPlace => "Previous Place",
@@ -368,6 +373,8 @@ impl MainWindow {
             C::Amend if self.changes.amending.is_some() => Some("Stop Amending".into()),
             C::DiscardAll if !self.store.preferences.confirm.discard && self.changed_count() < 2 => Some("Discard All Changes".into()),
             C::CreatePullRequest if self.current_pull_request().is_some() => Some("View Pull Request on GitHub".into()),
+            C::AllWork if self.place == Place::Changes && self.shows_all_work() => Some("Hide All Work".into()),
+            C::MarkViewed if self.selected_is_viewed() == Some(true) => Some("Mark Not Viewed".into()),
             C::OpenInEditor => named(self.editor()),
             C::OpenInTerminal => named(self.shell()),
             _ => None,
@@ -469,6 +476,8 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::AllWork => done(self.can_show_all_work()),
+            C::MarkViewed => done(self.selected_is_viewed().is_some()),
             C::CommandPalette => done(!self.store.repositories.is_empty()),
             C::Home => done(self.store.preferences.shows_home && !self.store.repositories.is_empty()),
             C::Search => done(snapshot.is_some()),
@@ -495,7 +504,7 @@ impl MainWindow {
                 let current = snapshot?.status.current_branch.as_ref().map(|b| format!("refs/heads/{b}"));
                 (idle && Some(reference) != current.as_ref()).then(|| Some(MenuAction::DeleteBranch(reference.clone())))
             }
-            C::Commit => done(self.busy.is_none() && self.place == Place::Changes),
+            C::Commit => done(self.busy.is_none() && self.place == Place::Changes && !self.shows_all_work()),
             C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
             C::GoToMessage => done(snapshot.is_some()),
             C::Amend => done(idle && snapshot.is_some_and(|s| s.status.current_tip.is_some())),
@@ -602,12 +611,17 @@ impl MainWindow {
             C::NewBranch => self.open_new_branch(window, cx),
             C::CreatePullRequest => self.create_pull_request(cx),
             C::Commit => self.commit(cx),
+            C::AllWork => self.toggle_all_work(cx),
+            C::MarkViewed => self.toggle_selected_viewed(cx),
             C::GenerateMessage => {
                 self.show_place(Place::Changes, cx);
+                // The composer is with the uncommitted changes.
+                self.choose_all_work(false, cx);
                 self.generate_message(cx);
             }
             C::GoToMessage => {
                 self.show_place(Place::Changes, cx);
+                self.choose_all_work(false, cx);
                 self.pending_focus = Some(self.changes.summary.read(cx).focus_handle(cx));
             }
             C::Amend => self.toggle_amend(window, cx),

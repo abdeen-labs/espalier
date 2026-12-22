@@ -346,6 +346,7 @@ pub(crate) enum Route {
     /// Where the repository opens.
     Open,
     Changes,
+    AllWork,
     Checks(u64),
     PullRequest(u64),
     Pull,
@@ -365,7 +366,7 @@ pub(crate) fn step(piece: &Piece) -> Option<(&'static str, Step)> {
         Headline::OperationStopped(..) => ("Resolve", Step::Go(Route::Changes)),
         Headline::ChecksFailing(pull) => ("View Checks", Step::Go(Route::Checks(pull.number))),
         Headline::ChangesRequested(pull) => ("Read Review", Step::Go(Route::PullRequest(pull.number))),
-        Headline::FilesChanged(_) => ("Review", Step::Go(Route::Changes)),
+        Headline::FilesChanged(_) => ("Review", Step::Go(Route::AllWork)),
         Headline::CommitsToPush(_) => ("Push", Step::Push),
         Headline::Merged(pull) => {
             let Some(Head::Branch(branch)) = piece.state.as_ref()?.head.clone() else { return None };
@@ -727,6 +728,10 @@ impl MainWindow {
         match route {
             Route::Open => {}
             Route::Changes => self.show_place(Place::Changes, cx),
+            Route::AllWork => {
+                self.show_place(Place::Changes, cx);
+                self.choose_all_work(true, cx);
+            }
             Route::Checks(number) | Route::PullRequest(number) => self.show_place(Place::PullRequest(number), cx),
             Route::Pull => {
                 if matches!(self.sync_action(), Some(espalier_git::SyncAction::Pull { .. })) && self.busy.is_none() {

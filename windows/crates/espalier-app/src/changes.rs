@@ -40,7 +40,7 @@ const PILL_SPACING: f32 = 4.0;
 const PILL_PADDING: f32 = 6.0;
 const PILL_HEIGHT: f32 = 18.0;
 /// The row's status tile (Metrics.StatusTile).
-const ROW_TILE: f32 = 20.0;
+pub(crate) const ROW_TILE: f32 = 20.0;
 /// The key checkbox (Metrics.Checkbox).
 const CHECKBOX: f32 = 18.0;
 /// Frost's flat checkbox, and its mark's width.
@@ -259,7 +259,7 @@ fn placeholder_summary(file: &WorkingDirectoryFile) -> String {
 }
 
 /// "3 files changed", or "No changes".
-fn header_title(shown: usize, count: usize) -> String {
+pub(crate) fn header_title(shown: usize, count: usize) -> String {
     let number = crate::formatting::count;
     match count {
         n if shown != n => format!("{} of {} {} changed", number(shown), number(n), if n == 1 { "file" } else { "files" }),
@@ -707,7 +707,11 @@ fn carry(old: &FileDiff, selection: &LineSelection, new: &FileDiff) -> LineSelec
 
 impl MainWindow {
     pub(crate) fn changes_place(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let (column, diff) = (self.changes_column(window, cx), self.changes_diff_card(cx));
+        let (column, diff) = if self.shows_all_work() {
+            (self.all_work_column(cx), self.all_work_diff_card(cx))
+        } else {
+            (self.changes_column(window, cx), self.changes_diff_card(cx))
+        };
         let panel = self.operation_panel(cx);
         self.panes_below(panel, vec![column, diff])
     }
@@ -1237,7 +1241,7 @@ pub(crate) fn row_name_weight(t: &Theme) -> espalier_theme::Weight {
     if t.definition.is_frost() { 500 } else { 600 }
 }
 
-fn checkbox_side(t: &Theme) -> f32 {
+pub(crate) fn checkbox_side(t: &Theme) -> f32 {
     if t.definition.is_frost() { FLAT_CHECKBOX } else { CHECKBOX }
 }
 

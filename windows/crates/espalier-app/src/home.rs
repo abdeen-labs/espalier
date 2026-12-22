@@ -103,6 +103,7 @@ impl MainWindow {
         self.diff.clear();
         self.stash.diff.clear();
         self.changes.reset(cx);
+        self.all_work.reset();
         self.reset_generation(cx);
         self.stash = Default::default();
         self.branch = Default::default();

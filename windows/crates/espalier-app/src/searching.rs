@@ -318,6 +318,11 @@ impl MainWindow {
         !self.changes.filter.is_empty() || !self.filter_text().is_empty()
     }
 
+    /// Whether the search field's text finds a path in Changes.
+    pub(crate) fn matches_search(&self, path: &str) -> bool {
+        fuzzy_matches(self.filter_text(), path)
+    }
+
     fn filter_text(&self) -> &str {
         if self.place == Place::Changes { &self.search.text } else { "" }
     }

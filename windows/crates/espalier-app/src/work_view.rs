@@ -408,7 +408,7 @@ impl MainWindow {
             .cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| {
                 let route = match step(&opened) {
-                    Some((_, Step::Go(route @ (Route::Changes | Route::Checks(_) | Route::PullRequest(_))))) => route,
+                    Some((_, Step::Go(route @ (Route::Changes | Route::AllWork | Route::Checks(_) | Route::PullRequest(_))))) => route,
                     _ => Route::Open,
                 };
                 this.open_work(&opened.repository, &opened.worktree, route, cx);

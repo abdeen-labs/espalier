@@ -11,6 +11,8 @@ version of Git.
 
 **Being ported**
 
+- **Home:** the work in every repository, with Fetch All, Push All and watched folders
+- **Command palette:** repositories, branches and commands from the keyboard
 - **History:** a color-coded commit graph, a simple list, and commit search
 - **Changes:** staging by file or line, discarding, amending and undoing commits
 - **Diffs:** syntax colors, split view and images
