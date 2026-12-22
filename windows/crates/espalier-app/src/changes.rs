@@ -691,7 +691,8 @@ fn carry(old: &FileDiff, selection: &LineSelection, new: &FileDiff) -> LineSelec
 impl MainWindow {
     pub(crate) fn changes_place(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (column, diff) = (self.changes_column(window, cx), self.changes_diff_card(cx));
-        self.panes(vec![column, diff])
+        let panel = self.operation_panel(cx);
+        self.panes_below(panel, vec![column, diff])
     }
 
     fn changes_column(&self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -763,7 +764,6 @@ impl MainWindow {
             .child(
                 self.card()
                     .size_full()
-                    .children(self.operation_panel(cx))
                     .child(header)
                     .child(if total == 0 {
                         self.no_changes().into_any_element()
@@ -774,10 +774,8 @@ impl MainWindow {
                     })
                     .children(self.hidden_files_note(cx))
                     .children(self.stashed_changes_row(cx))
-                    .child(match self.operation_slot(cx) {
-                        Some(slot) => slot,
-                        None => self.composer(cx).into_any_element(),
-                    }),
+                    // The panel over the place continues the other operations.
+                    .children(matches!(self.operation(), None | Some(espalier_git::InProgress::Merge { .. })).then(|| self.composer(cx))),
             )
     }
 
@@ -977,15 +975,12 @@ impl MainWindow {
         let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         let amending = self.changes.amending.is_some();
         let merging = self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Merge { .. })));
-        let enabled = if merging {
-            self.unresolved_file().is_none() && !summary.is_empty() && self.busy.is_none()
-        } else {
-            (!included.is_empty() || amending || self.changes.options.allow_empty) && (!summary.is_empty() || placeholder.is_some()) && !self.changes.committing && !self.ai.is_generating()
-        };
+        let enabled = (!included.is_empty() || amending || self.changes.options.allow_empty)
+            && (!summary.is_empty() || placeholder.is_some())
+            && !self.changes.committing
+            && !self.ai.is_generating();
         let pushes = self.pushes_after_commit();
-        let lead = if merging {
-            if self.busy.as_deref() == Some("Committing merge") { "Committing Merge".to_string() } else { "Commit Merge".to_string() }
-        } else if amending {
+        let lead = if amending {
             if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
         } else if self.ai.is_generating() {
             "Generating Commit Details".to_string()
@@ -1001,8 +996,6 @@ impl MainWindow {
         };
         let help = if enabled || self.changes.committing || self.ai.is_generating() {
             None
-        } else if merging {
-            None
         } else if summary.is_empty() && placeholder.is_none() {
             Some("Enter a summary to commit")
         } else if self.changed_files().is_empty() {
@@ -1010,7 +1003,7 @@ impl MainWindow {
         } else {
             Some("Select one or more files to commit")
         };
-        let hides_branch = amending || merging || pushes || self.ai.is_generating();
+        let hides_branch = amending || pushes || self.ai.is_generating();
         let caption = (pushes && (!included.is_empty() || self.changes.options.allow_empty)).then(|| self.push_caption(included.len())).flatten();
         let mut column = div()
             .flex_shrink_0()
@@ -1024,7 +1017,8 @@ impl MainWindow {
             .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
             .children(self.generation_failure(cx))
-            .child(
+            // The panel over the place has a merge's Commit Merge.
+            .children((!merging).then(|| {
                 self.pillow(lead, if hides_branch { None } else { branch }, self.changes.committing || self.ai.is_generating(), enabled)
                     .id("commit")
                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
@@ -1041,8 +1035,8 @@ impl MainWindow {
                             };
                             this.open_menu(event.position, vec![item], cx);
                         }),
-                    ),
-            );
+                    )
+            }));
         if let Some(caption) = caption {
             let line = sans(div(), &t, 11., 400).id("push-caption").w_full().text_center().truncate().text_color(t.col(t.definition.text3));
             column = column.child(line.tooltip(crate::tooltip::tooltip(&t, caption.clone())).child(caption));

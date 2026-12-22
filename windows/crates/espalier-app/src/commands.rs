@@ -592,7 +592,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn report_opening(&mut self, opened: Option<std::io::Result<()>>) {
+    pub(crate) fn report_opening(&mut self, opened: Option<std::io::Result<()>>) {
         if let Some(Err(error)) = opened {
             self.notice = Some(Notice { message: format!("Couldn't open the repository there: {error}"), is_error: true });
         }

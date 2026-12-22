@@ -36,14 +36,14 @@ struct Failure {
 
 pub struct AiState {
     pub settings: AiSettings,
-    transport: Arc<dyn Transport>,
+    pub(crate) transport: Arc<dyn Transport>,
     /// The generation running; true in it cancels it.
     run: Option<Arc<AtomicBool>>,
     /// The message a model wrote, to tell it from an edited one.
     generated: Option<(String, String)>,
     failure: Option<Failure>,
     /// The sparkle's popover, over the point it was clicked at.
-    popover: Option<(Point<Pixels>, SparklePopover)>,
+    popover: Option<(Point<Pixels>, SparklePopover, Feature)>,
     /// Where the sparkle was last clicked.
     clicked: Option<Point<Pixels>>,
 }
@@ -133,7 +133,7 @@ impl MainWindow {
         };
         if let Some(popover) = missing {
             let at = self.ai.clicked.unwrap_or_else(|| gpui::point(px(crate::views::popover_left() + 30.), px(self.window_height - 90.)));
-            self.ai.popover = Some((at, popover));
+            self.ai.popover = Some((at, popover, FEATURE));
             return;
         }
         if !self.can_generate_message() {
@@ -150,16 +150,18 @@ impl MainWindow {
             return self.ask(question, cx);
         }
         if let Status::NeedsConsent(disclosure) = status {
-            self.sheet = Some(Sheet::AiConsent(disclosure));
+            self.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
             return;
         }
         self.start_generation(cx);
     }
 
     /// The consent sheet's Continue.
-    pub(crate) fn agree_to_send(&mut self, disclosure: Disclosure, cx: &mut Context<Self>) {
+    pub(crate) fn agree_to_send(&mut self, disclosure: Disclosure, feature: Feature, cx: &mut Context<Self>) {
         match self.ai.settings.agree(&disclosure) {
+            Ok(()) if feature == Feature::ConflictResolution => self.start_ai_conflicts(None, cx),
             Ok(()) => self.start_generation(cx),
+            Err(message) if feature == Feature::ConflictResolution => self.ai_conflicts.start_error = Some(message),
             Err(message) => self.ai.failure = Some(Failure { message, is_fixed_in_settings: false }),
         }
         cx.notify();
@@ -232,7 +234,7 @@ impl MainWindow {
         self.ai.generated = Some((message.title, message.description));
     }
 
-    fn current_tip(&self) -> Option<String> {
+    pub(crate) fn current_tip(&self) -> Option<String> {
         self.snapshot.as_ref().ok().and_then(|s| s.status.current_tip.clone())
     }
 
@@ -257,6 +259,12 @@ impl MainWindow {
         self.ai.failure = None;
         self.ai.popover = None;
         self.ai.generated = None;
+        self.ai_conflicts = Default::default();
+    }
+
+    /// Asks for a provider or a model under the button clicked at `at`.
+    pub(crate) fn ask_for_model(&mut self, at: Point<Pixels>, feature: Feature, needs_provider: bool) {
+        self.ai.popover = Some((at, if needs_provider { SparklePopover::Setup } else { SparklePopover::ChooseModel }, feature));
     }
 
     pub(crate) fn close_sparkle_popover(&mut self) -> bool {
@@ -379,7 +387,8 @@ impl MainWindow {
     }
 
     pub(crate) fn sparkle_popover(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, popover) = self.ai.popover?;
+        let (at, popover, feature) = self.ai.popover?;
+        let is_conflict = feature == Feature::ConflictResolution;
         let t = self.theme;
         let d = &t.definition;
         let heading = |title: &str| sans(div(), &t, text_style::BODY, 700).text_color(t.col(d.text)).child(title.to_string());
@@ -389,7 +398,7 @@ impl MainWindow {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(div().flex().items_center().gap(px(6.)).child(icon(Icon::Sparkles, 14., t.col(d.text))).child(heading("Generate Commit Messages")))
+                .child(div().flex().items_center().gap(px(6.)).child(icon(Icon::Sparkles, 14., t.col(d.text))).child(heading(if is_conflict { "Resolve Conflicts with AI" } else { "Generate Commit Messages" })))
                 .child(text("Add a provider to use your own API key with OpenAI-compatible endpoints, Azure, Anthropic, or local providers like Ollama."))
                 .child(div().flex().justify_end().child(self.sheet_button(
                     "set-up-ai",
@@ -416,7 +425,9 @@ impl MainWindow {
                             .hover(|s| s.bg(t.col(d.hover)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.ai.popover = None;
-                                match this.ai.settings.choose_model(FEATURE, ix) {
+                                match this.ai.settings.choose_model(feature, ix) {
+                                    Ok(()) if is_conflict => this.start_ai_conflicts(Some(at), cx),
+                                    Err(message) if is_conflict => this.ai_conflicts.start_error = Some(message),
                                     Ok(()) => this.generate_unless_unsure(false, cx),
                                     Err(message) => this.ai.failure = Some(Failure { message, is_fixed_in_settings: false }),
                                 }
@@ -431,8 +442,8 @@ impl MainWindow {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(heading("Choose a Model"))
-                    .child(text("Pick the model that writes commit messages. You can change it in Settings ▸ AI."))
+                    .child(heading(if is_conflict { "Choose a model" } else { "Choose a Model" }))
+                    .children((!is_conflict).then(|| text("Pick the model that writes commit messages. You can change it in Settings ▸ AI.")))
                     .child(div().id("models").max_h(px(260.)).overflow_y_scroll().child(list))
             }
         };
@@ -441,7 +452,7 @@ impl MainWindow {
             .id("sparkle-popover")
             .absolute()
             .left((at.x - px(24.)).min(viewport.width - px(POPOVER_WIDTH + 12.)).max(px(12.)))
-            .bottom((viewport.height - at.y + px(20.)).max(px(12.)))
+            .map(|c| if is_conflict { c.top(at.y + px(20.)) } else { c.bottom((viewport.height - at.y + px(20.)).max(px(12.))) })
             .w(px(POPOVER_WIDTH))
             .p(px(16.))
             .rounded(px(d.radii.card))
@@ -457,7 +468,7 @@ impl MainWindow {
     }
 
     /// "Send Changes to X?": what's sent, and where.
-    pub(crate) fn consent_layer(&self, disclosure: &Disclosure, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn consent_layer(&self, disclosure: &Disclosure, feature: Feature, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;
         let d = &t.definition;
         let mut list = div().p(px(12.)).flex().flex_col().gap(px(4.)).rounded(px(d.radii.card)).bg(t.col(d.field));
@@ -477,7 +488,7 @@ impl MainWindow {
             .child(list)
             .child(sans(div(), &t, 11., 400).text_color(t.col(d.text3)).child(disclosure.advice.clone()));
         self.modal_card(
-            format!("Send Changes to {}?", disclosure.provider_name),
+            format!("Send {} to {}?", if feature == Feature::ConflictResolution { "Conflicts" } else { "Changes" }, disclosure.provider_name),
             Some(disclosure.summary.clone()),
             SHEET_STANDARD_WIDTH,
             Some(content),

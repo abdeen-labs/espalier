@@ -5,10 +5,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::changes::{literal_pathspec, parse_unified_diff, FileDiff};
+use crate::changes::literal_pathspec;
+use crate::diffs::DiffSource;
 use crate::log::{get_commits, Commit};
 use crate::merging::{conflict_marker_count, conflicted_status_files, resolve_with_side, Side};
-use crate::runner::{ExecOptions, GitRuntime};
+use crate::runner::{ExecOptions, GitOutput, GitRuntime};
 use crate::status::{FileEntry, UnmergedEntrySummary, WorkingDirectoryFile};
 use crate::GitError;
 
@@ -152,25 +153,16 @@ fn write_resolution(root: &Path, path: &str, expected: &str, resolved: &str) -> 
     Ok(None)
 }
 
-/// A conflicted file's text on disk, what it would become, and the diff.
-pub struct ResolutionDiff {
-    pub diff: FileDiff,
-    pub old: String,
-    pub new: String,
-}
-
-/// What `text`, or one side's version, would change in the file on disk.
-pub fn resolution_diff(
-    runtime: &GitRuntime,
-    root: &Path,
-    path: &str,
-    change: Result<&str, Side>,
-    hides_whitespace: bool,
-    base: &ExecOptions,
-) -> Result<ResolutionDiff, GitError> {
+/// What `change` (a text, or one side's version) would make of a
+/// conflicted file, as a diff of the file on disk.
+pub fn resolution_source(runtime: &GitRuntime, root: &Path, path: &str, change: Result<&str, Side>, base: &ExecOptions) -> Result<DiffSource, GitError> {
     let failed = |e: std::io::Error| GitError::Parse(format!("Couldn't read {path}: {e}"));
-    let full = resolve_within(root, path).map_err(failed)?.ok_or_else(|| GitError::Parse(format!("{path} isn't in the repository.")))?;
-    let old = String::from_utf8_lossy(&std::fs::read(full).map_err(failed)?).into_owned();
+    let full = resolve_within(root, path);
+    let old = match full {
+        Ok(Some(full)) => String::from_utf8_lossy(&std::fs::read(full).map_err(failed)?).into_owned(),
+        Ok(None) => return Err(GitError::Parse(format!("{path} isn't in the repository."))),
+        Err(e) => return Err(failed(e)),
+    };
     let new = match change {
         Ok(text) => text.to_string(),
         Err(side) => {
@@ -180,19 +172,22 @@ pub fn resolution_diff(
             runtime.git(&["cat-file", "--filters", &spec], root, "getBlobContents", base).map(|o| o.stdout_text()).unwrap_or_default()
         }
     };
+    Ok(DiffSource::Resolution { path: path.into(), old, new })
+}
+
+/// Git's diff of two texts, with `extra` options.
+pub(crate) fn text_diff_output(runtime: &GitRuntime, root: &Path, old: &str, new: &str, base: &ExecOptions, extra: &[&str]) -> Result<GitOutput, GitError> {
+    let failed = |e: std::io::Error| GitError::Parse(format!("Couldn't compare the resolution: {e}"));
     let folder = tempfile::tempdir().map_err(failed)?;
     let (before, after) = (folder.path().join("before"), folder.path().join("after"));
-    std::fs::write(&before, &old).map_err(failed)?;
-    std::fs::write(&after, &new).map_err(failed)?;
+    std::fs::write(&before, old).map_err(failed)?;
+    std::fs::write(&after, new).map_err(failed)?;
     let (before, after) = (before.to_string_lossy(), after.to_string_lossy());
     let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
-    if hides_whitespace {
-        args.push("-w");
-    }
+    args.extend(extra);
     args.extend(["--no-index", "--", &before, &after]);
     let options = ExecOptions { success_exit_codes: vec![0, 1], ..base.clone() };
-    let output = runtime.git(&args, root, "getResolutionDiff", &options)?;
-    Ok(ResolutionDiff { diff: parse_unified_diff(&output.stdout_text()), old, new })
+    runtime.git(&args, root, "getResolutionDiff", &options)
 }
 
 /// The newest commits each side has since they parted, up to `limit` each.

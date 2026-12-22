@@ -367,7 +367,7 @@ fn undoing_a_side_brings_the_conflict_back() {
 
 // MARK: Resolutions made elsewhere
 
-use espalier_git::{apply_resolutions, commits_of_sides, merge_head_branch, read_conflicted, resolution_diff, ConflictedText, FileChange, NotApplied};
+use espalier_git::{apply_resolutions, commits_of_sides, merge_head_branch, read_conflicted, resolution_source, ConflictedText, FileChange, NotApplied};
 
 /// main and feature conflict in every file of `names`, and in "gone.txt",
 /// which main deleted.
@@ -462,9 +462,10 @@ fn a_resolution_is_shown_against_the_file_on_disk() {
     let repo = conflicting_in(&["a.txt"]);
     repo.git(&["config", "core.autocrlf", "true"]);
     let lines = |change: Result<&str, Side>, path: &str| {
-        let shown = resolution_diff(&repo.rt, repo.path(), path, change, false, &repo.opts).unwrap();
-        let changed = shown.diff.lines.iter().filter(|l| matches!(l.kind, espalier_git::DiffLineKind::Add | espalier_git::DiffLineKind::Delete)).count();
-        (shown.new, changed)
+        let source = resolution_source(&repo.rt, repo.path(), path, change, &repo.opts).unwrap();
+        let shown = source.load(&repo.rt, repo.path(), &repo.opts, false).unwrap();
+        let changed = shown.lines.iter().filter(|l| matches!(l.kind, espalier_git::DiffLineKind::Add | espalier_git::DiffLineKind::Delete)).count();
+        (source.texts(&repo.rt, repo.path(), 1_000).1.unwrap(), changed)
     };
     assert_eq!(lines(Ok("main\n"), "a.txt"), ("main\n".into(), 4));
     // As a checkout would write it.

@@ -113,6 +113,7 @@ pub struct MainWindow {
     pub(crate) github: crate::github::GitHubState,
     pub(crate) pull: crate::pull_requests::PullRequestView,
     pub(crate) ai: crate::ai::AiState,
+    pub(crate) ai_conflicts: crate::ai_conflicts::AiConflicts,
     /// The window's size when it was last drawn.
     pub(crate) window_width: f32,
     pub(crate) window_height: f32,
@@ -149,6 +150,8 @@ impl MainWindow {
         if self.menu.take().is_some() {
         } else if self.sheet.is_some() {
             self.cancel_sheet(cx);
+        } else if self.ai_conflicts.is_shown() {
+            self.leave_ai_conflicts(cx);
         } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
         } else {
             self.cancel_generation(cx);
@@ -237,6 +240,7 @@ impl MainWindow {
             github: crate::github::GitHubState::load(),
             pull: Default::default(),
             ai: crate::ai::AiState::load(),
+            ai_conflicts: Default::default(),
             window_width: metrics::window::DEFAULT_WIDTH,
             window_height: metrics::window::DEFAULT_HEIGHT,
             sign_ins: 0,
@@ -335,6 +339,7 @@ impl Render for MainWindow {
             window.focus(&handle, cx);
         }
         self.hold_sheet_focus(window, cx);
+        self.follow_merge_message(cx);
         if let Some(message) = self.pending_message.take() {
             self.set_message(&message, cx);
         }
@@ -349,6 +354,7 @@ impl Render for MainWindow {
             self.open_add_worktree(Some(&reference), window, cx);
         }
         self.check_merge(cx);
+        self.follow_ai_conflicts(cx);
         self.apply_glass(window);
         self.measure_code(window);
         self.read_diffs(cx);
@@ -407,6 +413,7 @@ impl Render for MainWindow {
         let toast = self.toast_layer(cx);
         let alert = self.alert_layer(cx);
         let popover = self.popover_layer(cx);
+        let ai_conflicts = self.ai_conflicts_layer(cx);
         let sheet = self.sheet_layer(cx);
         let menu = self.menu_layer(window, cx);
         root.relative()
@@ -424,6 +431,7 @@ impl Render for MainWindow {
             .children(popover)
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
+            .children(ai_conflicts)
             .children(sheet)
             .children(alert)
             .children(menu)
@@ -474,24 +482,38 @@ impl MainWindow {
     /// The content beside the sidebar: its panes as floating cards, or edge
     /// to edge in one card with hairlines between them (InsetCard.swift).
     pub(crate) fn panes(&self, panes: Vec<Div>) -> Div {
+        self.panes_below(None, panes)
+    }
+
+    /// The panes under a bar across all of them: a card of its own above
+    /// theirs, or the top of the one card.
+    pub(crate) fn panes_below(&self, bar: Option<Div>, panes: Vec<Div>) -> Div {
         let t = &self.theme;
         let d = &t.definition;
         let area = div().flex_1().min_w_0().flex();
         if !d.is_frost() {
-            return area.gap(px(CARD_GAP)).pl(px(AFTER_SIDEBAR)).pr(px(WINDOW_EDGE)).pb(px(WINDOW_EDGE)).children(panes);
+            let area = area.gap(px(CARD_GAP)).pl(px(AFTER_SIDEBAR)).pr(px(WINDOW_EDGE)).pb(px(WINDOW_EDGE));
+            return match bar {
+                Some(bar) => area.flex_col().child(bar).child(div().flex_1().min_h_0().flex().gap(px(CARD_GAP)).children(panes)),
+                None => area.children(panes),
+            };
         }
-        let mut card = div()
+        let mut row = div().w_full().flex_1().min_h_0().flex();
+        let card = div()
             .size_full()
             .flex()
+            .flex_col()
             .overflow_hidden()
             .rounded(px(INSET_RADIUS))
             .border_1()
             .border_color(t.col(d.line))
             .bg(t.col(d.background).opacity(GLASS_CARD));
         for (ix, pane) in panes.into_iter().enumerate() {
-            card = card.children((ix > 0).then(|| div().w(px(1.)).h_full().flex_shrink_0().bg(t.col(d.line)))).child(pane);
+            row = row.children((ix > 0).then(|| div().w(px(1.)).h_full().flex_shrink_0().bg(t.col(d.line)))).child(pane);
         }
-        area.pr(px(INSET_MARGIN)).pb(px(INSET_MARGIN)).child(card)
+        area.pr(px(INSET_MARGIN)).pb(px(INSET_MARGIN)).child(
+            card.children(bar.map(|bar| bar.border_b_1().border_color(t.col(d.line)))).child(row),
+        )
     }
 
     /// A candy pill: a fully rounded tint of `color` with its name.

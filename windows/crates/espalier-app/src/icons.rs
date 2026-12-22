@@ -127,6 +127,8 @@ icons! {
     CoAuthors => "users", "person.2";
     Accounts => "circle-user", "person.fill";
     OpenLink => "arrow-up-right", "arrow.up.forward";
+    Failed => "octagon-x", "xmark.octagon.fill";
+    Document => "file-text", "doc.text";
     Skipped => "circle-slash", "minus.circle";
     TaskDone => "square-check", "checkmark.square.fill";
     // Windows' caption buttons.

@@ -92,6 +92,8 @@ pub enum DiffPlace {
     History,
     Stash,
     PullRequest,
+    /// What a resolution would make of a conflicted file.
+    Resolution,
 }
 
 /// What's drawn on the lines once their files are read, by line index.
@@ -165,6 +167,7 @@ impl DiffPane {
     pub fn show(&mut self, source: DiffSource, value: Result<FileDiff, String>) {
         let is_same_file = self.source.as_ref().is_some_and(|s| match (s, &source) {
             (DiffSource::Working(a), DiffSource::Working(b)) => a.path == b.path,
+            (DiffSource::Resolution { path: a, .. }, DiffSource::Resolution { path: b, .. }) => a == b,
             (a, b) => a == b,
         });
         if is_same_file && matches!((&self.value, &value), (Some(Ok(old)), Ok(new)) if **old == *new) {
@@ -612,6 +615,7 @@ impl MainWindow {
             DiffPlace::History => &self.diff,
             DiffPlace::Stash => &self.stash.diff,
             DiffPlace::PullRequest => &self.pull.diff,
+            DiffPlace::Resolution => &self.ai_conflicts.diff,
         }
     }
 
@@ -621,6 +625,7 @@ impl MainWindow {
             DiffPlace::History => &mut self.diff,
             DiffPlace::Stash => &mut self.stash.diff,
             DiffPlace::PullRequest => &mut self.pull.diff,
+            DiffPlace::Resolution => &mut self.ai_conflicts.diff,
         }
     }
 
@@ -631,7 +636,7 @@ impl MainWindow {
             DiffPlace::Changes => Some(self.store.diff.hides_whitespace_in_changes),
             DiffPlace::History => Some(self.store.diff.hides_whitespace_in_history),
             DiffPlace::PullRequest => Some(self.store.diff.hides_whitespace_in_pull_requests),
-            DiffPlace::Stash => None,
+            DiffPlace::Stash | DiffPlace::Resolution => None,
         }
     }
 
@@ -664,7 +669,7 @@ impl MainWindow {
     /// thread. A diff replaced meanwhile drops what was read for it.
     pub(crate) fn read_diffs(&mut self, cx: &mut Context<Self>) {
         let checker = self.theme.c(self.theme.definition.field);
-        for place in [DiffPlace::Changes, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest] {
+        for place in [DiffPlace::Changes, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Resolution] {
             let Some(runtime) = self.runtime.clone() else { return };
             let path = self.path.clone();
             let svg = cx.svg_renderer();
@@ -876,6 +881,7 @@ impl MainWindow {
         match source {
             DiffSource::Working(file) => matches!(&file.status, espalier_git::FileEntry::Renamed { score, .. } if score.is_some_and(|s| s < 100)),
             DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.added.unwrap_or(0) + file.deleted.unwrap_or(0) > 0,
+            DiffSource::Resolution { .. } => false,
         }
     }
 
@@ -964,6 +970,7 @@ impl MainWindow {
                 DiffPlace::Changes => "changes-diff",
                 DiffPlace::History => "commit-diff",
                 DiffPlace::Stash => "stash-diff",
+                DiffPlace::Resolution => "resolution-diff",
                 DiffPlace::PullRequest => "pull-request-diff",
             },
             rows.len(),

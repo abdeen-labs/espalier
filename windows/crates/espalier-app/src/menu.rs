@@ -76,6 +76,10 @@ pub enum MenuAction {
     ForcePush,
     /// Takes one side for a whole conflicted file.
     UseSide { path: String, side: espalier_git::Side },
+    /// How the AI sheet settles a file: with a side, or as the model did.
+    ChooseResolution { path: String, side: Option<espalier_git::Side> },
+    /// Opens a file in the external editor.
+    OpenInEditor(PathBuf),
     /// Marks a conflicted file resolved as it is.
     MarkResolved(String),
     /// Takes back the side chosen for a file.
@@ -388,6 +392,11 @@ impl MainWindow {
             MenuAction::ForcePush => self.request_force_push(cx),
             MenuAction::SetHistoryScope(scope) => self.set_history_scope(scope, cx),
             MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
+            MenuAction::ChooseResolution { path, side } => self.choose_resolution(path, side, cx),
+            MenuAction::OpenInEditor(path) => {
+                let opened = self.editor().map(|editor| crate::integrations::open_in_editor(&editor, &path));
+                self.report_opening(opened);
+            }
             MenuAction::MarkResolved(path) => self.mark_file_resolved(path, cx),
             MenuAction::UndoSide(path) => self.undo_side(path, cx),
             MenuAction::ResetToCommit(sha) => self.request_reset(sha, cx),

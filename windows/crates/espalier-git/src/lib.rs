@@ -31,8 +31,7 @@ pub use merging::{
     undo_resolution, BlockChoice, ConflictBlock, InProgress, OperationResult, Side,
 };
 pub use resolutions::{
-    apply_resolutions, commits_of_sides, deleted_side, merge_head_branch, read_conflicted, resolution_diff, ConflictedText, FileChange, NotApplied,
-    ResolutionDiff,
+    apply_resolutions, commits_of_sides, deleted_side, merge_head_branch, read_conflicted, resolution_source, ConflictedText, FileChange, NotApplied,
 };
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{

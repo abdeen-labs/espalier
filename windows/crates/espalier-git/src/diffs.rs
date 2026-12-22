@@ -51,6 +51,9 @@ pub enum DiffSource {
     Commit { sha: String, file: CommittedFile },
     Range { base: String, head: String, file: CommittedFile },
     Working(WorkingDirectoryFile),
+    /// Two texts of a conflicted file: as it is on disk, and as a
+    /// resolution would leave it.
+    Resolution { path: String, old: String, new: String },
 }
 
 impl DiffSource {
@@ -58,6 +61,7 @@ impl DiffSource {
         match self {
             DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => &file.path,
             DiffSource::Working(file) => &file.path,
+            DiffSource::Resolution { path, .. } => path,
         }
     }
 
@@ -65,6 +69,7 @@ impl DiffSource {
         match self {
             DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.kind,
             DiffSource::Working(file) => file.status.kind(),
+            DiffSource::Resolution { .. } => AppFileStatusKind::Conflicted,
         }
     }
 
@@ -72,6 +77,7 @@ impl DiffSource {
         match self {
             DiffSource::Commit { file, .. } | DiffSource::Range { file, .. } => file.old_path.as_deref().unwrap_or(&file.path),
             DiffSource::Working(file) => file.old_path.as_deref().unwrap_or(&file.path),
+            DiffSource::Resolution { path, .. } => path,
         }
     }
 
@@ -87,6 +93,7 @@ impl DiffSource {
                 | FileEntry::Conflicted { submodule, .. }
                 | FileEntry::Untracked { submodule } => *submodule,
             },
+            DiffSource::Resolution { .. } => None,
         }
     }
 
@@ -111,6 +118,7 @@ impl DiffSource {
                 (!is_new).then(|| blob("HEAD", self.old_path())).flatten(),
                 (!is_deleted).then(|| std::fs::read(path.join(&file.path)).ok()).flatten(),
             ),
+            DiffSource::Resolution { old, new, .. } => (Some(old.clone().into_bytes()), Some(new.clone().into_bytes())),
         }
     }
 
@@ -129,6 +137,7 @@ impl DiffSource {
             DiffSource::Commit { sha, file } => commit_diff_output(runtime, path, sha, file, extra)?,
             DiffSource::Range { base, head, file } => range_diff_output(runtime, path, (base, head), file, extra)?,
             DiffSource::Working(file) => working_diff_output(runtime, path, file, base, extra)?,
+            DiffSource::Resolution { old, new, .. } => crate::resolutions::text_diff_output(runtime, path, old, new, base, extra)?,
         };
         if let Some(status) = self.submodule() {
             return Ok(FileDiff { content: DiffContent::Submodule(self.submodule_diff(runtime, path, status, &output)), ..Default::default() });

@@ -13,7 +13,7 @@ use espalier_git::{
     resolve_block_in_file, resolve_with_side, undo_resolution, BlockChoice, ConflictBlock, FileEntry, InProgress, OperationResult, Side,
     WorkingDirectoryFile,
 };
-use espalier_theme::Dynamic;
+use espalier_theme::{metrics, text_style, Dynamic};
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div, SharedString};
 
 use crate::branches::Notice;
@@ -30,6 +30,8 @@ use crate::views::{MainWindow, Place};
 #[derive(Default)]
 pub struct ConflictState {
     pub seen: BTreeSet<String>,
+    /// HEAD of the merge whose message the composer was given.
+    pub(crate) message_for: Option<Option<String>>,
     /// The selected conflicted file's text, as read when it was shown.
     pub text: Option<Rc<String>>,
 }
@@ -68,10 +70,12 @@ impl SideNames {
     }
 }
 
+const STATUS_BAR_HEIGHT: f32 = 56.;
+
 impl MainWindow {
     // MARK: State
 
-    fn operation(&self) -> Option<InProgress> {
+    pub(crate) fn operation(&self) -> Option<InProgress> {
         self.snapshot.as_ref().ok().and_then(|s| s.in_progress.clone())
     }
 
@@ -414,8 +418,26 @@ impl MainWindow {
         sans(div().flex_shrink_0().ml(px(8.)), &t, 12.0, 500).text_color(t.col(color)).child(text)
     }
 
-    /// The bar across the top of Changes while an operation waits.
-    pub(crate) fn operation_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// Puts git's message for a merge in the empty composer, once: the
+    /// merge may have started outside the app.
+    pub(crate) fn follow_merge_message(&mut self, cx: &mut Context<Self>) {
+        let merge = self.snapshot.as_ref().ok().filter(|s| matches!(s.in_progress, Some(InProgress::Merge { .. })));
+        let merge = merge.map(|s| (s.status.current_tip.clone(), s.git_dir.clone()));
+        let tip = merge.as_ref().map(|(tip, _)| tip.clone());
+        if self.conflicts.message_for == tip {
+            return;
+        }
+        self.conflicts.message_for = tip;
+        let is_empty = self.changes.summary.read(cx).text().is_empty() && self.changes.description.read(cx).text().is_empty();
+        if let (Some((_, dir)), None, true) = (merge, &self.pending_message, is_empty) {
+            self.pending_message = merge_message(&dir);
+        }
+    }
+
+    /// The bar across the top of Changes while an operation waits on the
+    /// user: what's left, Resolve with AI, Abort, and the step that
+    /// finishes it (OperationPanel, StatusBar).
+    pub(crate) fn operation_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let operation = self.operation();
         let (resolved, total) = self.resolved_count();
         if operation.is_none() && total == 0 {
@@ -423,90 +445,117 @@ impl MainWindow {
         }
         let t = self.theme;
         let d = &t.definition;
+        let is_resolved = resolved == total;
         let title = match &operation {
-            Some(op) => format!("{} in progress", op.name()),
+            _ if total == 0 => "No conflicts to resolve".to_string(),
+            _ if is_resolved => "All conflicts resolved".to_string(),
+            Some(op) => format!("Resolve conflicts before {}", op.name()),
             None => "Resolve conflicts".to_string(),
         };
-        let mut subtitle = match (&operation, total) {
-            (_, 0) => "No conflicts to resolve".to_string(),
-            (_, n) if resolved == n => "All conflicts resolved".to_string(),
-            (_, n) => format!("{resolved} of {n} {} resolved", if n == 1 { "file" } else { "files" }),
-        };
+        let mut parts = Vec::new();
         if let Some(InProgress::Rebase { step: Some((at, of)), .. }) = &operation {
-            subtitle = format!("Commit {at} of {of} · {subtitle}");
+            if *of > 1 {
+                parts.push(format!("Stopped at commit {at} of {of}"));
+            }
         }
-        let tone = if total > 0 && resolved < total { d.modified } else { d.palette.accent };
+        match (resolved, total) {
+            _ if is_resolved => {}
+            (0, 1) => parts.push("1 conflicted file".into()),
+            (0, n) => parts.push(format!("{n} conflicted files")),
+            (r, n) => parts.push(format!("{r} of {n} files resolved")),
+        }
+        let is_merge = matches!(operation, Some(InProgress::Merge { .. }));
+        // The composer shows a merge's own error.
+        let error = self.ai_conflicts.start_error.clone().or_else(|| self.changes.error.clone().filter(|_| !is_merge && operation.is_some()));
+        let subtitle = error.clone().or_else(|| (!parts.is_empty()).then(|| parts.join(" · ")));
+        let has_untracked = || {
+            let files = self.snapshot.as_ref().map(|s| s.status.files.as_slice()).unwrap_or_default();
+            files.iter().any(|f| f.status.kind() == espalier_git::AppFileStatusKind::Untracked)
+        };
+        let detail = match &operation {
+            Some(InProgress::Rebase { .. }) if is_resolved && has_untracked() => Some("Untracked files will be excluded"),
+            None if !is_resolved => Some("Open each file in your editor or Terminal. Espalier picks up changes as you save."),
+            _ => None,
+        };
+        let tone = if is_resolved { d.add } else { d.modified };
+        let line = |text: String, color: Dynamic| sans(div().truncate(), &t, text_style::SUBHEADLINE, 400).text_color(t.col(color)).child(text);
         let busy = self.busy.is_some();
         let abort = operation.as_ref().map(|op| {
-            div()
-                .id("abort-operation")
-                .h(px(24.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded_full()
-                .bg(t.col(d.quiet_control))
-                .shadow(crate::style::card_shadow(&t))
+            self.small_button("abort-operation", &format!("Abort {}", op.name()))
+                .h(px(metrics::control::REGULAR))
                 .when(busy, |b| b.opacity(0.45))
-                .when(!busy, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.abort_operation(cx))))
-                .child(sans(div(), &t, 12.0, 500).text_color(t.col(d.text)).child(format!("Abort {}", op.name())))
+                .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.abort_operation(cx))))
         });
-        Some(
+        let finish = operation.as_ref().map(|op| {
+            let lacks_summary = is_merge && self.changes.summary.read(cx).text().trim().is_empty();
+            let help = if !is_resolved {
+                Some("Resolve all conflicts before continuing")
+            } else if lacks_summary {
+                Some("Enter a summary to commit")
+            } else {
+                None
+            };
+            let title = match self.busy.as_deref() {
+                Some("Committing merge") => "Committing Merge…".to_string(),
+                _ if is_merge => "Commit Merge".to_string(),
+                _ => format!("Continue {}", op.name()),
+            };
+            let is_ready = help.is_none() && !busy;
             div()
-                .mx(px(10.))
-                .mt(px(10.))
-                .pl(px(10.))
-                .pr(px(10.))
-                .py(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(px(d.radii.card))
-                .bg(hsla(t.c(tone.at_alpha(0.14, 0.22))))
-                .child(icon(if total > 0 && resolved < total { Icon::Merge } else { Icon::Check }, 15., t.col(tone)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .child(sans(div().truncate(), &t, 13.0, 700).text_color(t.col(d.text)).child(title))
-                        .child(sans(div(), &t, 11.5, 400).text_color(t.col(d.text2)).child(subtitle)),
-                )
-                .children(abort)
-                .into_any_element(),
-        )
-    }
-
-    /// The step that finishes the operation, in the commit form's place:
-    /// a merge's message and Commit Merge, or Continue Rebase.
-    pub(crate) fn operation_slot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let operation = self.operation()?;
-        if matches!(operation, InProgress::Merge { .. }) {
-            return None;
-        }
-        let t = self.theme;
-        let ready = self.unresolved_file().is_none() && self.busy.is_none();
-        let untracked = self
-            .snapshot
-            .as_ref()
-            .is_ok_and(|s| s.status.files.iter().any(|f| f.status.kind() == espalier_git::AppFileStatusKind::Untracked));
-        let label = format!("Continue {}", operation.name());
-        let mut column = div().flex_shrink_0().flex().flex_col().gap(px(8.)).px(px(12.)).pb(px(12.)).pt(px(4.)).child(
-            self.pillow(label, None, self.busy.is_some(), ready)
-                .id("continue-operation")
-                .on_click(cx.listener(|this, _, _, cx| this.continue_operation(cx))),
-        );
-        if ready && untracked {
-            column = column.child(
-                sans(div().flex().justify_center(), &t, 11.5, 400).text_color(t.col(t.definition.text3)).child("Untracked files will be excluded"),
+                .id("finish-operation-help")
+                .when(!is_ready, |b| b.opacity(0.45))
+                .when_some(help, |b, help| b.tooltip(crate::tooltip::tooltip(&t, help)))
+                .child(self.sheet_button(
+                    "finish-operation",
+                    title,
+                    true,
+                    cx.listener(move |this, _, _, cx| {
+                        if is_ready {
+                            this.continue_operation(cx);
+                        }
+                    }),
+                ))
+        });
+        let bar = div()
+            .w_full()
+            .min_h(px(STATUS_BAR_HEIGHT))
+            .when(!d.is_frost(), |b| b.rounded(px(d.radii.card)))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .bg(hsla(t.c(tone.at_alpha(0.07, 0.07))))
+            .child(
+                div()
+                    .w(px(18.))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_center()
+                    .child(icon(if is_resolved { Icon::StatusClean } else { Icon::StatusWarning }, 17., t.col(tone))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(sans(div().truncate(), &t, text_style::BODY, 600).text_color(t.col(d.text)).child(title))
+                    .children(subtitle.map(|s| line(s, if error.is_some() { d.delete } else { d.text2 })))
+                    .children(detail.map(|s| line(s.into(), d.text2))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .children(self.resolve_with_ai_button(!is_resolved && operation.is_some(), cx))
+                    .children(abort)
+                    .children(finish),
             );
-        }
-        if let Some(error) = &self.changes.error {
-            column = column.child(sans(div(), &t, 12.0, 500).text_color(t.col(t.definition.delete)).child(error.clone()));
-        }
-        Some(column.into_any_element())
+        Some(self.card().w_full().flex_shrink_0().child(bar))
     }
 
     /// A conflicted file drawn as blocks: the lines both sides agree on,

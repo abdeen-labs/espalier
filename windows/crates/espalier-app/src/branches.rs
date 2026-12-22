@@ -64,8 +64,9 @@ pub enum Sheet {
     SignIn(crate::sign_in::SignInSheet),
     /// "Add Provider" or "Edit Provider".
     Provider(Box<crate::provider_sheet::ProviderSheet>),
-    /// "Send Changes to X?", before the first request to a provider.
-    AiConsent(espalier_ai::Disclosure),
+    /// "Send Changes to X?" or "Send Conflicts to X?", before the first
+    /// request to a provider.
+    AiConsent(espalier_ai::Disclosure, espalier_ai::Feature),
     /// A question before something that can't be taken back.
     Confirm { title: String, message: String, button: String, action: crate::discarding::Confirmed },
 }
@@ -253,7 +254,7 @@ impl MainWindow {
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
-            Some(Sheet::AiConsent(disclosure)) => self.agree_to_send(disclosure, cx),
+            Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
                 let text = name.read(cx).text().trim().to_string();
@@ -344,18 +345,23 @@ impl MainWindow {
     /// them back to what had them once it closes.
     pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.sheet {
-            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::AiConsent(_) | Sheet::CherryPick { .. }) => {
-                if self.focus_before_sheet.is_none() {
-                    self.focus_before_sheet = Some(window.focused(cx));
-                    window.focus(&self.sheet_focus, cx);
-                }
+            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::AiConsent(..) | Sheet::CherryPick { .. }) => {
+                self.focus_sheet(window, cx);
             }
             Some(_) => {}
+            None if self.ai_conflicts.is_shown() => self.focus_sheet(window, cx),
             None => {
                 if let Some(Some(handle)) = self.focus_before_sheet.take() {
                     window.focus(&handle, cx);
                 }
             }
+        }
+    }
+
+    fn focus_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_before_sheet.is_none() {
+            self.focus_before_sheet = Some(window.focused(cx));
+            window.focus(&self.sheet_focus, cx);
         }
     }
 
@@ -484,6 +490,9 @@ impl MainWindow {
                 this.finish_rewrite();
                 if let Some(reference) = this.next_checkout.take() {
                     this.request_switch(&reference, cx);
+                }
+                if std::mem::take(&mut this.ai_conflicts.continues) {
+                    this.continue_operation(cx);
                 }
                 if std::mem::take(&mut this.github.creates_after_push) {
                     this.open_new_pull_request(cx);
@@ -668,7 +677,7 @@ impl MainWindow {
             Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
-            Sheet::AiConsent(disclosure) => return self.consent_layer(disclosure, cx),
+            Sheet::AiConsent(disclosure, feature) => return self.consent_layer(disclosure, *feature, cx),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
             Sheet::Confirm { title, message, button, action } => {
                 (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
