@@ -78,7 +78,7 @@ if ($LASTEXITCODE -ne 0) { throw "tar failed with exit code $LASTEXITCODE" }
 Write-Output "Zip: $zip"
 
 $command = Get-Command iscc.exe -ErrorAction SilentlyContinue
-$places = @($env:LOCALAPPDATA + '\Programs', ${env:ProgramFiles(x86)}, $env:ProgramFiles) | ForEach-Object { Join-Path $_ 'Inno Setup 6\ISCC.exe' }
+$places = @("$env:LOCALAPPDATA\Programs", ${env:ProgramFiles(x86)}, $env:ProgramFiles) | ForEach-Object { Join-Path $_ 'Inno Setup 6\ISCC.exe' }
 $inno = if ($command) { $command.Source } else { $places | Where-Object { Test-Path $_ } | Select-Object -First 1 }
 if ($inno) {
     & $inno /Qp "/DVersion=$version" "/DSource=$folder" "/DOutputDir=$OutputDir" (Join-Path $windows 'installer\espalier.iss')
