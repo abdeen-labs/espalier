@@ -35,10 +35,12 @@ download.
 - `espalier-core`: what the views share that isn't drawn (graph, search).
 - `espalier-github`, `espalier-ai`: GitHub's API and AI providers. Their
   tokens and keys are in Windows' Credential Manager.
+- `espalier-proxy`: the proxy Windows' settings name for a URL.
 - `espalier-syntax`: syntax colors.
 - `espalier-theme`: colors, metrics, and type, copied from the Mac app's
   design system.
 - `espalier-app`: the windows.
+- `espalier-cli`: the `espalier` command line tool.
 
 ## Looking at a debug build
 
