@@ -16,8 +16,12 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8.3] - 2026-12-23
+
 ### Changed
 
+- On Home, Quiet always shows its repositories, grouped by owner, instead of collapsing them into one line.
+- Generating a commit message leaves lockfiles, such as `package-lock.json` and `Package.resolved`, out of what's sent to the AI provider, so the message is about your own changes. They're sent only when nothing else changed.
 - Espalier is now under the Mozilla Public License 2.0 instead of MIT. It's still free and open source.
 
 ## [1.8.2] - 2026-12-16
@@ -395,7 +399,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...HEAD
+[1.8.3]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/abdeen-labs/espalier/compare/v1.8...v1.8.1
 [1.8]: https://github.com/abdeen-labs/espalier/compare/v1.7.6...v1.8
