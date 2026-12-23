@@ -214,17 +214,8 @@ impl MainWindow {
         let d = &t.definition;
         let area = div().flex_1().min_h_0().w_full().flex();
         let message = |glyph: Icon, title: &str, text: &str| {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .p(px(24.))
-                .child(icon(glyph, 28., t.col(d.text3)))
-                .child(sans(div(), &t, 15., 700).child(title.to_string()))
-                .child(sans(div(), &t, 13., 400).text_center().text_color(t.col(d.text2)).child(text.to_string()))
+            let tint = (glyph == Icon::StatusWarning).then_some(d.modified);
+            self.plain_message(glyph, title, Some(text), tint, None).size_full()
         };
         let Some(base) = &sheet.pick.base else {
             return area.child(message(Icon::PullRequest, "Could not find a default branch to compare against.", "Select a base branch above."));

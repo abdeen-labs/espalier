@@ -102,6 +102,8 @@ pub enum MenuAction {
     TagCommit(String),
     DeleteTag(String),
     CherryPick(Vec<String>),
+    /// Which pull request suggestion Changes makes.
+    SuggestCreatingPullRequests(bool),
     /// Edits the text with the keys, or undoes the last operation.
     Edit(crate::text_field::Edit),
     /// Opens the sheet that squashes commits into one of them, or into the
@@ -421,6 +423,10 @@ impl MainWindow {
             self.popover = None;
         }
         match action {
+            MenuAction::SuggestCreatingPullRequests(creates) => {
+                self.store.preferences.suggests_creating_pull_requests = creates;
+                self.store.save();
+            }
             MenuAction::Edit(edit) => edit.dispatch(window, cx),
             MenuAction::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
             MenuAction::ShowInExplorer(path) => {

@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, repository_root, sanitized_repository_name,
+    clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, sanitized_repository_name, RepositoryType,
     validate_clone_path, CloneProgress, ExecOptions,
 };
 use gpui::{div, prelude::*, px, Context, Div, Entity, ExternalPaths, Focusable, MouseButton, PathPromptOptions, SharedString, Window};
@@ -67,8 +67,22 @@ impl MainWindow {
     /// Opens the repository at or above `path`, adding it to the list.
     pub(crate) fn open_repository(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         let Some(runtime) = self.runtime.clone() else { return false };
-        let root = match repository_root(&runtime, path, &ExecOptions::default()) {
-            Ok(Some(root)) => root,
+        let root = match espalier_git::repository_type(&runtime, path, &ExecOptions::default()) {
+            Ok(RepositoryType::Regular(root)) => root,
+            // The window says what's wrong with one of the list's, and
+            // offers to trust another user's.
+            Ok(RepositoryType::Unsafe(_)) => path.to_path_buf(),
+            Ok(RepositoryType::Missing) if self.store.record(path).is_some() => {
+                self.store.selected = Some(path.to_path_buf());
+                self.store.save();
+                self.show_repository(path.to_path_buf(), cx);
+                return true;
+            }
+            Ok(RepositoryType::Bare) => {
+                self.notice = Some(Notice::error("This folder is a bare repository, which Espalier doesn't support.".into()));
+                cx.notify();
+                return false;
+            }
             _ => {
                 self.notice = Some(Notice::error(format!("{} isn't a Git repository.", path.display())));
                 cx.notify();
@@ -101,6 +115,7 @@ impl MainWindow {
         self.sheet = None;
         self.sheet_behind = None;
         self.notice = None;
+        self.is_working_copy_selected = false;
         self.selected_commit = None;
         self.chosen_commits.clear();
         self.reorder = None;

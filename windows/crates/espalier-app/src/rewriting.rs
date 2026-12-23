@@ -201,6 +201,7 @@ impl MainWindow {
         }
         let chosen: Vec<String> = rows.chosen.iter().filter_map(|ix| sha(*ix)).collect();
         self.commit_anchor = anchor;
+        self.is_working_copy_selected = false;
         self.selected_commit = Some(rows.lead);
         if chosen == self.chosen_commits {
             return;
@@ -293,6 +294,7 @@ impl MainWindow {
             if !shas.is_empty() {
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(shas.join("\n")));
             }
+        } else if !modifiers.modified() && self.working_copy_key(key, cx) {
         } else if key == "enter" && !modifiers.modified() {
             self.pending_focus = Some(self.lists.files.clone());
         } else if matches!(key, "left" | "right") && !modifiers.modified() && self.is_simple() && self.chosen_commits.is_empty() {

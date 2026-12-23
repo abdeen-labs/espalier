@@ -60,6 +60,16 @@ pub fn start() {
         log::set_max_level(log::LevelFilter::Info);
         log::info!("Espalier {} started on Windows ({})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH);
     }
+    // A crash is logged by its place in the code; its message could name a
+    // file or a branch.
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(at) = info.location() {
+            log::error!("Crashed at {}:{}", at.file(), at.line());
+            log::logger().flush();
+        }
+        default(info);
+    }));
 }
 
 #[cfg(test)]

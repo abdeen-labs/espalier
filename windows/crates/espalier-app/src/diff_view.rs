@@ -61,12 +61,6 @@ const FIND_MATCH: Dynamic = Dynamic::wash(0x000000, 0.12, 0xFFFFFF, 0.16);
 const CURRENT_MATCH: (f32, f32) = (0.32, 0.45);
 const INACTIVE_SELECTION: Dynamic = Dynamic::wash(0x000000, 0.08, 0xFFFFFF, 0.08);
 const SYMBOL_SCALE: f32 = 0.85;
-/// A pane's message (CenteredMessageMetrics).
-const MESSAGE_BOX: f32 = 52.0;
-const MESSAGE_SYMBOL_SCALE: f32 = 0.44;
-const MESSAGE_WIDTH: f32 = 620.0;
-/// PlaceTiles.radiusRatio.
-const MESSAGE_RADIUS_RATIO: f32 = 0.31;
 
 /// How diffs show, in every repository.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1185,32 +1179,8 @@ impl MainWindow {
 
     /// A pane's message: a symbol on its box, a title, and what follows.
     pub(crate) fn pane_message(&self, symbol: Icon, title: &str, description: Option<&str>, action: Option<AnyElement>) -> AnyElement {
-        let t = self.theme;
-        let d = &t.definition;
-        div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .p(px(16.))
-            .child(
-                div()
-                    .size(px(MESSAGE_BOX))
-                    .rounded(px(MESSAGE_BOX * MESSAGE_RADIUS_RATIO))
-                    .bg(t.col(d.field))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(symbol, MESSAGE_BOX * MESSAGE_SYMBOL_SCALE, t.col(d.text2))),
-            )
-            .child(sans(div(), &t, 17.0, 700).mt(px(16.)).max_w(px(MESSAGE_WIDTH)).text_center().child(title.to_string()))
-            .children(description.map(|text| {
-                sans(div(), &t, 12.0, 400).mt(px(6.)).max_w(px(MESSAGE_WIDTH)).text_center().text_color(t.col(d.text2)).child(text.to_string())
-            }))
-            .children(action.map(|a| div().mt(px(20.)).child(a)))
-            .into_any_element()
+        let tint = (symbol == Icon::StatusWarning).then_some(self.theme.definition.modified);
+        self.plain_message(symbol, title, description, tint, action).into_any_element()
     }
 
     /// A place's diff: its lines, images, submodule, or message.

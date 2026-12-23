@@ -288,6 +288,10 @@ impl MainWindow {
 
     /// Selects a commit where the list has it now, else the first.
     pub(crate) fn select_again(&mut self, sha: Option<String>) {
+        if sha.is_none() && self.is_working_copy_selected && self.first_commit_row() == 1 {
+            return;
+        }
+        self.is_working_copy_selected = false;
         let Ok(s) = &self.snapshot else { return };
         let commits = self.listed_commits(s);
         match sha.and_then(|sha| commits.iter().position(|c| c.sha == sha)) {

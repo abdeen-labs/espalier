@@ -25,7 +25,7 @@ const SHA_PILL_HEIGHT: f32 = 26.0;
 /// The pane headers over the files and the diff (Default's).
 pub(crate) const HEADER_PADDING: f32 = 14.0;
 /// File rows (Metrics.FileList: 34 at the default text size) and their tile.
-const FILE_ROW_HEIGHT: f32 = 34.0;
+pub(crate) const FILE_ROW_HEIGHT: f32 = 34.0;
 pub(crate) const TILE_SIZE: f32 = 20.0;
 const TILE_RADIUS: f32 = 6.5;
 const TILE_LETTER: f32 = 11.0;
@@ -144,6 +144,9 @@ impl MainWindow {
     pub(crate) fn detail_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let card = self.card().flex_1().min_w_0();
+        if self.is_working_copy_selected {
+            return self.working_copy_detail(card, cx);
+        }
         let Some(commit) = self.selected_commit_in(s) else {
             return card.items_center().justify_center().text_color(t.col(t.definition.text2)).child("No Commit Selected");
         };

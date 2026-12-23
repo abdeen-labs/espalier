@@ -145,6 +145,10 @@ pub struct MainWindow {
     /// The toast showing: its message, once its timer is running.
     pub(crate) toast: crate::undo::ToastState,
     pub(crate) undo: crate::undo::UndoState,
+    /// History shows the uncommitted changes, not a commit.
+    pub(crate) is_working_copy_selected: bool,
+    /// Why the open repository can't be shown.
+    pub(crate) unavailable: Option<crate::messages::Unavailable>,
     /// A commit to select once the repository is read again.
     pub(crate) select_next: Option<String>,
     /// The New Branch sheet to open: its name, and the commits to copy.
@@ -335,6 +339,8 @@ impl MainWindow {
             notice: None,
             toast: Default::default(),
             undo: Default::default(),
+            is_working_copy_selected: false,
+            unavailable: None,
             select_next: None,
             branch_for_picks: None,
             whitespace_hint: None,
@@ -401,7 +407,7 @@ impl MainWindow {
         }
         // The folder it was started with, else the repository open last.
         let opens_home = path.is_none() && this.store.preferences.shows_home;
-        let start = path.or_else(|| this.store.selected.clone().filter(|p| p.exists()));
+        let start = path.or_else(|| this.store.selected.clone());
         if let Some(start) = start {
             this.open_repository(&start, cx);
         }
@@ -439,6 +445,7 @@ impl MainWindow {
         let selected = self.select_next.take().or_else(|| self.selected_sha());
         let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
         self.snapshot = fresh;
+        self.note_availability();
         self.take_line();
         self.reconcile_branch();
         if !unchanged || self.is_simple() {
@@ -453,6 +460,7 @@ impl MainWindow {
 
     /// Selects a commit, loads its files, and selects its first.
     pub(crate) fn select_commit(&mut self, ix: usize) {
+        self.is_working_copy_selected = false;
         self.selected_commit = Some(ix);
         self.chosen_commits.clear();
         self.commit_anchor = None;
@@ -563,7 +571,10 @@ impl Render for MainWindow {
                 let body = if self.is_on_home() {
                     self.home_screen(cx).into_any_element()
                 } else if self.has_repository() {
-                    div().flex_1().flex().items_center().justify_center().child(message.clone()).into_any_element()
+                    let place = self.card().flex_1().min_w_0().child(self.unavailable_place(message, cx));
+                    let edge = if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR };
+                    let panes = div().flex_1().min_h_0().flex().pl(px(edge)).child(self.panes(vec![place]));
+                    div().flex_1().min_h_0().flex().flex_col().children(self.shelf(cx)).child(panes).into_any_element()
                 } else {
                     self.get_started(cx).into_any_element()
                 };
@@ -1006,6 +1017,9 @@ impl MainWindow {
             None if self.is_on_home() => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
+            None if self.has_repository() => location
+                .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.display_name(&self.path))))
+                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
             None => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
@@ -1255,7 +1269,7 @@ impl MainWindow {
                 range
                     .map(|ix| {
                         let row = if ix < first {
-                            this.uncommitted_row(changed, &graph)
+                            this.uncommitted_row(changed, &graph, cx)
                         } else {
                             let commit_ix = ix - first;
                             this.commit_row(&commits[commit_ix], commit_ix, this.is_commit_chosen(commit_ix, &commits[commit_ix].sha), &graph, cx)
@@ -1330,9 +1344,10 @@ impl MainWindow {
 
     /// The working copy's row: "Uncommitted Changes" and how many files
     /// changed, or "No Uncommitted Changes".
-    fn uncommitted_row(&self, changed: usize, graph: &graph_view::RowContext) -> AnyElement {
+    fn uncommitted_row(&self, changed: usize, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let title = if changed > 0 { "Uncommitted Changes" } else { "No Uncommitted Changes" };
+        let is_selected = self.is_working_copy_selected;
         let row = div()
             .id("uncommitted")
             .h(px(history_row_height(&self.theme)))
@@ -1340,12 +1355,23 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(metrics::graph::SPACING))
-            .child(self.graph_cell(graph, 0, false, false, if self.search.is_on() { SEARCH_DIMMING } else { 1. }))
+            .rounded(px(t.definition.radii.row))
+            .on_click(cx.listener(|this, _, _, cx| this.select_working_copy(cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.select_working_copy(cx);
+                    let entries = this.working_copy_menu();
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(self.graph_cell(graph, 0, false, is_selected, if self.search.is_on() { SEARCH_DIMMING } else { 1. }))
             .child(
                 sans(div(), t, text_style::BODY, if t.definition.is_frost() { 400 } else { 500 })
                     .text_color(t.col(if changed > 0 { t.definition.text } else { t.definition.text3 }))
                     .child(title),
             );
+        let row = if is_selected { row.bg(t.col(t.definition.selection)) } else { row.hover(|s| s.bg(t.col(t.definition.hover))) };
         if changed == 0 {
             return row.into_any_element();
         }

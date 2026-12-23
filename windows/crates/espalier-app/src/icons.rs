@@ -109,6 +109,13 @@ icons! {
     PullRequest => "git-pull-request", "arrow.triangle.pull";
     Check => "check", "checkmark";
     Undo => "undo-2", "arrow.uturn.backward";
+    // Suggestions, and a repository that can't be shown.
+    CloudUpload => "cloud-upload", "icloud.and.arrow.up";
+    CircleArrowUp => "circle-arrow-up", "arrow.up.circle";
+    Code => "code", "chevron.left.forwardslash.chevron.right";
+    Browser => "compass", "safari";
+    FileSearchFolder => "folder-search", "questionmark.folder";
+    Untrusted => "shield-exclamation-point", "exclamationmark.shield";
     // Diffs and their messages.
     File => "file", "doc";
     FileSearch => "file-search", "doc.text.magnifyingglass";

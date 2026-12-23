@@ -158,28 +158,16 @@ impl MainWindow {
 
     /// Home while nothing says what repositories are up to.
     fn status_off(&self, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let d = &t.definition;
-        div()
-            .max_w(px(380.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .text_center()
-            .gap(px(8.))
-            .child(icon(Icon::Hidden, 30., t.col(d.text3)))
-            .child(sans(div().pt(px(6.)), &t, 15., 700).child("Status Icons Are Off"))
-            .child(
-                sans(div(), &t, 12., 400)
-                    .text_color(t.col(d.text2))
-                    .child("Home shows what needs you from each repository's status, which Espalier keeps up to date while status icons are on."),
-            )
-            .child(div().pt(px(8.)).child(self.sheet_button(
-                "turn-on-status",
-                "Turn On Status Icons".into(),
-                true,
-                cx.listener(|this, _, _, cx| this.set_status_icons(true, cx)),
-            )))
+        let text = "Home shows what needs you from each repository's status, which Espalier keeps up to date while status icons are on.";
+        let turn_on = self.sheet_button("turn-on-status", "Turn On Status Icons".into(), true, cx.listener(|this, _, _, cx| this.set_status_icons(true, cx)));
+        let message = crate::messages::Message {
+            symbol: Icon::Hidden,
+            title: "Status Icons Are Off".into(),
+            tint: Some(self.theme.definition.palette.accent),
+            tiles: Some(crate::messages::Tiles::Hand),
+            is_large: false,
+        };
+        self.centered_message(message, Some(sans(div(), &self.theme, 12., 400).child(text)), Some(turn_on.into_any_element()))
     }
 
     pub(crate) fn set_status_icons(&mut self, is_on: bool, cx: &mut Context<Self>) {

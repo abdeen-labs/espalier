@@ -79,6 +79,10 @@ pub(crate) enum Go {
     Page(String),
     CreateFork,
     SwitchBranches,
+    /// Looks for a missing repository again.
+    CheckAgain,
+    /// Settings ▸ Integrations.
+    Integrations,
 }
 
 pub(crate) enum Run {
@@ -540,6 +544,8 @@ impl MainWindow {
                     cx.notify();
                 }
                 Go::SwitchBranches => this.toggle_branch_popover(None, window, cx),
+                Go::CheckAgain => this.check_repository_again(cx),
+                Go::Integrations => this.open_settings(Some(crate::settings::Pane::Integrations), cx),
             })
             .ok();
         }))

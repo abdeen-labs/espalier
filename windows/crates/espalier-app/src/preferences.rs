@@ -88,6 +88,8 @@ pub struct Preferences {
     pub previous_link_apps: std::collections::BTreeMap<String, String>,
     pub confirm: Confirmations,
     pub changes_strategy: ChangesStrategy,
+    /// Changes suggests creating a pull request, not previewing one.
+    pub suggests_creating_pull_requests: bool,
     pub warns_of_long_summaries: bool,
     /// Shows what happens on the open repository's pull requests.
     pub notifies: bool,
@@ -135,6 +137,7 @@ impl Default for Preferences {
             previous_link_apps: Default::default(),
             confirm: Confirmations::default(),
             changes_strategy: ChangesStrategy::Ask,
+            suggests_creating_pull_requests: false,
             warns_of_long_summaries: false,
             notifies: true,
             commits_as_accounts: false,

@@ -3,6 +3,7 @@
 
 mod all_work;
 mod assisted;
+mod availability;
 mod branch_edits;
 pub mod branching;
 pub mod changes;
@@ -62,6 +63,7 @@ pub use repository_settings::{
     add_remote, escape_ignore_pattern, ignore, read_git_ignore, remove_remote, repository_author, repository_description, save_git_ignore,
     set_remote_url, set_repository_author, Ignore, RepositoryAuthor, INVALID_AUTHOR_NAME,
 };
+pub use availability::{add_safe_directory, repository_type, RepositoryType};
 pub use undoing::{cherry_pick_onto, commits_left_behind, continue_undoable, go_back, run_undoable, undo_operation, CherryPickTarget, OperationUndo, StartedOperation, UndoOffer, Undoable, UndoableKind};
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{

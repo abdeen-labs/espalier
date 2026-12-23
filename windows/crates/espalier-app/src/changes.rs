@@ -994,7 +994,7 @@ impl MainWindow {
                     .size_full()
                     .child(header)
                     .child(if total == 0 {
-                        self.no_changes().into_any_element()
+                        div().flex_1().into_any_element()
                     } else if files.is_empty() {
                         self.no_matching_changes(cx).into_any_element()
                     } else {
@@ -1005,19 +1005,6 @@ impl MainWindow {
                     // The panel over the place continues the other operations.
                     .children(matches!(self.operation(), None | Some(espalier_git::InProgress::Merge { .. })).then(|| self.composer(cx))),
             )
-    }
-
-    fn no_changes(&self) -> Div {
-        let t = self.theme;
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .child(sans(div(), &t, 15.0, 700).child("No Local Changes"))
-            .child(sans(div(), &t, 12.0, 400).text_color(t.col(t.definition.text2)).child("There are no uncommitted changes."))
     }
 
     /// A changed file's row: its checkbox, status tile, name and folder,
@@ -1498,6 +1485,9 @@ impl MainWindow {
             return card.child(self.several_files(&chosen, cx));
         }
         let files = self.changed_files();
+        if files.is_empty() && self.operation().is_none() {
+            return card.child(self.no_changes_suggestions(cx));
+        }
         let Some(file) = self.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else {
             return card;
         };

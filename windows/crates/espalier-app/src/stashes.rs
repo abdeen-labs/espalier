@@ -181,12 +181,7 @@ impl MainWindow {
             return self.panes(vec![
                 self.card()
                     .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .child(icon(Icon::Stashes, 28., t.col(d.text3)))
-                    .child(sans(div(), &t, 15.0, 700).child("No Stashed Changes"))
-                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child("These stashed changes are no longer in the stash list.")),
+                    .child(self.plain_message(Icon::Stashes, "No Stashed Changes", Some("These stashed changes are no longer in the stash list."), None, None)),
             ]);
         };
 

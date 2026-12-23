@@ -25,6 +25,7 @@ pub enum Command {
     Quit,
     Edit(Edit),
     ShowChanges,
+    ReviewChanges,
     ShowHistory,
     NextPlace,
     PreviousPlace,
@@ -298,6 +299,12 @@ pub fn shortcut_label(key: &str) -> String {
     rest.split('-').filter(|p| !p.is_empty()).map(named).chain([named(last)]).collect::<Vec<_>>().join("+")
 }
 
+/// The menu a command is in, and its shortcut as Windows writes it.
+pub fn place_of(command: Command) -> (&'static str, Option<String>) {
+    let found = MENUS.iter().find_map(|(menu, rows)| rows.iter().flatten().find(|(c, _)| *c == command).map(|(_, key)| (*menu, *key)));
+    found.map_or(("", None), |(menu, key)| (menu, key.map(shortcut_label)))
+}
+
 impl Command {
     /// The menu within its menu the command is in.
     fn submenu(self) -> Option<&'static str> {
@@ -317,6 +324,7 @@ impl Command {
             C::Quit => "Quit Espalier",
             C::Edit(edit) => edit.title(),
             C::ShowChanges => "Changes",
+            C::ReviewChanges => "Review Changes",
             C::AllWork => "Show All Work",
             C::MarkViewed => "Mark Viewed",
             C::ShowHistory => "History",
@@ -500,7 +508,7 @@ impl MainWindow {
             .collect()
     }
 
-    fn command_title(&self, command: Command) -> String {
+    pub(crate) fn command_title(&self, command: Command) -> String {
         let named = |tool: Option<integrations::Tool>| tool.map(|t| format!("Open in {}", t.name));
         match command {
             C::Edit(Edit::Undo) => self.offered_undo().map(|u| format!("Undo {}", u.operation.kind.title())),
@@ -538,7 +546,7 @@ impl MainWindow {
         self.store.record(&self.path).is_some_and(|r| r.alias.is_some())
     }
 
-    fn is_on_default_branch(&self) -> bool {
+    pub(crate) fn is_on_default_branch(&self) -> bool {
         let Ok(s) = &self.snapshot else { return false };
         let current = s.status.current_branch.as_deref().unwrap_or_default();
         s.default_ref.as_deref().is_some_and(|r| r == format!("refs/heads/{current}"))
@@ -599,6 +607,10 @@ impl MainWindow {
     }
 
     /// What a command does now, or None while it can't.
+    pub(crate) fn can_run(&self, command: Command) -> bool {
+        self.command_action(command).is_some()
+    }
+
     fn command_action(&self, command: Command) -> Option<Option<MenuAction>> {
         // Home shows no repository for the others to act on.
         let is_general = matches!(
@@ -641,7 +653,7 @@ impl MainWindow {
             C::Bigger => done(self.store.preferences.code_size_stepped(true).is_some()),
             C::Smaller => done(self.store.preferences.code_size_stepped(false).is_some()),
             C::ActualSize => done(self.store.preferences.code_size != 1.),
-            C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
+            C::ShowChanges | C::ReviewChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
             C::PreviewPullRequest => done(self.busy.is_none() && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
@@ -765,6 +777,7 @@ impl MainWindow {
                 }
             }
             C::ShowChanges => self.show_place(Place::Changes, cx),
+            C::ReviewChanges => self.review_changes(cx),
             C::ShowHistory => self.show_place(Place::History, cx),
             C::NextPlace => self.step_place(true, cx),
             C::PreviousPlace => self.step_place(false, cx),

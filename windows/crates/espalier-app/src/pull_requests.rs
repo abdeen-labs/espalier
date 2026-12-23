@@ -396,22 +396,23 @@ impl MainWindow {
 
     fn missing_pull_request(&self, number: u64, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
-        let d = &t.definition;
-        let card = self.card().flex_1().items_center().justify_center().gap(px(8.));
+        let card = self.card().flex_1();
         // The first read isn't done, so nothing is known to be missing.
         if self.github.pulls.is_none() && self.github.is_loading {
-            return self.panes(vec![card.child(self.spinner(20.))]);
+            return self.panes(vec![card.items_center().justify_center().child(self.spinner(20.))]);
         }
-        let url = self.pull_request_url(number);
-        self.panes(vec![card
-            .child(icon(Icon::PullRequest, 28., t.col(PULL_REQUESTS)))
-            .child(sans(div(), &t, 17., 700).child(format!("Pull Request #{number}")))
-            .child(
-                sans(div(), &t, 13., 400)
-                    .text_color(t.col(d.text2))
-                    .child("Couldn't load this pull request. It may have been closed, or its branch deleted."),
-            )
-            .children(url.map(|url| self.small_button("missing-on-github", "View on GitHub").on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))))])
+        let open = self.pull_request_url(number).map(|url| {
+            self.sheet_button("missing-on-github", "View on GitHub".into(), false, cx.listener(move |_, _, _, cx| cx.open_url(&url))).into_any_element()
+        });
+        let message = crate::messages::Message {
+            symbol: Icon::PullRequest,
+            title: format!("Pull Request #{number}"),
+            tint: Some(PULL_REQUESTS),
+            tiles: Some(crate::messages::Tiles::Diagonal),
+            is_large: false,
+        };
+        let text = "Couldn't load this pull request. It may have been closed, or its branch deleted.";
+        self.panes(vec![card.child(self.centered_message(message, Some(sans(div(), &t, 12., 400).child(text)), open))])
     }
 
     fn pull_request_header(&self, pull: &PullRequest, cx: &mut Context<Self>) -> Div {
@@ -678,33 +679,21 @@ impl MainWindow {
         let d = &t.definition;
         let number = pull.number;
         let card = self.card().flex_1().min_w_0();
-        let message = |title: &str, text: &str| {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .p(px(24.))
-                .child(icon(Icon::FileSearch, 28., t.col(d.text3)))
-                .child(sans(div(), &t, 15., 700).child(title.to_string()))
-                .child(sans(div(), &t, 13., 400).text_center().text_color(t.col(d.text2)).child(text.to_string()))
-        };
         let changes = match &self.pull.changes {
             None => return card.items_center().justify_center().child(self.spinner(20.)),
-            Some(Err(error)) => return card.child(message("Changes Not Available", error)),
+            Some(Err(error)) => return card.child(self.plain_message(Icon::StatusWarning, "Couldn't Load Changes", Some(error), Some(d.modified), None)),
             Some(Ok(None)) => {
                 let button = self.can_check_out_pull_request(number).then(|| {
                     self.sheet_button("check-out-for-changes", "Check Out".into(), true, cx.listener(move |this, _, _, cx| this.check_out_pull_request(number, false, cx)))
                 });
-                return card.child(message("Changes Not Available", "Check out this pull request to see its changes.").children(button));
+                let button = button.map(|b| b.into_any_element());
+                return card.child(self.plain_message(Icon::FileSearch, "Changes Not Available", Some("Check out this pull request to see its changes."), None, button));
             }
             Some(Ok(Some(changes))) => changes.clone(),
         };
         let files = &changes.files.files;
         if files.is_empty() {
-            return card.child(message("No Changes", "This pull request doesn't change any files."));
+            return card.child(self.plain_message(Icon::FileSearch, "No Changes", Some("This pull request doesn't change any files."), None, None));
         }
         let (added, deleted) = files.iter().fold((0, 0), |(a, d), f| (a + f.added.unwrap_or(0), d + f.deleted.unwrap_or(0)));
         let heading = div()

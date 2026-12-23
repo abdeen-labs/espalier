@@ -434,21 +434,9 @@ impl MainWindow {
 
     /// "No Matching Files", when the filter hides every one.
     pub(crate) fn no_matching_files(&self, message: String, cx: &mut Context<Self>) -> Div {
-        let t = &self.theme;
-        div()
-            .flex_1()
-            .px(px(16.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(6.))
-            .child(icon(Icon::Filter, 28., t.col(t.definition.text3)))
-            .child(sans(div(), t, 15., 700).child("No Matching Files"))
-            .child(sans(div().text_center(), t, 12., 400).text_color(t.col(t.definition.text2)).child(message))
-            .children((self.place == Place::Changes).then(|| {
-                div().pt(px(8.)).child(self.small_button("clear-filters", "Clear Filters").on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))))
-            }))
+        let clear = (self.place == Place::Changes)
+            .then(|| self.quiet_button("clear-filters", "Clear Filters").on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))).into_any_element());
+        self.plain_message(Icon::Filter, "No Matching Files", Some(&message), None, clear)
     }
 
     pub(crate) fn no_matching_changes(&self, cx: &mut Context<Self>) -> Div {
