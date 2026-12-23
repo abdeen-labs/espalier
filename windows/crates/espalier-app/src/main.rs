@@ -32,6 +32,7 @@ mod icons;
 mod integrations;
 mod markdown;
 mod menu;
+mod navigation;
 mod new_pull_request;
 mod preferences;
 mod provider_sheet;

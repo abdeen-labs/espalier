@@ -215,6 +215,10 @@ impl TextField {
         &self.content
     }
 
+    pub fn set_family(&mut self, family: &'static str) {
+        self.look.font.family = family.into();
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.content = text.to_string();
         self.selected_range = self.content.len()..self.content.len();

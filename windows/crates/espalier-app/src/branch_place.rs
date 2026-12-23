@@ -261,6 +261,12 @@ impl MainWindow {
         self.branch.unreached = Some((self.place.clone(), name.to_string()));
     }
 
+    /// Whether the last commit revealed isn't in the history; the banner
+    /// saying so goes.
+    pub(crate) fn forget_unreached(&mut self) -> bool {
+        self.branch.unreached.take().is_some()
+    }
+
     fn scope_reaches(&self, s: &RepoSnapshot, sha: &str) -> bool {
         let Some(runtime) = &self.runtime else { return false };
         let mut args = vec!["rev-list", "--max-count=1", sha, "--not"];

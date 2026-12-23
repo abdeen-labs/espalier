@@ -55,6 +55,8 @@ pub enum Sheet {
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
     CherryPick { shas: Vec<String>, label: String, target: Option<String> },
+    /// "Go to Commit".
+    GoToCommit(crate::navigation::GoToCommitSheet),
     /// "Compare to Branch".
     CompareBranch(crate::branch_popover::BranchPick),
     /// "Clone a Repository".
@@ -291,6 +293,7 @@ impl MainWindow {
                 };
                 self.cherry_pick_onto(shas, target, cx);
             }
+            Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => {
                 if let Some(reference) = pick.selected {
                     self.compare_branch(reference, Default::default(), cx);
@@ -352,6 +355,7 @@ impl MainWindow {
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
+            Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
             Some(Sheet::RenameWorktree { name, path }) => {
                 let name = name.read(cx).text();
                 let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
@@ -738,6 +742,7 @@ impl MainWindow {
                 let content = self.cherry_pick_targets(target.as_deref(), cx);
                 ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
             }
+            Sheet::GoToCommit(sheet) => ("Go to Commit".into(), None, SHEET_COMPACT_WIDTH, "Go".into(), Some(self.go_to_commit_content(sheet))),
             Sheet::CompareBranch(pick) => {
                 ("Compare to Branch".into(), None, SHEET_STANDARD_WIDTH, "Compare".into(), Some(self.compare_branch_content(pick, cx)))
             }
@@ -775,7 +780,7 @@ impl MainWindow {
     }
 
     /// A sheet's name field, and why the last name was refused.
-    fn name_sheet_content(&self, name: &Entity<TextField>, error: Option<&str>) -> Div {
+    pub(crate) fn name_sheet_content(&self, name: &Entity<TextField>, error: Option<&str>) -> Div {
         let t = self.theme;
         let d = &t.definition;
         {

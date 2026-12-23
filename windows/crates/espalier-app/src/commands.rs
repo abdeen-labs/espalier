@@ -7,6 +7,7 @@ use gpui::{div, prelude::*, px, Context, Div, Focusable, KeyBinding, Window};
 
 use crate::branch_place::MergeMethod;
 use crate::branches::{Notice, Question, Sheet};
+use crate::diff_images::ImageDiffType;
 use crate::discarding::Confirmed;
 use crate::integrations;
 use crate::menu::{MenuAction, MenuEntry};
@@ -86,6 +87,10 @@ pub enum Command {
     CompareToBranch,
     Integrate(MergeMethod),
     StashedChanges,
+    ImageDiff(ImageDiffType),
+    Back,
+    Forward,
+    GoToCommit,
 }
 
 use Command as C;
@@ -135,6 +140,10 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::SplitDiff),
             row(C::HideWhitespace),
             row(C::WrapLines),
+            row(C::ImageDiff(ImageDiffType::TwoUp)),
+            row(C::ImageDiff(ImageDiffType::Swipe)),
+            row(C::ImageDiff(ImageDiffType::OnionSkin)),
+            row(C::ImageDiff(ImageDiffType::Difference)),
             LINE,
             row(C::Scope(HistoryScope::CurrentBranch)),
             row(C::Scope(HistoryScope::LocalBranches)),
@@ -147,7 +156,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ActualSize, "ctrl-0"),
         ],
     ),
-    ("Go", &[keyed(C::Home, "ctrl-alt-h"), LINE, keyed(C::FirstParent, "ctrl-alt-down"), keyed(C::SecondParent, "ctrl-alt-shift-down"), keyed(C::Child, "ctrl-alt-up")]),
+    ("Go", &[keyed(C::Home, "ctrl-alt-h"), keyed(C::Back, "ctrl-["), keyed(C::Forward, "ctrl-]"), LINE, keyed(C::GoToCommit, "ctrl-shift-j"), keyed(C::FirstParent, "ctrl-alt-down"), keyed(C::SecondParent, "ctrl-alt-shift-down"), keyed(C::Child, "ctrl-alt-up")]),
     (
         "Repository",
         &[
@@ -244,6 +253,15 @@ pub fn shortcut_label(key: &str) -> String {
 }
 
 impl Command {
+    /// The menu within its menu the command is in.
+    fn submenu(self) -> Option<&'static str> {
+        match self {
+            C::ImageDiff(_) => Some("Image Diff"),
+            C::Scope(_) => Some("History"),
+            _ => None,
+        }
+    }
+
     fn title(self) -> &'static str {
         match self {
             C::NewRepository => "New Repository…",
@@ -317,6 +335,10 @@ impl Command {
             C::Integrate(MergeMethod::Squash) => "Squash and Merge into Current Branch…",
             C::Integrate(MergeMethod::Rebase) => "Rebase Current Branch…",
             C::StashedChanges => "Show Stashed Changes",
+            C::ImageDiff(kind) => kind.title(),
+            C::Back => "Back",
+            C::Forward => "Forward",
+            C::GoToCommit => "Go to Commit…",
         }
     }
 }
@@ -382,19 +404,25 @@ impl MainWindow {
         MENUS
             .iter()
             .map(|(title, rows)| {
-                let entries = rows
-                    .iter()
-                    .map(|row| {
-                        let Some((command, key)) = row else { return MenuEntry::Separator };
-                        MenuEntry::Command {
-                            label: self.command_title(*command),
-                            shortcut: key.map(shortcut_label),
-                            is_on: self.command_is_on(*command),
-                            enabled: self.command_action(*command).is_some(),
-                            command: *command,
-                        }
-                    })
-                    .collect();
+                let mut entries = Vec::new();
+                for row in rows.iter() {
+                    let Some((command, key)) = row else {
+                        entries.push(MenuEntry::Separator);
+                        continue;
+                    };
+                    let entry = MenuEntry::Command {
+                        label: self.command_title(*command),
+                        shortcut: key.map(shortcut_label),
+                        is_on: self.command_is_on(*command),
+                        enabled: self.command_action(*command).is_some(),
+                        command: *command,
+                    };
+                    match (command.submenu(), entries.last_mut()) {
+                        (None, _) => entries.push(entry),
+                        (Some(name), Some(MenuEntry::Submenu { label, entries })) if label == name => entries.push(entry),
+                        (Some(name), _) => entries.push(MenuEntry::Submenu { label: name.into(), entries: vec![entry] }),
+                    }
+                }
                 MenuEntry::Submenu { label: title.to_string(), entries }
             })
             .collect()
@@ -437,6 +465,7 @@ impl MainWindow {
                 _ => self.store.diff.hides_whitespace_in_history,
             },
             C::Scope(scope) => self.store.history_scope == scope,
+            C::ImageDiff(kind) => self.store.diff.image_type == kind,
             _ => false,
         }
     }
@@ -462,12 +491,8 @@ impl MainWindow {
         self.listed_commits(self.snapshot.as_ref().ok()?).get(ix).map(|c| (ix, c))
     }
 
-    /// The full ref of the branch the Branch menu is about: the one shown,
-    /// else the current one.
-    fn chosen_branch(&self) -> Option<String> {
-        if let Place::Branch(reference) = &self.place {
-            return Some(reference.clone());
-        }
+    /// The current branch's full ref, which the Branch menu is about.
+    fn current_reference(&self) -> Option<String> {
         let current = self.snapshot.as_ref().ok()?.status.current_branch.as_ref()?;
         Some(format!("refs/heads/{current}"))
     }
@@ -482,7 +507,7 @@ impl MainWindow {
         let is_general = matches!(
             command,
             C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::CommandPalette
-                | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::Bigger | C::Smaller | C::ActualSize
+                | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ImageDiff(_) | C::Bigger | C::Smaller | C::ActualSize
         );
         if self.is_on_home() && !is_general {
             return None;
@@ -502,8 +527,8 @@ impl MainWindow {
         match command {
             C::ViewOnGitHub => page(self.github.link.as_ref().map(|l| l.web.clone())),
             C::CreateIssue => page(self.github.link.as_ref().map(|l| format!("{}/issues/new/choose", l.target_web))),
-            C::CompareOnGitHub => page(self.branch_url(&self.chosen_branch()?, "compare")),
-            C::ViewBranchOnGitHub => page(self.branch_url(&self.chosen_branch()?, "tree")),
+            C::CompareOnGitHub => page(self.branch_url(&self.current_reference()?, "compare")),
+            C::ViewBranchOnGitHub => page(self.branch_url(&self.current_reference()?, "tree")),
             C::ViewCommitOnGitHub => page(self.commit_url(&self.chosen_commit()?.1.sha)),
             C::CreatePullRequest => match self.current_pull_request() {
                 Some(pull) => page(self.pull_request_url(pull.number)),
@@ -512,7 +537,10 @@ impl MainWindow {
             C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts | C::WatchFolder => {
                 done(true)
             }
-            C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ToggleSidebar => done(true),
+            C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ToggleSidebar | C::ImageDiff(_) => done(true),
+            C::Back => done(self.can_step_trail(false)),
+            C::Forward => done(self.can_step_trail(true)),
+            C::GoToCommit => done(self.busy.is_none() && self.shows_commits() && self.listed_comparison().is_none()),
             C::Bigger => done(self.store.preferences.code_size_stepped(true).is_some()),
             C::Smaller => done(self.store.preferences.code_size_stepped(false).is_some()),
             C::ActualSize => done(self.store.preferences.code_size != 1.),
@@ -542,13 +570,14 @@ impl MainWindow {
             C::CompareToBranch | C::Integrate(_) => done(idle && snapshot.is_some_and(|s| s.status.current_branch.is_some())),
             C::StashedChanges => done(snapshot.is_some_and(|s| s.current_stashes().next().is_some())),
             C::RenameBranch => {
-                let reference = self.chosen_branch().filter(|_| idle)?;
-                Some(Some(MenuAction::RenameBranch(reference.strip_prefix("refs/heads/")?.to_string())))
+                // The default branch keeps its name once it's published.
+                let current = snapshot?.status.current_branch.clone().filter(|_| idle)?;
+                let is_published = snapshot?.branches.iter().any(|b| b.name == current && b.upstream.is_some() && !b.is_gone);
+                (!is_published || !self.is_on_default_branch()).then_some(Some(MenuAction::RenameBranch(current)))
             }
             C::DeleteBranch => {
-                let Place::Branch(reference) = &self.place else { return None };
-                let current = snapshot?.status.current_branch.as_ref().map(|b| format!("refs/heads/{b}"));
-                (idle && Some(reference) != current.as_ref()).then(|| Some(MenuAction::DeleteBranch(reference.clone())))
+                let current = self.current_reference().filter(|_| idle && !self.is_on_default_branch())?;
+                Some(Some(MenuAction::DeleteBranch(current)))
             }
             C::Commit => done(self.busy.is_none() && self.place == Place::Changes && !self.shows_all_work()),
             C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
@@ -626,6 +655,9 @@ impl MainWindow {
                 );
             }
             C::Scope(scope) => self.set_history_scope(scope, cx),
+            C::ImageDiff(kind) => self.change_diff_preferences(|p| p.image_type = kind, cx),
+            C::Back | C::Forward => self.step_trail(command == C::Forward),
+            C::GoToCommit => self.open_go_to_commit(window, cx),
             C::Bigger | C::Smaller => {
                 if let Some(size) = self.store.preferences.code_size_stepped(command == C::Bigger) {
                     self.change_preferences(|p| p.code_size = size, cx);
@@ -691,12 +723,6 @@ impl MainWindow {
             C::KeyboardShortcuts => self.sheet = Some(Sheet::KeyboardShortcuts),
             _ => {}
         }
-        cx.notify();
-    }
-
-    fn go_to_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some((sha, name)) = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| (c.sha.clone(), c.summary.clone())) else { return };
-        self.reveal(&sha, &name);
         cx.notify();
     }
 

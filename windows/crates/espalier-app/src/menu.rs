@@ -17,7 +17,7 @@ const MENU_WIDTH: f32 = 240.;
 /// A menu whose choices say what they do.
 /// The app menu's list of menus, and a menu with shortcuts.
 const MENUS_WIDTH: f32 = 150.;
-const COMMANDS_WIDTH: f32 = 300.;
+const COMMANDS_WIDTH: f32 = 370.;
 const DESCRIBED_WIDTH: f32 = 320.;
 /// A choice with its description on two lines.
 const DESCRIBED_HEIGHT: f32 = 62.;
@@ -145,11 +145,27 @@ pub struct ContextMenu {
     pub entries: Vec<MenuEntry>,
     /// The row whose submenu is open.
     pub submenu: Option<usize>,
+    /// The submenu's row whose own submenu is open.
+    pub nested: Option<usize>,
+}
+
+/// The submenu card, whose own submenus open beside it.
+const SUBMENU: &str = "submenu";
+
+impl ContextMenu {
+    /// Opens the submenu of a row of the card `id`.
+    fn open_row(&mut self, id: &str, ix: usize) {
+        if id == SUBMENU {
+            self.nested = Some(ix);
+        } else if self.submenu.replace(ix) != Some(ix) {
+            self.nested = None;
+        }
+    }
 }
 
 impl MainWindow {
     pub(crate) fn open_menu(&mut self, position: Point<Pixels>, entries: Vec<MenuEntry>, cx: &mut Context<Self>) {
-        self.menu = Some(ContextMenu { position, entries, submenu: None });
+        self.menu = Some(ContextMenu { position, entries, submenu: None, nested: None });
         cx.notify();
     }
 
@@ -165,6 +181,7 @@ impl MainWindow {
         let is_described = entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. }));
         let width = match entries.first() {
             Some(MenuEntry::Submenu { .. }) => MENUS_WIDTH,
+            Some(MenuEntry::Command { .. }) if entries.iter().all(|e| matches!(e, MenuEntry::Command { shortcut: None, .. })) => MENU_WIDTH,
             Some(MenuEntry::Command { .. }) => COMMANDS_WIDTH,
             _ if is_described => DESCRIBED_WIDTH,
             _ => MENU_WIDTH,
@@ -199,16 +216,17 @@ impl MainWindow {
                             .when(open == Some(ix), |r| r.bg(t.col(d.selection)))
                             .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
                                 if let (true, Some(menu)) = (*is_over, &mut this.menu) {
-                                    menu.submenu = Some(ix);
+                                    menu.open_row(id, ix);
                                     cx.notify();
                                 }
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(menu) = &mut this.menu {
-                                    menu.submenu = Some(ix);
+                                    menu.open_row(id, ix);
                                     cx.notify();
                                 }
                             }))
+                            .children((id == SUBMENU).then(|| div().w(px(20.)).flex_shrink_0()))
                             .child(div().flex_1().child(label.clone()))
                             .child(icon(Icon::ChevronRight, 11., t.col(d.text3))),
                     );
@@ -226,6 +244,12 @@ impl MainWindow {
                             .gap(px(8.))
                             .rounded(px(d.radii.small))
                             .text_color(t.col(if *enabled { d.text } else { d.text3 }))
+                            .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
+                                if let Some(menu) = this.menu.as_mut().filter(|m| *is_over && id == SUBMENU && m.nested.is_some()) {
+                                    menu.nested = None;
+                                    cx.notify();
+                                }
+                            }))
                             .when(*enabled, |r| {
                                 r.cursor_pointer().hover(|s| s.bg(t.col(d.selection))).on_click(cx.listener(move |this, _, window, cx| {
                                     this.menu = None;
@@ -323,13 +347,20 @@ impl MainWindow {
             y -= px(height);
         }
         let list = list.left(x).top(y);
-        let submenu = menu.submenu.and_then(|ix| match menu.entries.get(ix)? {
-            MenuEntry::Submenu { entries, .. } => {
-                let (card, _, height) = self.menu_card("submenu", entries, None, cx);
-                let top = (y + px(self.item_height() * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
-                Some(card.left(x + px(width - 3.)).top(top))
-            }
-            _ => None,
+        let mut nested = None;
+        let submenu = menu.submenu.and_then(|ix| {
+            let MenuEntry::Submenu { entries, .. } = menu.entries.get(ix)? else { return None };
+            let (card, card_width, height) = self.menu_card(SUBMENU, entries, menu.nested, cx);
+            let left = x + px(width - 3.);
+            let top = (y + px(self.item_height() * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
+            nested = menu.nested.and_then(|ix| {
+                let MenuEntry::Submenu { entries: inner, .. } = entries.get(ix)? else { return None };
+                let (card, width, height) = self.menu_card("nested-menu", inner, None, cx);
+                let above: f32 = entries[..ix].iter().map(|e| if matches!(e, MenuEntry::Separator) { 9. } else { self.item_height() }).sum();
+                let left = (left + px(card_width - 3.)).min(viewport.width - px(width + 8.)).max(px(8.));
+                Some(card.left(left).top((top + px(above)).min(viewport.height - px(height + 8.)).max(px(8.))))
+            });
+            Some(card.left(left).top(top))
         });
         Some(
             div()
@@ -352,6 +383,7 @@ impl MainWindow {
                 )
                 .child(list)
                 .children(submenu)
+                .children(nested)
                 .into_any_element(),
         )
     }

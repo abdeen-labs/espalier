@@ -39,6 +39,10 @@ pub enum ImageDiffType {
 }
 
 impl ImageDiffType {
+    pub fn title(self) -> &'static str {
+        Self::ALL.iter().find(|(kind, _)| *kind == self).map_or("", |(_, title)| title)
+    }
+
     const ALL: [(Self, &'static str); 4] =
         [(Self::TwoUp, "2-Up"), (Self::Swipe, "Swipe"), (Self::OnionSkin, "Onion Skin"), (Self::Difference, "Difference")];
 }
