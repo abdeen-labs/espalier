@@ -738,7 +738,7 @@ impl MainWindow {
                     self.run_sync(cx);
                 }
             }
-            Route::CreatePullRequest => self.create_pull_request(cx),
+            Route::CreatePullRequest => self.create_pull_request(None, cx),
         }
         cx.notify();
     }

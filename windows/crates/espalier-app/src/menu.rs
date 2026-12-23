@@ -475,7 +475,7 @@ impl MainWindow {
             MenuAction::ToggleHideWhitespace(place) => self.change_diff_preferences(
                 |p| match place {
                     crate::diff_view::DiffPlace::Changes | crate::diff_view::DiffPlace::AllWork => p.hides_whitespace_in_changes = !p.hides_whitespace_in_changes,
-                    crate::diff_view::DiffPlace::PullRequest => p.hides_whitespace_in_pull_requests = !p.hides_whitespace_in_pull_requests,
+                    crate::diff_view::DiffPlace::PullRequest | crate::diff_view::DiffPlace::Preview => p.hides_whitespace_in_pull_requests = !p.hides_whitespace_in_pull_requests,
                     _ => p.hides_whitespace_in_history = !p.hides_whitespace_in_history,
                 },
                 cx,

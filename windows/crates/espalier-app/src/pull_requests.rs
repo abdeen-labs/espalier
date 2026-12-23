@@ -49,7 +49,7 @@ fn tone_glyph(tone: Tone) -> Icon {
 }
 
 impl MainWindow {
-    fn tone_color(&self, tone: Tone) -> gpui::Hsla {
+    pub(crate) fn tone_color(&self, tone: Tone) -> gpui::Hsla {
         let d = &self.theme.definition;
         self.theme.col(match tone {
             Tone::Success => d.add,
@@ -59,7 +59,7 @@ impl MainWindow {
         })
     }
 
-    fn checks_glyph(&self, tone: Tone, size: f32) -> gpui::Svg {
+    pub(crate) fn checks_glyph(&self, tone: Tone, size: f32) -> gpui::Svg {
         icon(tone_glyph(tone), size, self.tone_color(tone))
     }
 

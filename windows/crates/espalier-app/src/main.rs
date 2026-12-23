@@ -37,6 +37,7 @@ mod new_pull_request;
 mod preferences;
 mod provider_sheet;
 mod publishing;
+mod pull_request_preview;
 mod pull_requests;
 mod refreshing;
 mod searching;

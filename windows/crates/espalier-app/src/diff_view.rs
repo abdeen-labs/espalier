@@ -94,6 +94,8 @@ pub enum DiffPlace {
     History,
     Stash,
     PullRequest,
+    /// Preview Pull Request.
+    Preview,
     /// What a resolution would make of a conflicted file.
     Resolution,
 }
@@ -619,6 +621,7 @@ impl MainWindow {
             DiffPlace::History => &self.diff,
             DiffPlace::Stash => &self.stash.diff,
             DiffPlace::PullRequest => &self.pull.diff,
+            DiffPlace::Preview => &self.preview_diff,
             DiffPlace::Resolution => &self.ai_conflicts.diff,
         }
     }
@@ -630,6 +633,7 @@ impl MainWindow {
             DiffPlace::History => &mut self.diff,
             DiffPlace::Stash => &mut self.stash.diff,
             DiffPlace::PullRequest => &mut self.pull.diff,
+            DiffPlace::Preview => &mut self.preview_diff,
             DiffPlace::Resolution => &mut self.ai_conflicts.diff,
         }
     }
@@ -640,7 +644,7 @@ impl MainWindow {
         match place {
             DiffPlace::Changes | DiffPlace::AllWork => Some(self.store.diff.hides_whitespace_in_changes),
             DiffPlace::History => Some(self.store.diff.hides_whitespace_in_history),
-            DiffPlace::PullRequest => Some(self.store.diff.hides_whitespace_in_pull_requests),
+            DiffPlace::PullRequest | DiffPlace::Preview => Some(self.store.diff.hides_whitespace_in_pull_requests),
             DiffPlace::Stash | DiffPlace::Resolution => None,
         }
     }
@@ -663,6 +667,7 @@ impl MainWindow {
             (DiffPlace::AllWork, before.hides_whitespace_in_changes != after.hides_whitespace_in_changes),
             (DiffPlace::History, before.hides_whitespace_in_history != after.hides_whitespace_in_history),
             (DiffPlace::PullRequest, before.hides_whitespace_in_pull_requests != after.hides_whitespace_in_pull_requests),
+            (DiffPlace::Preview, before.hides_whitespace_in_pull_requests != after.hides_whitespace_in_pull_requests),
         ] {
             if let Some(source) = self.diff_pane(place).source.clone().filter(|_| reloads) {
                 self.load_diff(place, source);
@@ -675,7 +680,7 @@ impl MainWindow {
     /// thread. A diff replaced meanwhile drops what was read for it.
     pub(crate) fn read_diffs(&mut self, cx: &mut Context<Self>) {
         let checker = self.theme.c(self.theme.definition.field);
-        for place in [DiffPlace::Changes, DiffPlace::AllWork, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Resolution] {
+        for place in [DiffPlace::Changes, DiffPlace::AllWork, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Preview, DiffPlace::Resolution] {
             let Some(runtime) = self.runtime.clone() else { return };
             let path = self.path.clone();
             let svg = cx.svg_renderer();
@@ -979,6 +984,7 @@ impl MainWindow {
                 DiffPlace::Stash => "stash-diff",
                 DiffPlace::Resolution => "resolution-diff",
                 DiffPlace::PullRequest => "pull-request-diff",
+                DiffPlace::Preview => "preview-diff",
             },
             rows.len(),
             cx.processor(move |_, range: Range<usize>, _, cx| {

@@ -92,6 +92,8 @@ pub struct MainWindow {
     pub(crate) sheet_focus: gpui::FocusHandle,
     /// The sheet that comes back when the one in front closes.
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
+    /// Preview Pull Request's diff.
+    pub(crate) preview_diff: crate::diff_view::DiffPane,
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
@@ -274,6 +276,7 @@ impl MainWindow {
             history_scroll: gpui::UniformListScrollHandle::new(),
             trails: Default::default(),
             sheet_behind: None,
+            preview_diff: Default::default(),
             pending_message: None,
             store,
             work: crate::work::WorkState::load(),

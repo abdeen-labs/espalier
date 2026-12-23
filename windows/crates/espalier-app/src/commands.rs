@@ -79,6 +79,7 @@ pub enum Command {
     ViewBranchOnGitHub,
     AllWork,
     MarkViewed,
+    PreviewPullRequest,
     CreatePullRequest,
     ViewCommitOnGitHub,
     ReportIssue,
@@ -207,6 +208,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ViewBranchOnGitHub, "ctrl-alt-b"),
             LINE,
             keyed(C::AllWork, "ctrl-alt-a"),
+            keyed(C::PreviewPullRequest, "ctrl-alt-p"),
             keyed(C::CreatePullRequest, "ctrl-r"),
         ],
     ),
@@ -334,6 +336,7 @@ impl Command {
             C::CreateIssue => "Create Issue on GitHub",
             C::CompareOnGitHub => "Compare on GitHub",
             C::ViewBranchOnGitHub => "View Branch on GitHub",
+            C::PreviewPullRequest => "Preview Pull Request",
             C::CreatePullRequest => "Create Pull Request…",
             C::ReportIssue => "Report Issue…",
             C::KeyboardShortcuts => "Keyboard Shortcuts…",
@@ -567,6 +570,7 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::PreviewPullRequest => done(self.busy.is_none() && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
             C::RepositorySettings => done(snapshot.is_some() && self.busy.is_none()),
             C::Alias => snapshot.map(|_| Some(MenuAction::RepositoryAlias(self.path.clone()))),
             C::RemoveAlias => self.has_alias().then(|| Some(MenuAction::RemoveAlias(self.path.clone()))),
@@ -727,7 +731,8 @@ impl MainWindow {
                 let place = stash.filter(|_| !matches!(self.place, Place::Stash(_))).unwrap_or(Place::Changes);
                 self.show_place(place, cx);
             }
-            C::CreatePullRequest => self.create_pull_request(cx),
+            C::PreviewPullRequest => self.open_preview(cx),
+            C::CreatePullRequest => self.create_pull_request(None, cx),
             C::Commit => self.commit(cx),
             C::AllWork => self.toggle_all_work(cx),
             C::MarkViewed => self.toggle_selected_viewed(cx),

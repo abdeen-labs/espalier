@@ -62,6 +62,8 @@ pub enum Sheet {
     RepositorySettings(Box<crate::repository_settings::RepositorySettingsSheet>),
     /// "Create Repository Alias": the alias, and the repository.
     Alias { name: Entity<TextField>, path: std::path::PathBuf },
+    /// "Preview Pull Request".
+    PreviewPullRequest(Box<crate::pull_request_preview::PreviewSheet>),
     /// "Publish Repository".
     Publish(Box<crate::publishing::PublishSheet>),
     /// "Clone a Repository".
@@ -275,6 +277,7 @@ impl MainWindow {
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
             Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
+            Some(Sheet::PreviewPullRequest(sheet)) => self.create_from_preview(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
@@ -383,6 +386,7 @@ impl MainWindow {
     /// them back to what had them once it closes.
     pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.sheet {
+            Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
             Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. }) => {
                 self.focus_sheet(window, cx);
             }
@@ -412,7 +416,8 @@ impl MainWindow {
         let stays = match &mut self.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
             // GitHub may have created it already.
-            Some(Sheet::PullRequest(sheet)) => sheet.close_picker() || sheet.is_creating(),
+            Some(Sheet::PullRequest(sheet)) => sheet.pick.close() || sheet.is_creating(),
+            Some(Sheet::PreviewPullRequest(sheet)) => sheet.pick.close(),
             // What it writes is under way.
             Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
             Some(Sheet::Publish(sheet)) => sheet.is_publishing,
@@ -727,6 +732,7 @@ impl MainWindow {
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
             Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
+            Sheet::PreviewPullRequest(sheet) => return Some(self.preview_layer(sheet, cx)),
             Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
             Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
             Sheet::Alias { name, path } => {
@@ -1013,8 +1019,14 @@ impl MainWindow {
             .child(header)
             .children(content)
             .child(buttons);
-        Some(
-            div()
+        Some(self.over_scrim(&title, card, cx))
+    }
+
+    /// A sheet's card, over the window it dims.
+    pub(crate) fn over_scrim(&self, title: &str, card: gpui::Stateful<Div>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = self.theme;
+        let d = &t.definition;
+        div()
                 .id("scrim")
                 .key_context("Sheet")
                 .track_focus(&self.sheet_focus)
@@ -1032,8 +1044,7 @@ impl MainWindow {
                     gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
                     |el, delta| el.opacity(delta),
                 ))
-                .into_any_element(),
-        )
+                .into_any_element()
     }
 
     /// A ChoiceList row: the radio mark, the title, and its description.

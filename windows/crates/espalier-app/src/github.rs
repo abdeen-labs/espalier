@@ -62,6 +62,8 @@ pub struct GitHubState {
     pub next_worktree: Option<String>,
     /// The push running is for a new pull request.
     pub creates_after_push: bool,
+    /// The base the next form starts with, chosen in the preview.
+    pub next_base: Option<String>,
 }
 
 /// Answers from files in a folder instead of the network, for looking at
@@ -101,6 +103,7 @@ impl GitHubState {
             upkeep: None,
             next_worktree: None,
             creates_after_push: false,
+            next_base: None,
         }
     }
 
@@ -396,7 +399,8 @@ impl MainWindow {
     }
 
     /// Starts a new pull request from the current branch, asking first about a branch or commits that aren't there yet.
-    pub(crate) fn create_pull_request(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn create_pull_request(&mut self, base: Option<String>, cx: &mut Context<Self>) {
+        self.github.next_base = base;
         let Ok(s) = &self.snapshot else { return };
         let Some(branch) = s.status.current_branch.clone() else { return };
         match self.sync_action() {
