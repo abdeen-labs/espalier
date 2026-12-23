@@ -10,8 +10,8 @@ use std::rc::Rc;
 use espalier_core::graph::{EdgeKind, GraphEdge, GraphLayout, GraphRow};
 use espalier_theme::{metrics::graph as m, Color, Dynamic, Theme, TrackPalette};
 use gpui::{
-    canvas, fill, point, prelude::*, px, size, Bounds, ContentMask, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
-    Point, StrokeOptions, Window,
+    canvas, fill, outline, point, prelude::*, px, size, App, Bounds, ContentMask, Hsla, LineCap, LineJoin, PathBuilder, PathStyle, Pixels,
+    Point, SharedString, StrokeOptions, TextAlign, TextRun, Window,
 };
 
 use crate::style::hsla;
@@ -19,6 +19,14 @@ use crate::style::hsla;
 /// Node sizes (Metrics.Graph).
 const DOT_GAP: f32 = 2.0;
 const WORKING_COPY_STROKE: f32 = 2.0;
+/// Every other line's opacity while one is under the pointer, and what's
+/// added to that one's stroke.
+const HOVER_DIMMING: f32 = 0.4;
+const EMPHASIZED_STROKE: f32 = 0.5;
+/// The outline around a hovered stub's other end, or a jump's target.
+const TARGET_OUTLINE: f32 = 2.0;
+/// The square a stub's end can be clicked in.
+const STUB_HIT_AREA: f32 = 12.0;
 const CLEAN_WORKING_COPY_OPACITY: f32 = 0.5;
 /// The 2-on-2 dash of the working copy's ring and edge, and unrouted edges.
 const DASH: f32 = 2.0;
@@ -130,6 +138,84 @@ impl Geometry {
     }
 }
 
+/// A stub of a row, and where its far end is.
+#[derive(Clone, Copy, Debug)]
+pub struct Stub {
+    pub edge: GraphEdge,
+    pub end: (f32, f32),
+    side: Option<f32>,
+    /// Whether it's drawn; else it's counted at the last one's end.
+    is_shown: bool,
+}
+
+impl Stub {
+    fn is_first_parent(&self) -> bool {
+        self.edge.kind == EdgeKind::OutgoingStub && self.edge.parent_index == 0
+    }
+}
+
+impl Geometry {
+    /// A row's stubs, laid out around its node.
+    fn stubs(&self, row: &GraphRow) -> Vec<Stub> {
+        let node_x = self.lane_x(row.lane);
+        let mut layout = StubLayout::new(row);
+        row.edges
+            .iter()
+            .filter_map(|edge| {
+                let (side, is_shown) = match edge.kind {
+                    EdgeKind::OutgoingStub if edge.parent_index == 0 => (None, true),
+                    EdgeKind::OutgoingStub => layout.next_outgoing(),
+                    EdgeKind::IncomingStub => layout.next_incoming(),
+                    EdgeKind::Unrouted => (None, true),
+                    _ => return None,
+                };
+                let end = match edge.kind {
+                    EdgeKind::OutgoingStub => self.outgoing_stub_end(node_x, side),
+                    EdgeKind::IncomingStub => self.incoming_stub_start(node_x, side),
+                    _ => {
+                        let reach = ((self.clearance(Node::Commit) + STUB_LENGTH) / 2f32.sqrt()).min(self.node_y() - 1.0);
+                        (node_x - reach, self.node_y() - reach)
+                    }
+                };
+                Some(Stub { edge: *edge, end, side, is_shown })
+            })
+            .collect()
+    }
+
+    /// What's at a point of a row's graph: the line of development there,
+    /// and a stub whose end is there.
+    pub fn hit(&self, row: &GraphRow, (x, y): (f32, f32)) -> (Option<usize>, Option<GraphEdge>) {
+        if !(0.0..=self.column_width).contains(&x) {
+            return (None, None);
+        }
+        let reach = STUB_HIT_AREA / 2.;
+        if let Some(stub) = self.stubs(row).iter().find(|s| (x - s.end.0).abs() <= reach && (y - s.end.1).abs() <= reach) {
+            return (Some(stub.edge.track), Some(stub.edge));
+        }
+        // The node, then the nearest line.
+        if (x - self.lane_x(row.lane)).hypot(y - self.node_y()) <= self.clearance(Node::Commit) + 1. {
+            return (Some(row.track), None);
+        }
+        let line = row
+            .edges
+            .iter()
+            .filter(|e| matches!(e.kind, EdgeKind::Passing | EdgeKind::Incoming | EdgeKind::Outgoing))
+            .map(|e| ((x - self.lane_x(e.lane)).abs(), e.track))
+            .filter(|(distance, _)| *distance <= self.lane_pitch / 2. - 1.)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        (line.map(|(_, track)| track), None)
+    }
+
+    /// Where a row's tooltips are, as left, top, and size: its node's (with
+    /// no edge), then its stubs' ends.
+    pub fn tooltip_areas(&self, row: &GraphRow) -> Vec<(Option<GraphEdge>, f32, f32, f32)> {
+        let radius = self.clearance(Node::Commit) + 1.;
+        let mut areas = vec![(None, self.lane_x(row.lane) - radius, self.node_y() - radius, radius * 2.)];
+        areas.extend(self.stubs(row).iter().map(|s| (Some(s.edge), s.end.0 - STUB_HIT_AREA / 2., s.end.1 - STUB_HIT_AREA / 2., STUB_HIT_AREA)));
+        areas
+    }
+}
+
 /// The lines that change lanes at one of a row's edges: at its top, those
 /// the row above's node sends into other lanes (merges); at its bottom,
 /// those turning into the next row's node (forks).
@@ -188,6 +274,10 @@ pub struct RowContext {
     pub head_row: Option<usize>,
     pub has_head: bool,
     pub working_copy_is_dirty: bool,
+    /// The line under the pointer: the others are dimmed.
+    pub hovered: Option<usize>,
+    /// Rows whose nodes are outlined, and how strongly.
+    pub outlined: Vec<(usize, f32)>,
 }
 
 /// The graph cell of row `index`, `is_merge` when its commit has more than
@@ -223,13 +313,15 @@ pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, 
         }
     });
     let dashed = dashed.flatten();
+    let hovered = cx.hovered;
+    let outline = cx.outlined.iter().filter(|(i, _)| *i == index).map(|(_, opacity)| *opacity).reduce(f32::max);
 
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                let painter = Painter { origin: bounds.origin, theme, tracks: &tracks, g: geometry, node_opacity };
-                painter.draw(window, &row, index, node, above.as_ref(), below.as_ref(), dashed, background);
+                let painter = Painter { origin: bounds.origin, theme, tracks: &tracks, g: geometry, node_opacity, hovered, outline };
+                painter.draw(window, cx, &row, index, node, above.as_ref(), below.as_ref(), dashed, background);
             });
         },
     )
@@ -241,6 +333,8 @@ pub fn graph_cell(theme: &Theme, cx: &RowContext, index: usize, is_merge: bool, 
 struct Painter<'a> {
     /// A node a search doesn't match is faint; its lines aren't.
     node_opacity: f32,
+    hovered: Option<usize>,
+    outline: Option<f32>,
     origin: Point<Pixels>,
     theme: Theme,
     tracks: &'a TrackPalette,
@@ -253,7 +347,40 @@ impl Painter<'_> {
     }
 
     fn color(&self, track: usize) -> Hsla {
-        hsla(self.theme.c(self.tracks.color(track)))
+        let color = hsla(self.theme.c(self.tracks.color(track)));
+        if self.hovered.is_none_or(|h| h == track) { color } else { color.opacity(HOVER_DIMMING) }
+    }
+
+    fn width(&self, track: usize) -> f32 {
+        self.g.line_width + if self.hovered == Some(track) { EMPHASIZED_STROKE } else { 0. }
+    }
+
+    /// "+N" for the stubs beyond the two drawn: beside the first of `ends`
+    /// (a stub's end and its side) with room outward.
+    fn count(&self, window: &mut Window, cx: &mut App, count: usize, ends: &[((f32, f32), f32)], track: usize) {
+        const PADDING: f32 = 3.;
+        let Some(first) = ends.first() else { return };
+        let color = self.color(track).opacity(self.node_opacity);
+        let fonts = &self.theme.definition.fonts;
+        let font_size = 10. * fonts.text_scale;
+        let text: SharedString = format!("+{}", crate::formatting::count(count)).into();
+        let run = TextRun {
+            len: text.len(),
+            font: gpui::Font { weight: gpui::FontWeight(500.), ..gpui::font(fonts.code_family) },
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(text, px(font_size), &[run], None);
+        let (width, height) = (f32::from(line.width()) + PADDING * 2., font_size + 2.);
+        let left = |&((x, _), side): &((f32, f32), f32)| if side > 0. { x + 2. } else { x - 2. - width };
+        let chosen = ends.iter().find(|e| left(e) >= 0. && left(e) + width <= self.g.column_width).unwrap_or(first);
+        let x = left(chosen).min(self.g.column_width - width).max(0.);
+        let y = chosen.0.1 - height / 2.;
+        let bounds = Bounds::new(self.p(x, y), size(px(width), px(height)));
+        window.paint_quad(fill(bounds, color.opacity(0.16)).corner_radii(px(height / 2.)));
+        let _ = line.paint(self.p(x + PADDING, y), px(height), TextAlign::Left, None, window, cx);
     }
 
     /// Strokes the polyline through `points` (each `None` starts a new
@@ -290,6 +417,7 @@ impl Painter<'_> {
     fn draw(
         &self,
         window: &mut Window,
+        cx: &mut App,
         row: &GraphRow,
         index: usize,
         node: Node,
@@ -303,7 +431,6 @@ impl Painter<'_> {
         let node_y = g.node_y();
         let height = g.row_height;
         let bend = g.bend;
-        let width = g.line_width;
         let top_x = |lane: usize, end: usize| g.crossing_x(above.map_or(lane, |b| b.end(lane)), end);
         let bottom_x = |lane: usize, start: usize| g.crossing_x(start, below.map_or(lane, |b| b.end(lane)));
         let joins_above = |lane: usize| above.is_some_and(|b| b.joined.contains(&lane));
@@ -315,6 +442,7 @@ impl Painter<'_> {
         // node's center, and its gap covers their ends.
         for edge in &row.edges {
             let color = self.color(edge.track);
+            let width = self.width(edge.track);
             let is_dashed = dashed.is_some_and(|d| d.contains(edge));
             let top = if is_dashed { -phase } else { 0.0 };
             match edge.kind {
@@ -373,38 +501,28 @@ impl Painter<'_> {
         }
 
         let clearance = g.clearance(node);
-        let mut stubs = StubLayout::new(row);
-        for edge in &row.edges {
-            let color = self.color(edge.track);
-            match edge.kind {
-                EdgeKind::OutgoingStub => {
-                    let side = if edge.parent_index == 0 { Some(None) } else { stubs.next_outgoing().map(Some) };
-                    if let Some(side) = side {
-                        let end = g.outgoing_stub_end(node_x, side);
-                        let dir = unit((end.0 - node_x, end.1 - node_y));
-                        let start = (node_x + dir.0 * clearance, node_y + dir.1 * clearance);
-                        self.fading(window, start, end, false, color);
-                        self.chevron(window, end, dir, color);
-                    }
-                }
-                EdgeKind::IncomingStub => {
-                    if let Some(side) = stubs.next_incoming() {
-                        let start = g.incoming_stub_start(node_x, side);
-                        let dir = unit((node_x - start.0, node_y - start.1));
-                        let end = (node_x - dir.0 * clearance, node_y - dir.1 * clearance);
-                        self.fading(window, start, end, true, color);
-                        self.chevron(window, start, (-dir.0, -dir.1), color);
-                    }
-                }
-                EdgeKind::Unrouted => {
-                    let reach = ((g.clearance(Node::Commit) + STUB_LENGTH) / 2f32.sqrt()).min(node_y - 1.0);
-                    let end = (node_x - reach, node_y - reach);
-                    let dir = unit((end.0 - node_x, end.1 - node_y));
-                    let start = (node_x + dir.0 * clearance, node_y + dir.1 * clearance);
-                    self.stroke(window, &[&[start, end]], color, width, true);
-                    self.chevron(window, end, dir, color);
-                }
-                _ => {}
+        let stubs = g.stubs(row);
+        for stub in stubs.iter().filter(|s| s.is_shown) {
+            let color = self.color(stub.edge.track);
+            let width = self.width(stub.edge.track);
+            let far = stub.end;
+            let out = unit((far.0 - node_x, far.1 - node_y));
+            let near = (node_x + out.0 * clearance, node_y + out.1 * clearance);
+            match stub.edge.kind {
+                EdgeKind::OutgoingStub => self.fading(window, near, far, false, color, width),
+                EdgeKind::IncomingStub => self.fading(window, far, near, true, color, width),
+                _ => self.stroke(window, &[&[near, far]], color, width, true),
+            }
+            self.chevron(window, far, out, color, width);
+        }
+        for kind in [EdgeKind::OutgoingStub, EdgeKind::IncomingStub] {
+            let of_kind = || stubs.iter().filter(move |s| s.edge.kind == kind);
+            let count = of_kind().filter(|s| !s.is_shown).count();
+            if count > 0 {
+                // Beside the last stub drawn, or beside the other one when
+                // that side has no room.
+                let ends: Vec<_> = of_kind().filter(|s| s.is_shown && !s.is_first_parent()).map(|s| (s.end, s.side.unwrap_or(1.))).rev().collect();
+                self.count(window, cx, count, &ends, row.track);
             }
         }
 
@@ -413,7 +531,7 @@ impl Painter<'_> {
 
     /// A stub's line: solid from the node's side, fading over its last
     /// `STUB_FADE_LENGTH` toward the far end.
-    fn fading(&self, window: &mut Window, start: (f32, f32), end: (f32, f32), fade_in: bool, color: Hsla) {
+    fn fading(&self, window: &mut Window, start: (f32, f32), end: (f32, f32), fade_in: bool, color: Hsla, width: f32) {
         let v = (end.0 - start.0, end.1 - start.1);
         let length = (v.0 * v.0 + v.1 * v.1).sqrt();
         if length <= 0.0 {
@@ -424,7 +542,6 @@ impl Painter<'_> {
         let fade = STUB_FADE_LENGTH.min(length);
         let solid = length - fade;
         let (from, to) = if fade_in { (fade, length) } else { (0.0, solid) };
-        let width = self.g.line_width;
         if to > from {
             self.stroke(window, &[&[at(from), at(to)]], color, width, false);
         }
@@ -445,7 +562,7 @@ impl Painter<'_> {
     }
 
     /// The chevron at a stub's far end, its arms back from the tip at 45°.
-    fn chevron(&self, window: &mut Window, tip: (f32, f32), dir: (f32, f32), color: Hsla) {
+    fn chevron(&self, window: &mut Window, tip: (f32, f32), dir: (f32, f32), color: Hsla, width: f32) {
         let d = unit(dir);
         let back = (-d.0 * STUB_CHEVRON * 0.75, -d.1 * STUB_CHEVRON * 0.75);
         let across = (-d.1 * STUB_CHEVRON * 0.75, d.0 * STUB_CHEVRON * 0.75);
@@ -454,7 +571,7 @@ impl Painter<'_> {
             tip,
             (tip.0 + back.0 - across.0, tip.1 + back.1 - across.1),
         ];
-        let width = self.g.line_width.min(self.g.line_width + 0.25);
+        let width = width.min(self.g.line_width + 0.25);
         self.stroke(window, &[&arms], color.opacity(STUB_CHEVRON_OPACITY), width, false);
     }
 
@@ -489,6 +606,11 @@ impl Painter<'_> {
         };
         // The gap is opaque, so it hides the lines' ends.
         self.circle(window, center, (radius + DOT_GAP) * g.node_scale, bg);
+        if let Some(opacity) = self.outline {
+            let radius = g.clearance(node) + TARGET_OUTLINE / 2. + 1.5;
+            let bounds = Bounds::new(self.p(center.0 - radius, center.1 - radius), size(px(radius * 2.), px(radius * 2.)));
+            window.paint_quad(outline(bounds, color.opacity(opacity), gpui::BorderStyle::Solid).border_widths(px(TARGET_OUTLINE)).corner_radii(px(radius)));
+        }
         self.circle(window, center, radius * g.node_scale, color);
         if let Some(hole) = hole {
             self.circle(window, center, hole * g.node_scale, bg);
@@ -683,23 +805,42 @@ impl StubLayout {
         Self { outgoing, incoming, outgoing_count: 0, incoming_count: 0 }
     }
 
-    fn next_outgoing(&mut self) -> Option<f32> {
+    /// The side of the next outgoing stub that isn't a first parent's, and
+    /// whether it's drawn there; past two, they're counted at the last one's.
+    fn next_outgoing(&mut self) -> (Option<f32>, bool) {
         self.outgoing_count += 1;
-        match self.outgoing_count {
-            1 => Some(self.outgoing.0),
-            2 => Some(self.outgoing.1),
-            _ => None,
-        }
+        (Some(if self.outgoing_count == 1 { self.outgoing.0 } else { self.outgoing.1 }), self.outgoing_count <= 2)
     }
 
-    /// The side of the next incoming stub (None for straight above), or
-    /// None past two.
-    fn next_incoming(&mut self) -> Option<Option<f32>> {
+    /// The same for the next incoming stub, whose side is None for straight
+    /// above.
+    fn next_incoming(&mut self) -> (Option<f32>, bool) {
         self.incoming_count += 1;
-        match self.incoming_count {
-            1 => Some(self.incoming.0),
-            2 => Some(self.incoming.1),
-            _ => None,
-        }
+        (if self.incoming_count == 1 { self.incoming.0 } else { self.incoming.1 }, self.incoming_count <= 2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stub(kind: EdgeKind, parent_index: usize) -> GraphEdge {
+        GraphEdge { kind, lane: 0, track: parent_index, parent_index, parent_row: None, child_row: None }
+    }
+
+    #[test]
+    fn stubs_past_two_are_counted_and_still_found() {
+        let theme = Theme::default_look(espalier_theme::Appearance::Light);
+        let geometry = Geometry::new(&theme, 3, 34.);
+        let edges = vec![stub(EdgeKind::OutgoingStub, 0), stub(EdgeKind::OutgoingStub, 1), stub(EdgeKind::OutgoingStub, 2), stub(EdgeKind::OutgoingStub, 3)];
+        let row = GraphRow { lane: 1, track: 9, edges, is_uncommitted_work: false };
+        let stubs = geometry.stubs(&row);
+        assert_eq!(stubs.iter().map(|s| s.is_shown).collect::<Vec<_>>(), [true, true, true, false]);
+        assert_eq!(stubs[2].end, stubs[3].end);
+        let (track, edge) = geometry.hit(&row, stubs[1].end);
+        assert_eq!((track, edge.map(|e| e.parent_index)), (Some(1), Some(1)));
+        // The node itself, and nothing beyond the column.
+        assert_eq!(geometry.hit(&row, (geometry.lane_x(1), geometry.node_y())), (Some(9), None));
+        assert_eq!(geometry.hit(&row, (geometry.column_width + 1., geometry.node_y())), (None, None));
     }
 }

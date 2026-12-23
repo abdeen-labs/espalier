@@ -250,6 +250,7 @@ impl MainWindow {
                 let row = s.graph.row_for_commit(ix);
                 self.select_commit(ix);
                 self.history_scroll.scroll_to_item(row, gpui::ScrollStrategy::Center);
+                self.pulse = Some((sha.to_string(), std::time::Instant::now()));
                 return;
             }
             if s.is_complete || self.history_limit >= REVEAL_LIMIT || !self.scope_reaches(s, sha) {

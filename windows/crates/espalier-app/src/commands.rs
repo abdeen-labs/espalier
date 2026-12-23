@@ -625,8 +625,8 @@ impl MainWindow {
             C::OpenWith => done(snapshot.is_some()),
             C::OpenInEditor => done(snapshot.is_some() && self.editor().is_some()),
             C::OpenInTerminal => done(snapshot.is_some() && self.shell().is_some()),
-            C::FirstParent => done(self.relative_of_commit(command).is_some()),
-            C::SecondParent => done(self.relative_of_commit(command).is_some()),
+            C::FirstParent => done(self.relative_of_commit(command).is_some() || self.unloaded_parent(0).is_some()),
+            C::SecondParent => done(self.relative_of_commit(command).is_some() || self.unloaded_parent(1).is_some()),
             C::Child => done(self.relative_of_commit(command).is_some()),
             C::Push => done(self.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::Push { .. } | SyncAction::PublishBranch { .. }))),
             C::ForcePush => done(self.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::ForcePush { .. }))),
@@ -668,7 +668,14 @@ impl MainWindow {
         let (_, commit) = self.chosen_commit()?;
         let commits = self.listed_commits(self.snapshot.as_ref().ok()?);
         match command {
-            C::Child => commits.iter().position(|c| c.parent_shas.contains(&commit.sha)),
+            // The child on the commit's own line, or else the nearest.
+            C::Child => {
+                let mut children = commits.iter().enumerate().filter(|(_, c)| c.parent_shas.contains(&commit.sha)).map(|(ix, _)| ix);
+                let track = |ix: usize| self.listed_track(ix);
+                let own = commits.iter().position(|c| c.sha == commit.sha).and_then(track);
+                let nearest = children.clone().next();
+                children.find(|ix| track(*ix) == own).or(nearest)
+            }
             _ => {
                 let parent = commit.parent_shas.get(usize::from(command == C::SecondParent))?;
                 commits.iter().position(|c| c.sha == *parent)
@@ -754,6 +761,8 @@ impl MainWindow {
             C::FirstParent | C::SecondParent | C::Child => {
                 if let Some(ix) = self.relative_of_commit(command) {
                     self.go_to_commit(ix, cx);
+                } else if command != C::Child {
+                    self.go_to_parent(usize::from(command == C::SecondParent), cx);
                 }
             }
             C::Push | C::Pull | C::ForcePush => self.run_sync(cx),

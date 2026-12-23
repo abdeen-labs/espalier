@@ -175,6 +175,9 @@ pub struct MainWindow {
     pub(crate) search: crate::searching::SearchState,
     pub(crate) simple: crate::simple::SimpleState,
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
+    pub(crate) graph_hover: crate::navigation::GraphHover,
+    /// The commit just jumped to, whose node pulses.
+    pub(crate) pulse: Option<(String, std::time::Instant)>,
     pub(crate) trails: crate::navigation::Trails,
     pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
@@ -336,6 +339,8 @@ impl MainWindow {
             search: Default::default(),
             simple: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
+            graph_hover: Default::default(),
+            pulse: None,
             trails: Default::default(),
             prompts: Default::default(),
             sheet_behind: None,
@@ -461,6 +466,12 @@ impl Render for MainWindow {
         self.follow_protection(cx);
         self.follow_branch_name(cx);
         self.follow_completions(window, cx);
+        if self.pulse.as_ref().is_some_and(|(_, since)| since.elapsed() >= crate::navigation::PULSE) {
+            self.pulse = None;
+        }
+        if self.pulse.is_some() {
+            window.request_animation_frame();
+        }
         self.changes.focused = if window.is_window_active() { self.changes.focused_field(window, cx) } else { None };
         self.follow_notifications(cx);
         self.follow_identities(cx);
@@ -594,7 +605,7 @@ impl Render for MainWindow {
 // MARK: - Pieces
 
 /// A History row's height and avatar: roomy, or Frost's compact.
-fn history_row_height(t: &Theme) -> f32 {
+pub(crate) fn history_row_height(t: &Theme) -> f32 {
     if t.definition.is_frost() { 32. } else { 42. }
 }
 
@@ -1214,7 +1225,21 @@ impl MainWindow {
         .track_scroll(&self.history_scroll)
         .flex_1();
 
-        card.child(list)
+        card.child(
+            div()
+                .id("history-lines")
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| this.graph_pointer(Some(event.position), cx)))
+                .on_hover(cx.listener(|this, is_over: &bool, _, cx| {
+                    if !*is_over {
+                        this.graph_pointer(None, cx);
+                    }
+                }))
+                .child(list),
+        )
     }
 
     /// What every row's graph cell shares.
@@ -1231,6 +1256,8 @@ impl MainWindow {
             head_row,
             has_head: head.is_some(),
             working_copy_is_dirty: !s.status.files.is_empty(),
+            hovered: self.graph_hover.shown.0,
+            outlined: self.outlined_rows(s),
         }
     }
 
@@ -1241,7 +1268,12 @@ impl MainWindow {
         let base = t.c(t.definition.background);
         // The nodes' gaps and holes take the row's own fill.
         let background = if selected { t.c(t.definition.selection).over(base) } else { base };
-        div().ml(px(-8.)).flex_shrink_0().child(graph_view::graph_cell(t, graph, index, is_merge, background, node_opacity))
+        div()
+            .ml(px(-8.))
+            .flex_shrink_0()
+            .relative()
+            .child(graph_view::graph_cell(t, graph, index, is_merge, background, node_opacity))
+            .children(self.graph_tooltips(graph, index))
     }
 
     /// The working copy's row: "Uncommitted Changes" and how many files
@@ -1290,7 +1322,10 @@ impl MainWindow {
             .items_center()
             .gap(px(metrics::graph::SPACING))
             .rounded(px(t.definition.radii.row))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if this.click_stub(event.position(), cx) {
+                    return;
+                }
                 if this.selected_commit != Some(ix) {
                     this.select_commit(ix);
                 }
