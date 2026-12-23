@@ -93,6 +93,8 @@ pub struct MainWindow {
     /// The sheet that comes back when the one in front closes.
     pub(crate) prompts: crate::credentials::Prompts,
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
+    /// What was just copied, by its button: a check for a moment.
+    pub(crate) copied: Option<(SharedString, u64)>,
     /// Shown one by one once no other is.
     pub(crate) waiting_sheets: Vec<crate::branches::Sheet>,
     /// "Do not show this message again" is on in the question that's open.
@@ -408,6 +410,7 @@ impl MainWindow {
             trails: Default::default(),
             prompts: Default::default(),
             sheet_behind: None,
+            copied: None,
             waiting_sheets: Vec::new(),
             suppresses_question: false,
             asks_fork_use: None,

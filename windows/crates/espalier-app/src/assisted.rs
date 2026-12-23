@@ -377,7 +377,13 @@ impl MainWindow {
         let path = self.path.clone();
         self.push_with(request, cx, move |this, result| {
             if this.path == path {
-                this.ai.assisted.state = result.map_or_else(|error| State::PushFailed(describe_error(&error)), |()| State::Idle);
+                this.ai.assisted.state = match result {
+                    Ok(()) => State::Idle,
+                    Err(error) => {
+                        this.offer_bypass(&error);
+                        State::PushFailed(describe_error(&error))
+                    }
+                };
             }
         });
     }

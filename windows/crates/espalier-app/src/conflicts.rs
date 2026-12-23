@@ -395,6 +395,11 @@ impl MainWindow {
         }
     }
 
+    /// Whether an operation is in progress, with a branch on each side.
+    fn has_sides(&self) -> bool {
+        self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some())
+    }
+
     /// The menu of a conflicted file: its sides, Mark as Resolved, Undo,
     /// and where to open it.
     pub(crate) fn conflict_menu(&self, file: &WorkingDirectoryFile) -> Vec<MenuEntry> {
@@ -403,8 +408,12 @@ impl MainWindow {
         let mut entries = Vec::new();
         match self.file_conflict(file) {
             Some(FileConflict::Markers(_) | FileConflict::Manual { .. }) => {
-                entries.push(MenuEntry::item(names.version_title(Side::Ours), MenuAction::UseSide { path: file.path.clone(), side: Side::Ours }));
-                entries.push(MenuEntry::item(names.version_title(Side::Theirs), MenuAction::UseSide { path: file.path.clone(), side: Side::Theirs }));
+                // A stash's restore has no sides to pick.
+                if self.has_sides() {
+                    for side in [Side::Ours, Side::Theirs] {
+                        entries.push(MenuEntry::item(names.version_title(side), MenuAction::UseSide { path: file.path.clone(), side }));
+                    }
+                }
                 if matches!(self.file_conflict(file), Some(FileConflict::Markers(_))) {
                     entries.push(MenuEntry::item("Mark as Resolved", MenuAction::MarkResolved(file.path.clone())));
                 }
@@ -412,7 +421,9 @@ impl MainWindow {
             Some(FileConflict::Resolved { undoable: true }) => entries.push(MenuEntry::item("Undo", MenuAction::UndoSide(file.path.clone()))),
             _ => {}
         }
-        entries.push(MenuEntry::Separator);
+        if !entries.is_empty() {
+            entries.push(MenuEntry::Separator);
+        }
         entries.push(MenuEntry::item("Open with Default App", MenuAction::OpenFile(full.clone())));
         entries.push(MenuEntry::item("Show in Explorer", MenuAction::ShowInExplorer(full)));
         entries
@@ -600,9 +611,10 @@ impl MainWindow {
                 _ => (Side::Theirs, Side::Ours),
             };
             let message = format!(
-                "{} deleted this file and {} changed it. Choose a version with Resolve.",
+                "{} deleted this file and {} changed it.{}",
                 names.name(deleted),
-                names.name(kept)
+                names.name(kept),
+                if self.has_sides() { " Choose a version with Resolve." } else { "" }
             );
             return Some(
                 div()

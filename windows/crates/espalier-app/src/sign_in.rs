@@ -292,7 +292,7 @@ impl MainWindow {
         let d = &t.definition;
         let address = authorization.verification_url.trim_start_matches("https://").to_string();
         let left = authorization.expires_at.duration_since(SystemTime::now()).map_or(0, |l| l.as_secs());
-        let copy = |code: String| move |_: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+        let copied = authorization.user_code.clone();
         let (code, url) = (authorization.user_code.clone(), authorization.verification_url.clone());
         let lip = crate::style::lip(&t, t.c(d.palette.prominent));
         div()
@@ -310,7 +310,14 @@ impl MainWindow {
                     .rounded(px(d.radii.card))
                     .bg(t.col(d.field))
                     .child(mono(div(), &t, 26., 600).child(code.clone()))
-                    .child(self.small_button("copy-code", "Copy Code").bg(t.col(d.background)).on_click(cx.listener(copy(code.clone())))),
+                    .child(
+                        self.small_button("copy-code", "Copy Code")
+                            // The symbol leads.
+                            .flex_row_reverse()
+                            .bg(t.col(d.background))
+                            .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check("copy-code", &copied, cx)))
+                            .child(icon(self.copy_glyph("copy-code"), 11., t.col(d.text))),
+                    ),
             )
             .child(
                 sans(div(), &t, text_style::BODY, d.prominent_button_weight)

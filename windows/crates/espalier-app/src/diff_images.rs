@@ -435,9 +435,9 @@ impl MainWindow {
                 .bg(t.col(d.field))
                 .text_color(t.col(d.text2))
                 .cursor_pointer()
-                .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(full.clone())))
+                .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check(id, &full, cx)))
                 .child(short(sha))
-                .child(icon(Icon::Copy, 10., t.col(d.text3)))
+                .child(icon(self.copy_glyph(id), 10., t.col(d.text3)))
         };
         let mut column = div().w_full().max_w(px(520.)).flex().flex_col().gap(px(12.)).child(
             div()

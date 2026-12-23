@@ -78,6 +78,8 @@ fn message_body(c: &Commit) -> String {
     espalier_git::split_co_authors(&c.body).0.trim().to_string()
 }
 
+const COPIED_CHECK: std::time::Duration = std::time::Duration::from_millis(1500);
+
 impl MainWindow {
     /// A file's status tile: its letter, bold in the code face, on a tint
     /// of its color.
@@ -188,6 +190,29 @@ impl MainWindow {
             )
     }
 
+    /// Copies the text, and shows a check on its button for a moment.
+    pub(crate) fn copy_and_check(&mut self, button: impl Into<gpui::SharedString>, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+        let copy = self.copied.as_ref().map_or(0, |(_, n)| n + 1);
+        self.copied = Some((button.into(), copy));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_CHECK).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another copy shows its own check.
+                if this.copied.as_ref().is_some_and(|(_, n)| *n == copy) {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn copy_glyph(&self, button: &str) -> Icon {
+        if self.copied.as_ref().is_some_and(|(b, _)| b == button) { Icon::Check } else { Icon::Copy }
+    }
+
     pub(crate) fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
         self.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
     }
@@ -201,7 +226,7 @@ impl MainWindow {
         let chip = mono(div(), t, 11., 400)
             .id("copy-sha")
             .cursor_pointer()
-            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone())))
+            .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check("copy-sha", &sha, cx)))
             .flex_shrink_0()
             .px(px(8.))
             .py(px(2.))
@@ -212,7 +237,7 @@ impl MainWindow {
             .bg(t.col(d.field))
             .text_color(t.col(d.text2))
             .child(c.short_sha.clone())
-            .child(icon(Icon::Copy, 10., t.col(d.text2)));
+            .child(icon(self.copy_glyph("copy-sha"), 10., t.col(d.text2)));
         let metadata = div()
             .flex()
             .items_center()
@@ -262,7 +287,7 @@ impl MainWindow {
         let sha_pill = mono(div(), t, 11.0, 600)
             .id("copy-sha")
             .cursor_pointer()
-            .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone())))
+            .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check("copy-sha", &sha, cx)))
             .flex_shrink_0()
             .h(px(SHA_PILL_HEIGHT))
             .px(px(12.))
@@ -273,7 +298,7 @@ impl MainWindow {
             .bg(t.col(t.definition.field))
             .text_color(t.col(t.definition.text2))
             .child(c.short_sha.clone())
-            .child(icon(Icon::Copy, 11., t.col(t.definition.text2)));
+            .child(icon(self.copy_glyph("copy-sha"), 11., t.col(t.definition.text2)));
 
         let mut header = div()
             .w_full()

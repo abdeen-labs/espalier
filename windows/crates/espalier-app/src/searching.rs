@@ -287,6 +287,7 @@ impl MainWindow {
             .flex_shrink_0()
             .w(px(espalier_theme::metrics::toolbar::SEARCH_WIDTH))
             .min_w(px(MIN_WIDTH))
+            .ml(px(espalier_theme::metrics::toolbar::SEARCH_SPACING))
             .map(|mut field| {
                 // Narrows well before the names beside it do.
                 field.style().flex_shrink = Some(100.);

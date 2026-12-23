@@ -235,15 +235,17 @@ impl MainWindow {
                     }))
                     .child(icon(Icon::More, 13., t.col(d.text2)))
             });
-            row = row.child(div().flex().items_center().gap(px(metrics::INSET_SMALL)).child(self.secret_location(ix, n, location)).children(more));
+            row = row.child(div().flex().items_center().gap(px(metrics::INSET_SMALL)).child(self.secret_location(ix, n, location, cx)).children(more));
         }
         row
     }
 
-    fn secret_location(&self, ix: usize, n: usize, location: &SecretLocation) -> gpui::Div {
+    fn secret_location(&self, ix: usize, n: usize, location: &SecretLocation, cx: &mut Context<Self>) -> gpui::Div {
         let t = self.theme;
         let d = &t.definition;
         let sha = location.sha.clone();
+        let button = SharedString::from(format!("copy-secret-sha-{ix}-{n}"));
+        let glyph = self.copy_glyph(&button);
         div()
             .min_w_0()
             .flex()
@@ -253,13 +255,13 @@ impl MainWindow {
             .child(mono(div().flex_shrink_0(), &t, 11.5, 400).text_color(t.col(d.text2)).child(sha.chars().take(7).collect::<String>()))
             .child(
                 div()
-                    .id(SharedString::from(format!("copy-secret-sha-{ix}-{n}")))
+                    .id(button.clone())
                     .flex_shrink_0()
                     .p(px(2.))
                     .cursor_pointer()
                     .tooltip(crate::tooltip::tooltip(&t, "Copy the full SHA"))
-                    .on_click(move |_, _, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string(sha.clone())))
-                    .child(icon(Icon::Copy, 11., t.col(d.text3))),
+                    .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check(button.clone(), &sha, cx)))
+                    .child(icon(glyph, 11., t.col(d.text3))),
             )
             .child(
                 sans(div().id(SharedString::from(format!("secret-at-{ix}-{n}"))).min_w_0().truncate(), &t, 12., 400)
