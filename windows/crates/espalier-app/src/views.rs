@@ -147,6 +147,8 @@ pub struct MainWindow {
     pub(crate) code_width: f32,
     /// The branch or sync operation running, as the toolbar names it.
     pub(crate) busy: Option<String>,
+    /// The repositories whose commit-graph file was looked for.
+    commit_graphs: std::collections::HashSet<std::path::PathBuf>,
     /// What the last operation needs to tell.
     pub(crate) notice: Option<crate::branches::Notice>,
     /// The toast showing: its message, once its timer is running.
@@ -186,6 +188,10 @@ pub struct MainWindow {
     /// operation is done.
     pub(crate) next_worktree: Option<std::path::PathBuf>,
     pub(crate) next_checkout: Option<String>,
+    /// Runs once the changes in its way are stashed.
+    pub(crate) next_retry: Option<crate::failures::Retry>,
+    /// Runs once the sign-in it needs is done.
+    pub(crate) retry_after_sign_in: Option<crate::failures::Retry>,
     /// What other programs asked to open, and a link ready to go on.
     pub(crate) requests: std::collections::VecDeque<crate::links::Request>,
     pub(crate) ready_link: Option<crate::external::PendingLink>,
@@ -370,6 +376,7 @@ impl MainWindow {
             diff: Default::default(),
             code_width: 7.,
             busy: None,
+            commit_graphs: Default::default(),
             notice: None,
             toast: Default::default(),
             undo: Default::default(),
@@ -400,6 +407,8 @@ impl MainWindow {
             rewrite: None,
             next_worktree: None,
             next_checkout: None,
+            next_retry: None,
+            retry_after_sign_in: None,
             requests: Default::default(),
             ready_link: None,
             history_limit: crate::repo::HISTORY_PAGE,
@@ -503,6 +512,24 @@ impl MainWindow {
         self.reconcile_tags();
     }
 
+    /// Writes git's commit-graph file in the background when History shows a
+    /// repository without one, once for each, and between operations: a
+    /// fetch can write it itself.
+    fn follow_commit_graph(&mut self, cx: &mut Context<Self>) {
+        let shows_history = matches!(self.place, Place::History | Place::Branch(_) | Place::Tag(_)) && self.shows_repository() && self.snapshot.is_ok();
+        let Some(runtime) = self.runtime.clone().filter(|_| shows_history && self.busy.is_none()) else { return };
+        if self.commit_graphs.insert(self.path.clone()) {
+            let path = self.path.clone();
+            let write = move || {
+                let options = espalier_git::ExecOptions { is_background: true, ..Default::default() };
+                if espalier_git::write_commit_graph_if_missing(&runtime, &path, &options).is_err() {
+                    log::warn!("Writing a commit-graph failed");
+                }
+            };
+            cx.background_executor().spawn(async move { write() }).detach();
+        }
+    }
+
     /// Selects a commit, loads its files, and selects its first.
     pub(crate) fn select_commit(&mut self, ix: usize) {
         self.is_working_copy_selected = false;
@@ -559,6 +586,7 @@ impl Render for MainWindow {
         self.follow_create(cx);
         self.follow_place(cx);
         self.follow_github(cx);
+        self.follow_commit_graph(cx);
         self.follow_protection(cx);
         self.follow_branch_name(cx);
         self.follow_completions(window, cx);
@@ -607,6 +635,7 @@ impl Render for MainWindow {
         let root = root
             .id("main")
             .on_action(cx.listener(|this, _: &crate::text_field::Undo, _, cx| this.undo_last_operation(cx)))
+            .on_action(cx.listener(|this, _: &crate::row_menus::OpenContextMenu, window, cx| this.open_keyboard_menu(window, cx)))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths: Vec<PathBuf> = paths.paths().to_vec();
                 this.add_paths(&paths, cx);

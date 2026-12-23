@@ -10,6 +10,7 @@ name = "espalier-askpass"
 path = "src/bin/espalier-askpass.rs"
 
 [dependencies]
+espalier-proxy = { path = "../espalier-proxy" }
 getrandom = "0.4"
 log = "0.4"
 regex = "1"

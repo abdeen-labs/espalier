@@ -13,7 +13,7 @@ use espalier_git::{
 use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, Focusable, SharedString, Window};
 
-use crate::branches::{describe_branch_error, Notice, Sheet};
+use crate::branches::{describe_branch_error, Sheet};
 use crate::discarding::Confirmed;
 use crate::home::Popover;
 use crate::icons::{icon, Icon};
@@ -190,7 +190,7 @@ impl MainWindow {
             Err(error) => {
                 // The sheet comes back with what was typed.
                 this.sheet = Some(Sheet::AddWorktree(sheet));
-                this.notice = Some(Notice::error(describe_branch_error(&error)));
+                this.fail(&error, None);
             }
         });
     }
@@ -325,7 +325,7 @@ impl MainWindow {
         self.run(label, cx, move |rt, repository, opts| rename_worktree(rt, repository, &path, &name, opts), move |this, result| match result {
             Ok(moved) if is_current => this.next_worktree = Some(moved),
             Ok(_) => {}
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 
@@ -378,7 +378,7 @@ impl MainWindow {
                         alternative: None,
                     });
                 }
-                Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+                Err(error) => this.fail(&error, None),
             },
         );
     }

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use espalier_git::{describe_error, initialize_lfs, install_lfs_filters, is_lfs_filter_mismatch, is_using_lfs, ExecOptions, LfsAnswer, LfsHooks, LfsOutcome};
+use espalier_git::{initialize_lfs, install_lfs_filters, is_lfs_filter_mismatch, is_using_lfs, ExecOptions, LfsAnswer, LfsHooks, LfsOutcome};
 use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, Context};
 
@@ -92,7 +92,7 @@ impl MainWindow {
         let this = cx.weak_entity();
         let app = cx.to_async();
         self.run("Updating Git LFS Filters".into(), cx, |rt, _, opts| install_lfs_filters(rt, true, opts), move |window, result| match result {
-            Err(error) => window.notice = Some(Notice::error(describe_error(&error))),
+            Err(error) => window.fail(&error, None),
             Ok(()) if paths.is_empty() => {}
             Ok(()) => app
                 .spawn(async move |cx| {
@@ -222,7 +222,7 @@ impl MainWindow {
                 Err(error) if is_lfs_filter_mismatch(&error) => {
                     window.waiting_sheets.push(filters_question(asked_for));
                 }
-                Err(error) => window.notice = Some(Notice::error(describe_error(&error))),
+                Err(error) => window.fail(&error, None),
             },
         );
     }

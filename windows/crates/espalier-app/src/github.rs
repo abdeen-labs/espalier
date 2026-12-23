@@ -452,7 +452,7 @@ impl MainWindow {
             move |this, result| match result {
                 Ok(reference) if in_worktree => this.github.next_worktree = Some(reference),
                 Ok(reference) => this.next_checkout = Some(reference),
-                Err(error) => this.notice = Some(Notice::error(espalier_git::describe_error(&error))),
+                Err(error) => this.fail(&error, None),
             },
         );
     }

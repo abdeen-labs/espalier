@@ -122,6 +122,16 @@ pub fn describe_error(error: &GitError) -> String {
     }
 }
 
+/// Git's own output, when that's what `describe_error` says.
+pub fn raw_output(error: &GitError) -> Option<String> {
+    let GitError::Failed { stderr, .. } = error else { return None };
+    (!stderr.trim().is_empty() && describe_error(error) == stderr.trim()).then(|| stderr.trim().to_string())
+}
+
+pub(crate) fn is_sign_in_failure(error: &GitError) -> bool {
+    describe_error(error) == SIGN_IN
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

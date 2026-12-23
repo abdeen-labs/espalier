@@ -403,6 +403,17 @@ impl MainWindow {
         Some(a.min(b)..=a.max(b))
     }
 
+    /// The menu of the cursor's line, at its text.
+    pub(crate) fn open_diff_cursor_menu(&mut self, place: DiffPlace, cx: &mut Context<Self>) {
+        let Some((_, rows, geometry)) = self.table_of(place) else { return };
+        let Some(pairs) = self.cursor_pairs(place, &rows) else { return };
+        let pane = self.diff_pane(place);
+        let (left, top) = pane.origin();
+        let y = (*pairs.end() as f32 + 0.5) * crate::detail::line_height(&self.theme) - pane.scroll_y();
+        let position = gpui::point(px(left + geometry.text_start(false) + 1.), px(top + y.clamp(0., pane.height())));
+        self.open_diff_menu(place, position, cx);
+    }
+
     /// The lines whose rows the cursor covers.
     pub(crate) fn cursor_lines(&self, place: DiffPlace, rows: &RowSet) -> Vec<usize> {
         self.cursor_pairs(place, rows).map(|pairs| pairs.map(|p| rows.primary(p)).collect()).unwrap_or_default()

@@ -117,10 +117,11 @@ pub struct Question {
 }
 
 /// A message under the toolbar after something failed or needs a word.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Notice {
     pub message: String,
     pub tone: Tone,
+    pub details: Box<crate::failures::Details>,
 }
 
 /// Errors are alerts; the others are toasts.
@@ -133,15 +134,15 @@ pub enum Tone {
 
 impl Notice {
     pub fn done(message: String) -> Self {
-        Self { message, tone: Tone::Done }
+        Self { message, tone: Tone::Done, details: Default::default() }
     }
 
     pub fn note(message: String) -> Self {
-        Self { message, tone: Tone::Note }
+        Self { message, tone: Tone::Note, details: Default::default() }
     }
 
     pub fn error(message: String) -> Self {
-        Self { message, tone: Tone::Error }
+        Self { message, tone: Tone::Error, details: Default::default() }
     }
 
     pub fn is_error(&self) -> bool {
@@ -213,7 +214,7 @@ impl MainWindow {
                 this.changes.inclusion.clear();
             }
             Ok(Some(restore)) => this.note_conflicted_restore(restore),
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 
@@ -344,13 +345,12 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.confirm_prompt(cx);
         }
-        // Return closes an error.
+        // Return presses an error's button.
         if self.sheet.is_none() && self.welcome.is_some() && self.notice.is_none() {
             return self.confirm_welcome(cx);
         }
         if self.sheet.is_none() && self.notice.as_ref().is_some_and(|n| n.is_error()) {
-            self.notice = None;
-            return cx.notify();
+            return self.confirm_error(cx);
         }
         if !self.can_confirm_sheet(cx) {
             return;
@@ -386,7 +386,7 @@ impl MainWindow {
                 let (text, _) = self.tag_name(name.read(cx).text());
                 self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts).map(|_| text), |this, result| match result {
                     Ok(name) => this.queue_tag(name),
-                    Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+                    Err(error) => this.fail(&error, None),
                 });
             }
             Some(Sheet::CherryPick { shas, pick, is_on_current }) => match &pick.selected {
@@ -435,7 +435,7 @@ impl MainWindow {
                     None => create_branch(rt, path, &text, opts),
                 }, |this, result| {
                     if let Err(error) = result {
-                        this.notice = Some(Notice::error(describe_branch_error(&error)));
+                        this.fail(&error, None);
                     }
                 });
             }
@@ -453,7 +453,7 @@ impl MainWindow {
                 self.reload();
                 self.request_switch(&format!("refs/heads/{name}"), cx);
             }
-            Err(error) => self.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
         cx.notify();
     }
@@ -602,6 +602,9 @@ impl MainWindow {
                 if let Some(reference) = this.next_checkout.take() {
                     this.request_switch(&reference, cx);
                 }
+                if let Some(retry) = this.next_retry.take() {
+                    retry(this, cx);
+                }
                 if std::mem::take(&mut this.ai_conflicts.continues) {
                     this.continue_operation(cx);
                 }
@@ -676,17 +679,6 @@ impl MainWindow {
     /// The notice under the toolbar, or the running operation's label.
     /// An error as Espalier's alert: a card titled "Error" with git's
     /// message and Close (AlertCard.swift).
-    pub(crate) fn alert_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if self.sheet.is_some() {
-            return None;
-        }
-        let notice = self.notice.as_ref().filter(|n| n.is_error())?;
-        self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, Some("Close".into()), true, cx.listener(|this, _, _, cx| {
-            this.notice = None;
-            cx.notify();
-        }), cx)
-    }
-
     /// The open sheet, over a scrim that covers the window.
     pub(crate) fn sheet_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.shows_prompt() {
@@ -1022,6 +1014,7 @@ impl MainWindow {
             .items_center()
             .justify_end()
             .gap(px(8.))
+            .children(self.copy_output(cx))
             .children(is_working.then(|| div().mr_auto().child(self.spinner(14.))))
             .children(self.asks_about_hook().then(|| {
                 let ignore = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.ignore_hook_failure(cx));
@@ -1068,7 +1061,7 @@ impl MainWindow {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(card.with_animation(
                     SharedString::from(format!("modal-{title}")),
-                    gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+                    crate::style::entrance(),
                     |el, delta| el.opacity(delta),
                 ))
                 .into_any_element()
@@ -1209,10 +1202,10 @@ pub(crate) fn describe_branch_error(error: &GitError) -> String {
                 _ => "continue",
             };
             // Git lists the files, each after a tab.
-            let files: Vec<String> = stderr.lines().filter_map(|l| l.strip_prefix('\t')).map(|f| format!("• {}", f.trim_end())).collect();
+            let files: Vec<String> = stderr.lines().filter_map(|l| l.strip_prefix('\t')).map(|f| f.trim_end().to_string()).collect();
             let mut message = format!("Can't {action} while your branch has uncommitted changes.");
             if !files.is_empty() {
-                message += &format!(" These files would be overwritten:\n\n{}", files.join("\n"));
+                message += &format!(" These files would be overwritten:\n\n{}", crate::failures::listed_files(&files));
             }
             message
         }

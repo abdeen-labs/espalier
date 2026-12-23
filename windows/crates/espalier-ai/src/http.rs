@@ -75,6 +75,8 @@ impl Transport for HttpTransport {
             built = built.header(*name, value);
         }
         let built = built.body(request.body.as_slice()).map_err(|_| TransportError::Unreachable)?;
+        let is_local = crate::is_local_address(request.url.as_str());
+        let built = if is_local { built } else { espalier_github::through_proxy(agent, request.url.as_str(), built) };
         let built = agent.configure_request(built).timeout_global(Some(timeout)).build();
         let mut response = agent.run(built).map_err(failure)?;
         let headers = response.headers().iter().filter_map(|(n, v)| Some((n.as_str().to_string(), v.to_str().ok()?.to_string()))).collect();

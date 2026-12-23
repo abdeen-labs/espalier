@@ -252,6 +252,7 @@ impl MainWindow {
                 range
                     .map(|ix| {
                         let file = &listed.files.files[ix];
+                        let (path, opened) = (file.path.clone(), file.path.clone());
                         let is_selected = selected == Some(ix);
                         let row = div()
                             .id(("preview-file", ix))
@@ -263,10 +264,21 @@ impl MainWindow {
                             .rounded(px(d.radii.row))
                             .when(is_selected, |r| r.bg(t.col(d.selection)))
                             .when(!is_selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    return this.open_committed_file(&opened);
+                }
                                 this.select_preview_file(ix);
                                 cx.notify();
                             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.select_preview_file(ix);
+                    let entries = this.file_menu_in(DiffPlace::Preview, &path);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
                             .child(this.status_tile(file.kind, TILE_SIZE))
                             .child(sans(div().flex_1().min_w_0().truncate(), &t, 13., 500).child(split_path(&file.path).0.to_string()))
                             .child(this.line_counts(file.added, file.deleted));

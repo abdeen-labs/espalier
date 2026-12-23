@@ -10,7 +10,7 @@ use espalier_git::{create_stash_entry, get_changed_files_between, rebase, reorde
 use espalier_theme::metrics;
 use gpui::{deferred, div, prelude::*, px, Context, Div, Entity, Focusable, KeyDownEvent, Window};
 
-use crate::branches::{Notice, Question, Sheet};
+use crate::branches::{Question, Sheet};
 use crate::discarding::Confirmed;
 use crate::formatting::count;
 use crate::icons::{icon, Icon};
@@ -596,6 +596,8 @@ impl MainWindow {
             Rewrite::Reorder { shas, .. } => ("Reordering", format!("Reordered {} commit{}.", count(shas.len()), if shas.len() == 1 { "" } else { "s" }), String::new()),
             Rewrite::Rebase { name, .. } => ("Rebasing", format!("Rebased {branch} onto {name}"), format!("{branch} is already up to date with {name}")),
         };
+        let again = rewrite.clone();
+        let retry: crate::failures::Retry = std::rc::Rc::new(move |this: &mut Self, cx: &mut Context<Self>| this.request_rewrite(again.clone(), false, cx));
         self.begin_rewrite();
         self.run(
             label.into(),
@@ -617,7 +619,7 @@ impl MainWindow {
                 result
             }) {
                 Ok(OperationResult::AlreadyUpToDate) if up_to_date.is_empty() => {}
-                Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+                Err(error) => this.fail(&error, Some(retry)),
                 result => this.finish_without_cx(result, done, up_to_date),
             },
         );

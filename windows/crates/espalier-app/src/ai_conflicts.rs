@@ -20,7 +20,7 @@ use espalier_github::Api;
 use espalier_theme::{metrics, text_style};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseButton, Pixels, Point, SharedString, Stateful};
 
-use crate::branches::{Notice, Sheet};
+use crate::branches::Sheet;
 use crate::changes::{checkbox, Check};
 use crate::conflicts::FileConflict;
 use crate::diff_view::{DiffPane, DiffPlace};
@@ -434,7 +434,7 @@ impl MainWindow {
             if !changes.is_empty() {
                 self.run("Resolving".into(), cx, move |rt, path, opts| apply_resolutions(rt, path, &changes, opts), |this, result| {
                     if let Err(error) = result {
-                        this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
+                        this.fail(&error, None);
                     }
                 });
             }

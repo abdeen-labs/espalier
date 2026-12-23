@@ -142,6 +142,12 @@ impl MainWindow {
         }
     }
 
+    /// The pull request's newest commit, once its changes are read.
+    pub(crate) fn shown_pull_head(&self) -> Option<String> {
+        let Some(Ok(Some(changes))) = &self.pull.changes else { return None };
+        Some(changes.head.clone()).filter(|head| head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit()))
+    }
+
     fn select_pull_file(&mut self, ix: usize) {
         let Some(Ok(Some(changes))) = &self.pull.changes else { return };
         let Some(file) = changes.files.files.get(ix) else { return };
@@ -734,6 +740,7 @@ impl MainWindow {
         let file = &files.files[ix];
         let (name, dir) = split_path(&file.path);
         let selected = self.pull.selected == Some(ix);
+        let (path, opened) = (file.path.clone(), file.path.clone());
         let row = div()
             .id(("pull-file", ix))
             .h(px(crate::changes::row_height(&t)))
@@ -744,10 +751,21 @@ impl MainWindow {
             .rounded(px(d.radii.row))
             .when(selected, |r| r.bg(t.col(d.selection)))
             .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    return this.open_committed_file(&opened);
+                }
                 this.select_pull_file(ix);
                 cx.notify();
             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.select_pull_file(ix);
+                    let entries = this.file_menu_in(DiffPlace::PullRequest, &path);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
             .child(self.status_tile(file.kind, TILE_SIZE))
             .child(sans(div().flex_shrink_0().max_w(px(260.)).truncate(), &t, 13., crate::changes::row_name_weight(&t)).child(name.to_string()))
             .child(sans(div().flex_1().min_w_0().truncate(), &t, 12., 400).text_color(t.col(d.text3)).child(dir.to_string()))

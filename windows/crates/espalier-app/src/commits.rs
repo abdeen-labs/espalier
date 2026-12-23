@@ -164,7 +164,7 @@ impl MainWindow {
                 self.place = crate::views::Place::Changes;
                 self.notice = None;
             }
-            Err(error) => self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
     }
 

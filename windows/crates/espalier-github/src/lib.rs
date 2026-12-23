@@ -33,9 +33,10 @@ pub use cloneable::{group_by_owner, resolve_clone, CloneInfo, Named, OwnerGroup}
 pub use create_pull_request::{BypassReason, NewPullRequest};
 pub use create_repository::NewRepository;
 pub use endpoints::{
+    application_settings_url, diff_fragment,
     enterprise_api_url, html_url, is_dot_com, is_dot_com_address, is_ghe, is_github_host, validate_address, AddressError, DOT_COM_API,
 };
-pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
+pub use http::{through_proxy, ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
 pub use issues::{Issue, OpenIssues};
 pub use notifications::{Notification, PullRequestEvent, Verdict, Watcher};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};

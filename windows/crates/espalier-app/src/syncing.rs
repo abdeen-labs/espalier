@@ -3,6 +3,7 @@
 // takes along, stopping one that hangs, and the background fetch's failure.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use espalier_git::{describe_error, pull, push_all, split_upstream, ExecOptions, GitError, GitRuntime, PushRequest, Pushed, Stop, SyncAction};
@@ -215,7 +216,7 @@ impl MainWindow {
         let Some(remote) = remotes.first().cloned() else { return };
         self.run_sync_job(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| match result {
             Ok(()) => this.syncing.failure = None,
-            Err(error) => this.notice = Some(Notice::error(describe_error(&error))),
+            Err(error) => this.fail(&error, Some(Rc::new(Self::fetch_now))),
         });
     }
 
@@ -263,10 +264,10 @@ impl MainWindow {
         }
     }
 
-    fn push_failed(&mut self, error: GitError) {
+    fn push_failed(&mut self, error: GitError, retry: crate::failures::Retry) {
         self.github.creates_after_push = false;
         if !self.offer_bypass(&error) && !self.offer_fork(&error) {
-            self.notice = Some(Notice::error(describe_error(&error)));
+            self.fail(&error, Some(retry));
         }
     }
 
@@ -279,7 +280,7 @@ impl MainWindow {
         match self.push_request() {
             Some(request) => self.push_with(request, cx, |this, result| {
                 if let Err(error) = result {
-                    this.push_failed(error);
+                    this.push_failed(error, Rc::new(Self::push_commits));
                 }
             }),
             None => self.notice = Some(Notice::error("The commit wasn't pushed: this repository has no remote.".into())),
@@ -298,7 +299,7 @@ impl MainWindow {
                 self.run_sync_job(format!("Pulling {}", request.remote), cx, move |rt, path, opts| pull(rt, path, &request.remote, opts), |this, result| {
                     if let Err(error) = result {
                         this.github.creates_after_push = false;
-                        this.notice = Some(Notice::error(describe_error(&error)));
+                        this.fail(&error, Some(Rc::new(Self::run_sync)));
                     }
                 });
             }
@@ -328,14 +329,14 @@ impl MainWindow {
                 }
                 this.store.save();
             }
-            Err(error) => this.push_failed(error),
+            Err(error) => this.push_failed(error, Rc::new(Self::force_push_now)),
         });
     }
 
     pub(crate) fn toggle_push_destination(&mut self, name: String, is_on: bool, cx: &mut Context<Self>) {
         self.run(format!("Changing {name}"), cx, move |rt, path, opts| espalier_git::set_push_destination(rt, path, &name, is_on, opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice::error(describe_error(&error)));
+                this.fail(&error, None);
             }
         });
     }

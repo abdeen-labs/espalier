@@ -133,6 +133,8 @@ pub struct SettingsWindow {
     /// The email fields where Other was chosen, whatever is typed.
     pub(crate) other_emails: std::collections::HashSet<gpui::EntityId>,
     /// Why the last account couldn't be signed out.
+    /// Has the keys while no field does.
+    keys: gpui::FocusHandle,
     account_problem: Option<String>,
 }
 
@@ -214,7 +216,9 @@ impl SettingsWindow {
             identities: Default::default(),
             other_emails: Default::default(),
             account_problem: None,
+            keys: cx.focus_handle(),
         };
+        window.focus(&this.keys, cx);
         this.load_git(cx);
         this
     }
@@ -935,6 +939,34 @@ impl SettingsWindow {
         div().py(px(ROW_PADDING)).child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(text.to_string()))
     }
 
+    /// A row's ellipsis button, with its menu (RowActionsMenu.swift).
+    fn row_actions(&self, t: &Theme, id: SharedString, titles: Vec<String>, act: Choose, cx: &mut Context<Self>) -> Stateful<Div> {
+        let d = &t.definition;
+        div()
+            .id(id)
+            .size(px(26.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .hover(|s| s.bg(t.col(d.hover)))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), headings: Vec::new(), chosen: None, width: 160., choose: act.clone() });
+                cx.notify();
+            }))
+            .child(icon(Icon::Ellipsis, 15., t.col(d.text2)))
+    }
+
+    /// The same menu from a right click on the row.
+    fn open_row_actions(titles: Vec<String>, act: Choose, cx: &mut Context<Self>) -> Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut gpui::App)> {
+        Box::new(cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+            this.popup = Some(PopUp { position: event.position, titles: titles.clone(), headings: Vec::new(), chosen: None, width: 160., choose: act.clone() });
+            cx.notify();
+        }))
+    }
+
     fn ai_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let d = &t.definition;
         let p = self.preferences(cx);
@@ -985,21 +1017,8 @@ impl SettingsWindow {
                     cx,
                 );
             });
-            let more = div()
-                .id(SharedString::from(format!("provider-{}", provider.id)))
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .cursor_pointer()
-                .hover(|s| s.bg(t.col(d.hover)))
-                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    let titles = vec!["Edit…".to_string(), "Remove…".to_string()];
-                    this.popup = Some(PopUp { position: event.position(), titles, headings: Vec::new(), chosen: None, width: 140., choose: act.clone() });
-                    cx.notify();
-                }))
-                .child(icon(Icon::Ellipsis, 15., t.col(d.text2)));
+            let id = SharedString::from(format!("provider-{}", provider.id));
+            let more = self.row_actions(t, id.clone(), vec!["Edit…".into(), "Remove…".into()], act.clone(), cx);
             let badge = espalier_ai::is_local_address(&provider.base_url)
                 .then(|| sans(div(), t, 11., 500).px(px(7.)).py(px(1.)).rounded_full().bg(t.col(d.field)).text_color(t.col(d.text2)).child("Local"));
             rows.push(
@@ -1016,7 +1035,8 @@ impl SettingsWindow {
                             .child(div().flex().items_center().gap(px(8.)).child(sans(div(), t, text_style::BODY, 500).truncate().child(provider.name.clone())).children(badge))
                             .child(sans(div(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(detail)),
                     )
-                    .child(more),
+                    .child(more)
+                    .on_mouse_down(gpui::MouseButton::Right, Self::open_row_actions(vec!["Edit…".into(), "Remove…".into()], act, cx)),
             );
         }
         let add = self.button(t, "add-provider", "Add Provider…").on_click(cx.listener(|this, _, _, cx| this.in_main_window(|main, cx| main.open_provider_sheet(None, cx), cx)));
@@ -1449,20 +1469,25 @@ impl SettingsWindow {
                 .min_w_0()
                 .child(sans(div().truncate(), t, text_style::BODY, 500).child(self.main.read(cx).folder_name(folder)))
                 .child(sans(div().truncate(), t, 12., 400).pt(px(2.)).text_color(t.col(d.text3)).child(crate::work::short_path(folder)));
-            let (shown, stopped) = (folder.clone(), folder.clone());
+            let shown = folder.clone();
+            let act: Choose = Rc::new(move |ix, this, cx| {
+                if ix == 0 {
+                    return cx.reveal_path(&shown);
+                }
+                this.main.update(cx, |main, cx| main.stop_watching(&shown, cx));
+                cx.notify();
+            });
+            let titles = || vec!["Show in Explorer".to_string(), "Stop Watching".to_string()];
             folders.push(
                 div()
                     .min_h(px(ROW_HEIGHT))
                     .py(px(ROW_PADDING))
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(ROW_SPACING))
                     .child(text)
-                    .child(self.button(t, ("show-folder", ix), "Show in Explorer").on_click(move |_, _, cx| cx.reveal_path(&shown)))
-                    .child(self.button(t, ("stop-watching", ix), "Stop Watching").on_click(cx.listener(move |this, _, _, cx| {
-                        this.main.update(cx, |main, cx| main.stop_watching(&stopped, cx));
-                        cx.notify();
-                    }))),
+                    .child(self.row_actions(t, SharedString::from(format!("folder-{ix}")), titles(), act.clone(), cx))
+                    .on_mouse_down(gpui::MouseButton::Right, Self::open_row_actions(titles(), act, cx)),
             );
         }
         let main = self.main.read(cx);
@@ -1762,6 +1787,14 @@ impl Render for SettingsWindow {
         sans(div(), &t, text_style::BODY, 500)
             .size_full()
             .relative()
+            .track_focus(&self.keys)
+            .on_action(cx.listener(|this, _: &crate::commands::CloseFront, _, cx| {
+                if this.popup.take().is_some() {
+                    cx.notify();
+                } else {
+                    cx.propagate();
+                }
+            }))
             .flex()
             .text_color(t.col(d.text))
             .bg(t.col(if is_cards { d.backdrop } else { d.background }))

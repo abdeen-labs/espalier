@@ -11,7 +11,7 @@ use crate::endpoints::{enterprise_api_url, html_url, is_dot_com_address, validat
 use crate::http::{absolute, Method, Request, Transport, TransportError};
 use crate::remotes::encode_component;
 
-const DOT_COM_CLIENT_ID: &str = "Ov23liPybuNotM82b8a0";
+pub(crate) const DOT_COM_CLIENT_ID: &str = "Ov23liPybuNotM82b8a0";
 const SCOPES: &str = "repo user workflow";
 const DEFAULT_INTERVAL: u64 = 5;
 const SLOW_DOWN_INCREMENT: u64 = 5;

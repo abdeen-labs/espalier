@@ -51,7 +51,7 @@ static SECRETS: LazyLock<Regex> = LazyLock::new(|| {
 static LOCATIONS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"- commit: (?<sha>[a-f0-9]{40})\s+path: (?<path>.*?):(?<line>\d+)").unwrap());
 
 /// The lines the remote printed.
-fn remote_message(stderr: &str) -> String {
+pub(crate) fn remote_message(stderr: &str) -> String {
     stderr.lines().filter_map(|line| line.strip_prefix("remote: ")).collect::<Vec<_>>().join("\n") + "\n"
 }
 

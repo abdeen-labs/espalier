@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use espalier_git::{
-    abort_merge, abort_rebase, commit_merge, conflicted_files, continue_rebase, create_commit, get_status, get_working_directory_diff, git_dir,
+    abort_merge, abort_rebase, clear_leftover_rebase, commit_merge, leftover_rebase, conflicted_files, continue_rebase, create_commit, get_status, get_working_directory_diff, git_dir,
     in_progress, mark_resolved, merge, rebase, resolve_block_in_file, resolve_with_side, undo_resolution, BlockChoice, ExecOptions, FileDiff, FileToCommit, GitRuntime,
     InProgress, OperationResult, Side, WorkingDirectoryFile,
 };
@@ -341,6 +341,39 @@ fn aborting_a_rebase_puts_the_branch_back() {
     assert!(repo.progress().is_none());
     assert_eq!(repo.git(&["rev-parse", "HEAD"]), head);
     assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "feature");
+}
+
+#[test]
+fn clearing_a_leftover_rebase_keeps_the_branch_and_the_changes() {
+    let repo = conflicting();
+    let dir = git_dir(&repo.rt, repo.path(), &repo.opts).unwrap();
+    let onto = "refs/heads/feature";
+    rebase(&repo.rt, repo.path(), onto, &repo.opts).unwrap();
+    // One that can go on is never cleared.
+    assert_eq!(leftover_rebase(&dir), None);
+    assert!(clear_leftover_rebase(&repo.rt, repo.path(), &repo.opts).is_err());
+    assert!(in_progress(&dir).is_some());
+    abort_rebase(&repo.rt, repo.path(), &repo.opts).unwrap();
+
+    let tip = repo.git(&["rev-parse", "HEAD"]);
+    repo.write("kept.txt", b"kept\n");
+    fs::create_dir(dir.join("rebase-merge")).unwrap();
+    fs::write(dir.join("rebase-merge").join("head-name"), "refs/heads/main\n").unwrap();
+    assert_eq!(in_progress(&dir), None);
+    assert_eq!(leftover_rebase(&dir).map(|l| l.has_autostash), Some(false));
+    assert!(rebase(&repo.rt, repo.path(), onto, &repo.opts).is_err());
+    clear_leftover_rebase(&repo.rt, repo.path(), &repo.opts).unwrap();
+    assert_eq!(leftover_rebase(&dir), None);
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]), tip);
+    assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "main");
+    assert_eq!(repo.read("kept.txt"), b"kept\n");
+    assert_eq!(rebase(&repo.rt, repo.path(), onto, &repo.opts).unwrap(), OperationResult::Conflicts);
+
+    // `git am` stopped on a patch isn't a rebase to clear.
+    abort_rebase(&repo.rt, repo.path(), &repo.opts).unwrap();
+    fs::create_dir(dir.join("rebase-apply")).unwrap();
+    fs::write(dir.join("rebase-apply").join("applying"), "").unwrap();
+    assert_eq!(leftover_rebase(&dir), None);
 }
 
 #[test]

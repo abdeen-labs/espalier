@@ -11,7 +11,7 @@ use espalier_git::{delete_branch, delete_remote_branch, mergeability, rename_bra
 use espalier_theme::{metrics, text_style, TrackPalette};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Window};
 
-use crate::branches::{describe_branch_error, Notice, Sheet};
+use crate::branches::{Notice, Sheet};
 use crate::discarding::Confirmed;
 use crate::icons::{icon, Icon};
 use crate::menu::{MenuAction, MenuEntry};
@@ -205,7 +205,7 @@ impl MainWindow {
             }
             Err(error) => {
                 self.branch.view = BranchView::History;
-                self.notice = Some(Notice::error(describe_branch_error(&error)));
+                self.fail(&error, None);
             }
         }
     }
@@ -582,7 +582,7 @@ impl MainWindow {
                     }
                 }
             }
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 
@@ -659,7 +659,7 @@ impl MainWindow {
         match result {
             Ok(()) if self.place == place => self.place = Place::History,
             Ok(()) => {}
-            Err(error) => self.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
     }
 

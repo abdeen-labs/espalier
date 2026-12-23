@@ -279,7 +279,7 @@ struct RunCommand(usize, usize);
 
 #[derive(Clone, PartialEq, gpui::Action)]
 #[action(namespace = espalier, no_json)]
-struct CloseFront;
+pub(crate) struct CloseFront;
 
 /// Presses the default button of the sheet in front.
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -434,6 +434,7 @@ impl MainWindow {
         // first: of the bindings that apply, the last one wins.
         crate::text_field::bind_keys(cx);
         crate::diff_select::bind_keys(cx);
+        crate::row_menus::bind_keys(cx);
         let (this, handle) = (cx.entity().downgrade(), window.window_handle());
         // Escape closes what's in front in this window.
         let main = this.clone();

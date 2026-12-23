@@ -204,6 +204,10 @@ impl MainWindow {
             move |rt, path, opts| merge(rt, path, &target, squash, opts),
             move |this, result| {
                 let conflicted = matches!(result, Ok(OperationResult::Conflicts));
+                if let Err(error) = &result {
+                    let again = branch.clone();
+                    return this.fail(error, Some(Rc::new(move |this: &mut Self, cx: &mut Context<Self>| this.request_merge(again.clone(), squash, cx))));
+                }
                 this.finish_without_cx(
                     result,
                     if squash { format!("Merged {branch} into {current}") } else { format!("Merged {branch} into {current}") },
@@ -233,7 +237,7 @@ impl MainWindow {
                 self.place = Place::Changes;
                 self.notice = None;
             }
-            Err(error) => self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
     }
 
@@ -274,7 +278,7 @@ impl MainWindow {
             },
             move |this, result| {
                 if let Err(error) = result {
-                    this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
+                    this.fail(&error, None);
                 }
                 this.conflicts.seen.clear();
                 this.pending_message = Some(String::new());
@@ -342,7 +346,7 @@ impl MainWindow {
                             this.conflicts.seen.clear();
                             this.pending_message = Some(String::new());
                         }
-                        Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+                        Err(error) => this.fail(&error, None),
                     },
                 );
             }
@@ -391,7 +395,7 @@ impl MainWindow {
 
     fn report<T>(&mut self, result: Result<T, espalier_git::GitError>) {
         if let Err(error) = result {
-            self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
+            self.fail(&error, None);
         }
     }
 
@@ -402,6 +406,13 @@ impl MainWindow {
 
     /// The menu of a conflicted file: its sides, Mark as Resolved, Undo,
     /// and where to open it.
+    /// A conflicted file's menu; None for one without conflicts.
+    pub(crate) fn conflict_entries(&self, path: &str) -> Option<Vec<MenuEntry>> {
+        let files = self.changed_files();
+        let file = files.iter().find(|f| f.path == path)?;
+        self.file_conflict(file).is_some().then(|| self.conflict_menu(file))
+    }
+
     pub(crate) fn conflict_menu(&self, file: &WorkingDirectoryFile) -> Vec<MenuEntry> {
         let names = self.side_names();
         let full = self.path.join(file.path.replace('/', "\\"));

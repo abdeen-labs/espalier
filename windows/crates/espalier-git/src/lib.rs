@@ -17,6 +17,7 @@ pub mod discard;
 pub mod hooks;
 mod identities;
 mod lfs;
+mod failures;
 mod forks;
 mod log;
 pub mod merging;
@@ -34,6 +35,8 @@ mod stashing;
 mod work;
 pub mod status;
 pub mod sync;
+mod commit_graph;
+mod proxy;
 mod push_protection;
 mod pushing;
 mod pruning;
@@ -41,7 +44,8 @@ mod stopping;
 pub mod working;
 mod worktrees;
 
-pub use describe::describe_error;
+pub use describe::{describe_error, raw_output};
+pub use failures::{failure, signing_failure, Failure};
 pub use expansion::{split_lines, Direction, Expandable, Expanded, Expansion, EXPANSION_STEP};
 pub use credentials::{Answer, Ask, Keeper, Login};
 pub use hooks::{HookRun, HookState};
@@ -56,6 +60,8 @@ pub use config::{config_lock_file, global_config_path, global_settings, is_valid
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_changed_files_between, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, get_commits_with_file_counts, Commit, CommitIdentity};
+pub use commit_graph::write_commit_graph_if_missing;
+pub use merging::{clear_leftover_rebase, leftover_rebase, LeftoverRebase};
 pub use merging::{
     abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, in_progress, is_conflicted,
     is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase, resolve_block, resolve_block_in_file, resolve_with_side,

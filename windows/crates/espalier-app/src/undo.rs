@@ -12,7 +12,7 @@ use espalier_git::{
 };
 use gpui::{div, AnimationExt, prelude::*, px, AnyElement, Context, Pixels, Point, SharedString, Stateful, Window};
 
-use crate::branches::{describe_branch_error, Notice, Question, Sheet, Tone};
+use crate::branches::{Notice, Question, Sheet, Tone};
 use crate::commits::CommitDrag;
 use crate::discarding::Confirmed;
 use crate::formatting::count;
@@ -115,7 +115,7 @@ impl MainWindow {
                     this.undo.candidate = None;
                     this.notice = message.map(Notice::done);
                 }
-                Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+                Err(error) => this.fail(&error, None),
             },
         );
     }
@@ -230,7 +230,7 @@ impl MainWindow {
         let lip = (!is_frost).then(|| div().absolute().left_0().right_0().top(px(LIP)).bottom(px(-LIP)).rounded_full().bg(t.col(d.line2)));
         let shown = div().relative().children(lip).child(card).with_animation(
             SharedString::from(format!("toast-{}", notice.message)),
-            gpui::Animation::new(Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+            crate::style::entrance(),
             |el, delta| el.opacity(delta).mt(px(12. * (1. - delta))),
         );
         Some(div().absolute().left(px(left)).right_0().bottom(px(TOAST_BOTTOM + LIP)).flex().justify_center().child(shown).into_any_element())
@@ -317,21 +317,16 @@ impl MainWindow {
                 self.note_undoable(Some(done), &message);
                 self.finish_without_cx(Ok(result), message, String::new());
             }
-            Err(error) => self.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
     }
 
     /// Asks whether to stash the uncommitted changes `verb` can't run with.
     /// On a detached HEAD there's no branch to stash them on.
     pub(crate) fn ask_to_stash(&mut self, verb: &str, listed: &[String], action: Confirmed, cx: &mut Context<Self>) {
-        const MAXIMUM_ITEMS: usize = 10;
         let mut message = format!("Can't {verb} while your branch has uncommitted changes.");
         if !listed.is_empty() {
-            let mut lines: Vec<String> = listed.iter().take(MAXIMUM_ITEMS).map(|f| format!("• {f}")).collect();
-            if listed.len() > MAXIMUM_ITEMS {
-                lines.push(format!("and {} more", count(listed.len() - MAXIMUM_ITEMS)));
-            }
-            message.push_str(&format!(" These files would be overwritten:\n\n{}", lines.join("\n")));
+            message.push_str(&format!(" These files would be overwritten:\n\n{}", crate::failures::listed_files(listed)));
         }
         if self.snapshot.as_ref().is_ok_and(|s| s.status.current_branch.is_none()) {
             self.notice = Some(Notice::error(message));

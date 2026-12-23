@@ -797,7 +797,7 @@ impl MainWindow {
                         this.unqueue_tags(&listed, &tags);
                         this.tell_pushed(&target.branch, &target.remote, pushed);
                     }
-                    Err(error) => this.notice = Some(Notice::error(espalier_git::describe_error(&error))),
+                    Err(error) => this.fail(&error, None),
                 }
                 this.after_step(&key, cx);
             })
@@ -821,7 +821,7 @@ impl MainWindow {
                 this.work.running.remove(&key);
                 match plan {
                     Ok(plan) => this.ask_clean_up(request, &plan, cx),
-                    Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+                    Err(error) => this.fail(&error, None),
                 }
                 cx.notify();
             })
@@ -897,7 +897,7 @@ impl MainWindow {
                     Ok(CleanUpOutcome::CheckedOut(_)) => {}
                     // What it would do changed since it was asked about.
                     Ok(CleanUpOutcome::AskAgain(plan)) => this.ask_clean_up(request, &plan, cx),
-                    Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
+                    Err(error) => this.fail(&error, None),
                 }
                 this.after_step(&key, cx);
             })

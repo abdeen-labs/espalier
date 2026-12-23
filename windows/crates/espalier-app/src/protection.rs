@@ -383,7 +383,7 @@ impl MainWindow {
             move |rt, _, opts| espalier_git::update_upstream_remote(rt, &repository, &url, opts),
             |this, result| {
                 if let Err(error) = result {
-                    this.notice = Some(Notice::error(describe_error(&error)));
+                    this.fail(&error, None);
                 }
             },
         );
@@ -806,7 +806,7 @@ impl MainWindow {
         } else if let Some(runtime) = &self.runtime {
             match espalier_git::set_global_value(runtime, &self.path, "user.email", email, &ExecOptions::default()) {
                 Ok(()) => self.refresh(cx),
-                Err(error) => self.notice = Some(Notice::error(describe_error(&error))),
+                Err(error) => self.fail(&error, None),
             }
         }
         cx.notify();

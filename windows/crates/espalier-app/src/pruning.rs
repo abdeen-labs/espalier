@@ -7,7 +7,6 @@ use std::time::Duration;
 use espalier_git::{branches_to_prune, prune_branch, restore_branch, ExecOptions, PrunedBranch};
 use gpui::{Context, Task};
 
-use crate::branches::{describe_branch_error, Notice};
 use crate::formatting::now;
 use crate::menu::{MenuAction, MenuEntry};
 use crate::store::same_path;
@@ -103,7 +102,7 @@ impl MainWindow {
                 let path = this.path.clone();
                 this.pruned.retain(|p| p.branch != restored || !same_path(&p.repository, &path));
             }
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 }

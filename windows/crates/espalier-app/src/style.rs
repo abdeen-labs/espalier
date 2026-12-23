@@ -83,3 +83,18 @@ pub fn card_shadow(theme: &Theme) -> Vec<BoxShadow> {
         },
     ]
 }
+
+/// Whether Windows' "Animation effects" setting is off.
+pub fn reduces_motion() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS};
+    let mut animates = windows::core::BOOL(1);
+    // SAFETY: this setting is read into a BOOL, which outlives the call.
+    let read = unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut animates).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) };
+    read.is_ok() && !animates.as_bool()
+}
+
+/// How a sheet, an alert or a toast comes in; at once with reduced motion.
+pub fn entrance() -> gpui::Animation {
+    let lasts = std::time::Duration::from_millis(if reduces_motion() { 1 } else { 220 });
+    gpui::Animation::new(lasts).with_easing(gpui::ease_out_quint())
+}

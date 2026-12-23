@@ -355,6 +355,12 @@ impl MainWindow {
         }
         for (ix, model) in sheet.models.iter().enumerate() {
             let detail = model.reasoning_effort.map_or(model.id.clone(), |e| format!("{} · Reasoning: {}", model.id, e.title()));
+            let entries = move || {
+                vec![
+                    MenuEntry::item("Edit…", MenuAction::Provider(ProviderChoice::EditModel(ix))),
+                    MenuEntry::item("Remove", MenuAction::Provider(ProviderChoice::RemoveModel(ix))),
+                ]
+            };
             let more = div()
                 .id(("model-actions", ix))
                 .size(px(24.))
@@ -365,13 +371,7 @@ impl MainWindow {
                 .rounded_full()
                 .cursor_pointer()
                 .hover(|s| s.bg(t.col(d.hover)))
-                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    let entries = vec![
-                        MenuEntry::item("Edit…", MenuAction::Provider(ProviderChoice::EditModel(ix))),
-                        MenuEntry::item("Remove", MenuAction::Provider(ProviderChoice::RemoveModel(ix))),
-                    ];
-                    this.open_menu(event.position(), entries, cx);
-                }))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), entries(), cx)))
                 .child(icon(Icon::Ellipsis, 14., t.col(d.text2)));
             models = models.child(line()).child(
                 div()
@@ -382,7 +382,11 @@ impl MainWindow {
                     .items_center()
                     .gap(px(16.))
                     .child(div().flex_1().min_w_0().child(sans(div(), &t, text_style::BODY, 500).truncate().child(model.name.clone())).child(note(&detail).truncate()))
-                    .child(more),
+                    .child(more)
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| this.open_menu(event.position, entries(), cx)),
+                    ),
             );
         }
         let content = div()

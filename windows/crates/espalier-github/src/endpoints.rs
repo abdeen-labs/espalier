@@ -45,6 +45,20 @@ pub(crate) fn graphql_url(endpoint: &str) -> String {
     format!("{}/graphql", endpoint.strip_suffix("/v3").unwrap_or(endpoint))
 }
 
+/// The part of a commit's page that shows a file's diff.
+pub fn diff_fragment(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(path.as_bytes()).iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("diff-{hash}")
+}
+
+/// The account's page for Espalier in its GitHub settings, where an
+/// organization's access is asked for.
+pub fn application_settings_url(account: &crate::Account) -> String {
+    let client = account.client_id.as_deref().unwrap_or(crate::oauth::DOT_COM_CLIENT_ID);
+    format!("{}/settings/connections/applications/{client}", html_url(&account.endpoint))
+}
+
 /// The address of an endpoint's pages, with no slash at the end.
 pub fn html_url(endpoint: &str) -> String {
     if is_dot_com(endpoint) {

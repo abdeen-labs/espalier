@@ -374,3 +374,16 @@ fn tells_where_branches_are_pushed_and_which_are_gone() {
     let found: Vec<_> = found.iter().map(|u| (u.branch.as_str(), u.remote.as_str(), u.remote_branch.as_str(), u.is_gone)).collect();
     assert_eq!(found, [("mine", "origin", "tides", false), ("old", "origin", "tides-old", true)]);
 }
+
+#[test]
+fn a_commit_graph_is_written_once_for_a_repository_and_its_worktrees() {
+    let env = Env::new();
+    let merged = Merged::new(&env, "feature-tree");
+    let (repo, write) = (&merged.repo, |path: &Path| espalier_git::write_commit_graph_if_missing(&env.rt, path, &env.opts).unwrap());
+    let refs = repo.git(&["for-each-ref"]);
+    assert!(write(&merged.feature));
+    assert!(repo.path().join(".git/objects/info/commit-graphs/commit-graph-chain").exists());
+    assert!(!write(repo.path()));
+    assert_eq!(repo.git(&["for-each-ref"]), refs);
+    repo.git(&["commit-graph", "verify"]);
+}

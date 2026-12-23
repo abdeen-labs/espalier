@@ -370,6 +370,7 @@ impl MainWindow {
                     .map(|ix| {
                         let file = &changeset.files[ix];
                         let (name, _) = split_path(&file.path);
+                        let (path, opened) = (file.path.clone(), file.path.clone());
                         let mut row = div()
                             .id(("file", ix))
                             .h(px(if t.definition.is_frost() { 30. } else { FILE_ROW_HEIGHT }))
@@ -379,10 +380,21 @@ impl MainWindow {
                             .items_center()
                             .gap(px(8.))
                             .rounded(px(t.definition.radii.row))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if event.click_count() == 2 {
+                    return this.open_committed_file(&opened);
+                }
                                 this.select_file(ix);
                                 cx.notify();
                             }))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    this.select_file(ix);
+                    let entries = this.file_menu_in(DiffPlace::History, &path);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
                             .child(this.status_tile(file.kind, TILE_SIZE))
                             .child(sans(div().flex_1().min_w_0().truncate(), &t, 13.0, 500).child(name.to_string()))
                             .child(this.line_counts(file.added, file.deleted));

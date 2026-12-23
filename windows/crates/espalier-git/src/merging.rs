@@ -55,11 +55,43 @@ fn short_ref(name: String) -> String {
     name.strip_prefix("refs/heads/").map(String::from).unwrap_or(name)
 }
 
+/// Whether a rebase's folder has what going on with it or aborting it needs.
+/// `rebase-apply` is `git am`'s too; a rebase marks its own.
+fn is_whole_rebase(dir: &Path) -> bool {
+    let is_rebase = !dir.ends_with("rebase-apply") || dir.join("rebasing").exists();
+    is_rebase && ["orig-head", "head-name", "onto"].iter().all(|name| read_trimmed(&dir.join(name)).is_some())
+}
+
+/// A rebase's state that git keeps but can neither continue nor abort,
+/// because files of it are missing. Git won't start another over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftoverRebase {
+    /// It set changes aside, which clearing it keeps in the stash list.
+    pub has_autostash: bool,
+}
+
+pub fn leftover_rebase(git_dir: &Path) -> Option<LeftoverRebase> {
+    let folders: Vec<PathBuf> = ["rebase-merge", "rebase-apply"].map(|n| git_dir.join(n)).into_iter().filter(|d| d.is_dir()).collect();
+    if folders.is_empty() || git_dir.join("rebase-apply").join("applying").exists() || folders.iter().any(|d| is_whole_rebase(d)) {
+        return None;
+    }
+    Some(LeftoverRebase { has_autostash: folders.iter().any(|d| d.join("autostash").exists()) })
+}
+
+/// Clears a leftover rebase, leaving the branch and the changes as they are.
+/// Refuses when the rebase can go on after all.
+pub fn clear_leftover_rebase(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
+    if leftover_rebase(&git_dir(runtime, path, base)?).is_none() {
+        return Err(GitError::Parse("A rebase is already in progress. Finish or abort it first.".into()));
+    }
+    runtime.git(&["rebase", "--quit"], path, "quitRebase", base).map(|_| ())
+}
+
 /// The operation in progress, if any.
 pub fn in_progress(git_dir: &Path) -> Option<InProgress> {
     for folder in ["rebase-merge", "rebase-apply"] {
         let dir = git_dir.join(folder);
-        if dir.is_dir() {
+        if dir.is_dir() && is_whole_rebase(&dir) {
             let onto_sha = read_trimmed(&dir.join("onto"));
             let onto = read_trimmed(&dir.join("onto_name")).or(onto_sha.map(|s| s.chars().take(7).collect()));
             let branch = read_trimmed(&dir.join("head-name")).map(short_ref);
@@ -486,6 +518,8 @@ mod tests {
         assert_eq!(in_progress(dir.path()), Some(InProgress::Merge { theirs: Some("feature/x".into()) }));
         std::fs::create_dir(dir.path().join("rebase-merge")).unwrap();
         std::fs::write(dir.path().join("rebase-merge").join("head-name"), "refs/heads/topic\n").unwrap();
+        std::fs::write(dir.path().join("rebase-merge").join("orig-head"), "abc\n").unwrap();
+        std::fs::write(dir.path().join("rebase-merge").join("onto"), "def\n").unwrap();
         std::fs::write(dir.path().join("rebase-merge").join("onto_name"), "main\n").unwrap();
         std::fs::write(dir.path().join("rebase-merge").join("msgnum"), "2\n").unwrap();
         std::fs::write(dir.path().join("rebase-merge").join("end"), "3\n").unwrap();

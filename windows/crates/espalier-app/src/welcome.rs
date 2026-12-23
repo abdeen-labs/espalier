@@ -154,7 +154,7 @@ impl MainWindow {
                     return cx.notify();
                 }
                 // Settings ▸ Git can try again: this never traps anyone.
-                self.notice = Some(Notice::error(espalier_git::describe_error(&error)));
+                self.fail(&error, None);
                 break;
             }
         }
@@ -229,7 +229,7 @@ impl MainWindow {
                 div().id("welcome").size_full().overflow_y_scroll().child(
                     div().w_full().min_h_full().p(px(MARGIN)).flex().flex_col().items_center().justify_center().child(card.with_animation(
                         step,
-                        gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
+                        crate::style::entrance(),
                         |card, shown| card.opacity(shown),
                     )),
                 ),

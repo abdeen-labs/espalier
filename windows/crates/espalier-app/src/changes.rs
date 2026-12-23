@@ -867,7 +867,9 @@ impl MainWindow {
                     }
                     Err(error) => {
                         this.rewrite = None;
-                        this.changes.error = (!this.take_hook_abort()).then(|| error.to_string());
+                        if !this.take_hook_abort() {
+                            this.fail(&error, None);
+                        }
                     }
                 }
                 cx.notify();
@@ -962,6 +964,17 @@ impl MainWindow {
             .child(sans(div().flex_1().min_w_0().truncate(), &t, title_size, title_weight).child(header_title(files.len(), total)))
             .child(self.filter_button(cx));
         header = header.child(title_row);
+        let header = header.id("changes-header").on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                use crate::menu::{MenuAction, MenuEntry};
+                if !this.changes.committing && !this.is_in_rebase() {
+                    let item = if this.changed_files().is_empty() { MenuEntry::disabled } else { MenuEntry::item };
+                    this.open_menu(event.position, vec![item("Discard All Changes…", MenuAction::DiscardAll), item("Stash All Changes", MenuAction::StashAll)], cx);
+                }
+            }),
+        );
+        let mut header = header;
         if !files.is_empty() {
             let color = if included > 0 { t.definition.palette.accent } else { t.definition.text3 };
             let label = included_label(included, files.len());
@@ -1078,7 +1091,6 @@ impl MainWindow {
         } else if let Some((added, deleted)) = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied() {
             row = row.child(self.row_count_pills(added, deleted));
         }
-        let conflict_entries = conflict.is_some().then(|| self.conflict_menu(file));
         row = if selected {
             row.bg(t.col(t.definition.selection))
         } else {
@@ -1086,6 +1098,9 @@ impl MainWindow {
         };
         let menu_path = file.path.clone();
         let row = row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() == 2 {
+                return this.open_committed_file(&select_path);
+            }
             let files = this.visible_files();
             if let Some(ix) = files.iter().position(|f| f.path == select_path) {
                 let rows = this.change_rows(&files).clicked(ix, crate::selecting::held(event.modifiers()));
@@ -1094,48 +1109,53 @@ impl MainWindow {
         })).on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                use crate::menu::{MenuAction, MenuEntry};
-                // The selection the clicked file is in, or that file.
-                let mut chosen = this.chosen_changes();
-                if !chosen.contains(&menu_path) {
-                    this.select_change(&menu_path, cx);
-                    chosen = vec![menu_path.clone()];
-                }
-                if this.changes.committing {
-                    return;
-                }
-                if chosen.len() > 1 && !this.is_in_rebase() {
-                    let entries = this.several_files_menu(chosen);
-                    this.open_menu(event.position, entries, cx);
-                    return;
-                }
-                let menu_path = chosen[0].clone();
-                let full = this.full_path(&menu_path);
-                if let Some(entries) = conflict_entries.clone() {
-                    this.open_menu(event.position, entries, cx);
-                    return;
-                }
-                let mut entries = Vec::new();
-                if this.can_discard(&chosen) {
-                    entries.push(MenuEntry::item(this.discard_title(1), MenuAction::DiscardFiles(chosen)));
-                    entries.push(MenuEntry::Separator);
-                }
-                entries.extend(this.ignore_entries(&menu_path));
-                entries.extend([
-                    MenuEntry::item("Copy File Path", MenuAction::Copy(full.display().to_string())),
-                    MenuEntry::item("Copy Relative File Path", MenuAction::Copy(menu_path.replace('/', "\\"))),
-                    MenuEntry::Separator,
-                ]);
-                entries.extend(this.opening_entries(full));
-                this.open_menu(event.position, entries, cx);
+                this.open_change_menu(&menu_path, event.position, cx);
             }),
         );
         div().w_full().px(px(row_inset(&t))).child(row).into_any_element()
     }
 
+    /// A changed file's menu, or the selection's when the file is in it.
+    pub(crate) fn open_change_menu(&mut self, path: &str, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        use crate::menu::{MenuAction, MenuEntry};
+        // The selection the clicked file is in, or that file.
+        let mut chosen = self.chosen_changes();
+        if !chosen.iter().any(|p| p == path) {
+            self.select_change(path, cx);
+            chosen = vec![path.to_string()];
+        }
+        if self.changes.committing {
+            return;
+        }
+        if chosen.len() > 1 && !self.is_in_rebase() {
+            let entries = self.several_files_menu(chosen);
+            self.open_menu(position, entries, cx);
+            return;
+        }
+        let menu_path = chosen[0].clone();
+        let full = self.full_path(&menu_path);
+        if let Some(entries) = self.conflict_entries(&menu_path) {
+            self.open_menu(position, entries, cx);
+            return;
+        }
+        let mut entries = Vec::new();
+        if self.can_discard(&chosen) {
+            entries.push(MenuEntry::item(self.discard_title(1), MenuAction::DiscardFiles(chosen)));
+            entries.push(MenuEntry::Separator);
+        }
+        entries.extend(self.ignore_entries(&menu_path));
+        entries.extend([
+            MenuEntry::item("Copy File Path", MenuAction::Copy(full.display().to_string())),
+            MenuEntry::item("Copy Relative File Path", MenuAction::Copy(menu_path.replace('/', "\\"))),
+            MenuEntry::Separator,
+        ]);
+        entries.extend(self.opening_entries(full));
+        self.open_menu(position, entries, cx);
+    }
+
     /// Show in Explorer, Open in the editor and Open with Default App,
     /// disabled for a deleted file.
-    fn opening_entries(&self, full: std::path::PathBuf) -> Vec<crate::menu::MenuEntry> {
+    pub(crate) fn opening_entries(&self, full: std::path::PathBuf) -> Vec<crate::menu::MenuEntry> {
         use crate::menu::{MenuAction, MenuEntry};
         let exists = full.exists();
         let item = |label: String, action| if exists { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };

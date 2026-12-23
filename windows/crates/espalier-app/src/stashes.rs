@@ -10,7 +10,7 @@ use espalier_git::{apply_stash, conflicted_restore, create_stash_entry, drop_sta
 use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div};
 
-use crate::branches::{describe_branch_error, Notice};
+use crate::branches::Notice;
 use crate::changes::{tinted_pill, ROW_PADDING};
 use crate::detail::{split_path, HEADER_PADDING, TILE_SIZE};
 use crate::discarding::Confirmed;
@@ -115,7 +115,7 @@ impl MainWindow {
         }
         self.run("Stashing changes".into(), cx, move |rt, path, opts| create_stash_entry(rt, path, &branch, opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice::error(describe_branch_error(&error)));
+                this.fail(&error, None);
             }
         });
     }
@@ -154,7 +154,7 @@ impl MainWindow {
                     this.place = Place::Changes;
                 }
             }
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 
@@ -213,7 +213,7 @@ impl MainWindow {
                     this.place = Place::Changes;
                 }
             }
-            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
+            Err(error) => this.fail(&error, None),
         });
     }
 

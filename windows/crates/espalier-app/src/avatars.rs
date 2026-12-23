@@ -94,7 +94,7 @@ impl MainWindow {
         let key = (user, (size * avatars.scale.get().max(1.)).ceil() as u32);
         match avatars.found.borrow().get(&key) {
             Some(Found::Picture(picture, since)) => {
-                let shown = (since.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.);
+                let shown = if crate::style::reduces_motion() { 1. } else { (since.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.) };
                 if shown < 1. {
                     avatars.is_fading.set(true);
                 }

@@ -176,6 +176,10 @@ impl GitRuntime {
             command.env("GCM_INTERACTIVE", "never");
         }
         command.envs(self.identities.environment(args, cwd, options)?);
+        // Reading a remote's address talks to no one.
+        if !args.contains(&"--get-url") {
+            command.envs(self.proxy_variable(args, cwd, options));
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

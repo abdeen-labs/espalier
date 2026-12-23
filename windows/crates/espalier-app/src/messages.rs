@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use espalier_git::{add_safe_directory, describe_error, repository_type, ExecOptions, RepositoryType, SyncAction};
+use espalier_git::{add_safe_directory, repository_type, ExecOptions, RepositoryType, SyncAction};
 use espalier_theme::{metrics, text_style, Dynamic};
 use gpui::{canvas, div, point, prelude::*, px, AnyElement, Context, Div, PathBuilder, PathPromptOptions, SharedString, Stateful};
 
@@ -247,7 +247,7 @@ impl MainWindow {
         let cwd = std::env::temp_dir();
         match add_safe_directory(runtime, &cwd, path, &ExecOptions::default()) {
             Ok(()) => self.check_repository_again(cx),
-            Err(error) => self.notice = Some(Notice::error(describe_error(&error))),
+            Err(error) => self.fail(&error, None),
         }
         cx.notify();
     }

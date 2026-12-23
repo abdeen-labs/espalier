@@ -90,8 +90,8 @@ impl Transport for HttpTransport {
             built = built.header(*name, value);
         }
         let sent = match request.method {
-            Method::Get => agent.run(built.body(()).map_err(|_| TransportError::Unreachable)?),
-            Method::Post => agent.run(built.body(request.body).map_err(|_| TransportError::Unreachable)?),
+            Method::Get => agent.run(through_proxy(agent, &request.url, built.body(()).map_err(|_| TransportError::Unreachable)?)),
+            Method::Post => agent.run(through_proxy(agent, &request.url, built.body(request.body).map_err(|_| TransportError::Unreachable)?)),
         };
         let mut response = sent.map_err(failure)?;
         let link = response.headers().get("link").and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -99,6 +99,14 @@ impl Transport for HttpTransport {
         let status = response.status().as_u16();
         let body = response.body_mut().with_config().limit(64 * 1024 * 1024).read_to_vec().map_err(failure)?;
         Ok(Response { status, link, rate_limit_wait, body })
+    }
+}
+
+/// `request` through the proxy Windows' settings name for its URL, if any.
+pub fn through_proxy<B: ureq::AsSendBody>(agent: &ureq::Agent, url: &str, request: ureq::http::Request<B>) -> ureq::http::Request<B> {
+    match espalier_proxy::proxy_for(url).and_then(|p| ureq::Proxy::new(&p).ok()) {
+        Some(proxy) => agent.configure_request(request).proxy(Some(proxy)).build(),
+        None => request,
     }
 }
 

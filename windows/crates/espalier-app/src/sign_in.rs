@@ -36,13 +36,15 @@ enum Step {
     Code(DeviceAuthorization),
     Expired,
     Failed(String),
-    Done(String),
+    /// The login and its avatar.
+    Done(String, String),
 }
 
 impl MainWindow {
     /// Opens the sheet: for GitHub.com, or an Enterprise server, whose
     /// address and client ID are filled in when signing in again.
     pub(crate) fn open_sign_in(&mut self, enterprise: bool, again: Option<&Account>, cx: &mut Context<Self>) {
+        self.retry_after_sign_in = None;
         let look = FieldLook::body(&self.theme);
         let field = |placeholder: &'static str, text: String, cx: &mut Context<Self>| {
             let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
@@ -89,7 +91,7 @@ impl MainWindow {
     pub(crate) fn confirm_sign_in(&mut self, cx: &mut Context<Self>) {
         let Some(Sheet::SignIn(sheet)) = &mut self.sheet else { return };
         match &mut sheet.step {
-            Step::Address { is_checking: true, .. } | Step::GettingCode | Step::Code(_) | Step::Done(_) => return,
+            Step::Address { is_checking: true, .. } | Step::GettingCode | Step::Code(_) | Step::Done(..) => return,
             Step::Address { error, is_checking } => {
                 let typed = sheet.address.read(cx).text().trim().to_string();
                 if typed.is_empty() {
@@ -200,7 +202,7 @@ impl MainWindow {
                 Ok(account) => account,
                 Err(error) => return fail(cx, format!("Couldn't load your account. {error}")),
             };
-            let login = account.login.clone();
+            let (login, avatar) = (account.login.clone(), account.avatar_url.clone());
             let added = this.update(cx, |this, cx| {
                 // A sheet closed meanwhile was a sign-in cancelled.
                 let offers = this.sign_in_sheet(id)?.offers_repositories;
@@ -211,7 +213,7 @@ impl MainWindow {
                     this.offer_repositories(&key);
                 }
                 if let (Ok(()), Some(sheet)) = (&result, this.sign_in_sheet(id)) {
-                    sheet.step = Step::Done(login);
+                    sheet.step = Step::Done(login, avatar);
                 }
                 Some(result)
             });
@@ -221,6 +223,9 @@ impl MainWindow {
                     let _ = this.update(cx, |this, cx| {
                         if this.sign_in_sheet(id).is_some() {
                             this.cancel_sheet(cx);
+                            if let Some(retry) = this.retry_after_sign_in.take() {
+                                retry(this, cx);
+                            }
                         }
                     });
                 }
@@ -276,13 +281,13 @@ impl MainWindow {
             Step::Code(authorization) => (self.code_step(authorization, cx), None, false),
             Step::Expired => (error("This code has expired."), Some("Get a New Code"), true),
             Step::Failed(message) => (error(message), Some("Try Again"), true),
-            Step::Done(login) => (
-                div().flex().items_center().gap(px(8.)).child(icon(Icon::StatusClean, 18., t.col(d.add))).child(sans(div(), &t, text_style::BODY, 600).child(format!("Signed in as @{login}"))),
+            Step::Done(login, avatar) => (
+                div().py(px(12.)).flex().items_center().justify_center().gap(px(12.)).child(self.github_avatar(login, avatar, 32.)).child(sans(div(), &t, text_style::HEADLINE, 600).child(format!("Signed in as @{login}"))),
                 None,
                 false,
             ),
         };
-        let cancel = (!matches!(sheet.step, Step::Done(_))).then(|| "Cancel".to_string());
+        let cancel = (!matches!(sheet.step, Step::Done(..))).then(|| "Cancel".to_string());
         self.modal_card(title.into(), None, SHEET_COMPACT_WIDTH, Some(content), cancel, confirm.map(Into::into), can_confirm, cx.listener(|this, _, _, cx| this.confirm_sign_in(cx)), cx)
     }
 

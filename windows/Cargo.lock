@@ -1108,6 +1108,7 @@ dependencies = [
 name = "espalier-git"
 version = "0.1.0"
 dependencies = [
+ "espalier-proxy",
  "getrandom 0.4.4",
  "log",
  "regex",
@@ -1125,6 +1126,7 @@ dependencies = [
 name = "espalier-github"
 version = "0.1.0"
 dependencies = [
+ "espalier-proxy",
  "jiff",
  "regex",
  "serde",
@@ -1132,6 +1134,15 @@ dependencies = [
  "sha2",
  "thiserror",
  "ureq",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "espalier-proxy"
+version = "0.1.0"
+dependencies = [
+ "log",
+ "url",
  "windows-sys 0.61.2",
 ]
 
