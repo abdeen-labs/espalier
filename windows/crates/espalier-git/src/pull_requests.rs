@@ -78,6 +78,27 @@ pub fn is_fork_remote_marked(runtime: &GitRuntime, path: &Path, name: &str, base
     runtime.git(&["config", "--local", "--type=bool", "--get", &key], path, "getForkRemoteNames", base).is_ok_and(|o| o.stdout_text().trim() == "true")
 }
 
+/// Removes the fork remotes Espalier added that nothing uses: no open pull
+/// request comes from one, and no branch tracks it. `open` are the clone
+/// URLs of the open pull requests' repositories. Gives how many went.
+pub fn prune_fork_remotes(runtime: &GitRuntime, path: &Path, open: &[String], base: &ExecOptions) -> Result<usize, GitError> {
+    let mut candidates: Vec<String> = Vec::new();
+    for (name, url) in remote_urls(runtime, path, base)? {
+        if !open.contains(&url) && is_fork_remote_marked(runtime, path, &name, base) {
+            candidates.push(name);
+        }
+    }
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+    let tracked = runtime.git(&["for-each-ref", "--format=%(upstream:remotename)", "refs/heads"], path, "getBranches", base)?.stdout_text();
+    candidates.retain(|name| !tracked.lines().any(|t| t == name));
+    for name in &candidates {
+        runtime.git(&["remote", "remove", "--", name], path, "removeRemote", base)?;
+    }
+    Ok(candidates.len())
+}
+
 fn not_found(branch: &str, remote: Option<&str>) -> GitError {
     let on = remote.map(|r| format!(" on {r}")).unwrap_or_default();
     GitError::Parse(format!("Couldn't find the branch {branch}{on}. The pull request's author may have deleted the branch or the fork."))

@@ -73,6 +73,9 @@ impl FilterOption {
     }
 }
 
+/// The narrowest the search field gets.
+const MIN_WIDTH: f32 = 150.;
+
 impl MainWindow {
     /// What the field asks for in each place.
     fn search_prompt(&self) -> &'static str {
@@ -283,6 +286,12 @@ impl MainWindow {
         div()
             .flex_shrink_0()
             .w(px(espalier_theme::metrics::toolbar::SEARCH_WIDTH))
+            .min_w(px(MIN_WIDTH))
+            .map(|mut field| {
+                // Narrows well before the names beside it do.
+                field.style().flex_shrink = Some(100.);
+                field
+            })
             .h(px(espalier_theme::metrics::control::TOOLBAR))
             .pl(px(12.))
             .pr(px(8.))

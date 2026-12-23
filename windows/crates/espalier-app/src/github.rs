@@ -251,6 +251,12 @@ impl MainWindow {
                     match read {
                         Ok((target, parent, access, pulls)) => {
                             (link.is_writable, link.is_private) = access;
+                            let path = this.path.clone();
+                            let kind = (link.is_private, parent.is_some());
+                            if let Some(record) = this.store.record_mut(&path).filter(|r| (r.is_private, r.is_fork) != kind) {
+                                (record.is_private, record.is_fork) = kind;
+                                this.store.save();
+                            }
                             link.parent_url = parent.as_ref().map(|(.., url)| url.clone());
                             link.parent = parent.map(|(owner, name, _)| (owner, name));
                             this.github.round += 1;
@@ -271,6 +277,7 @@ impl MainWindow {
                     }
                 });
                 let Ok(numbers) = numbers else { return };
+                let _ = this.update(cx, |this, cx| this.prune_fork_remotes(cx));
                 for group in numbers.chunks(CHECKS_AT_ONCE) {
                     let tasks: Vec<_> = group
                         .iter()
@@ -292,6 +299,29 @@ impl MainWindow {
                 cx.background_executor().timer(if failed { REFRESH_INTERVAL * 2 } else { REFRESH_INTERVAL }).await;
             }
         }));
+    }
+
+    /// Removes fork remotes the app added that nothing uses, unless the
+    /// repository is busy.
+    fn prune_fork_remotes(&mut self, cx: &mut Context<Self>) {
+        let (Some(runtime), Some(pulls), None) = (self.runtime.clone(), &self.github.pulls, &self.busy) else { return };
+        let open: Vec<String> = pulls.iter().filter_map(|p| p.head.repo.as_ref()).map(|r| r.clone_url.clone()).collect();
+        let path = self.path.clone();
+        let pruned = path.clone();
+        let options = espalier_git::ExecOptions { is_background: true, ..Default::default() };
+        let task = cx.background_executor().spawn(async move { espalier_git::prune_fork_remotes(&runtime, &path, &open, &options) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(count) if count > 0 && this.path == pruned => {
+                    this.reload();
+                    cx.notify();
+                }
+                Ok(_) => {}
+                Err(error) => log::error!("Pruning fork remotes failed: {error}"),
+            });
+        })
+        .detach();
     }
 
     /// Keeps checks that were read. Ones read without their steps don't
@@ -572,8 +602,7 @@ impl MainWindow {
 /// The page and account of a remote on GitHub; None for one elsewhere.
 pub(crate) fn link_of(url: &str, accounts: &[Account]) -> Option<Link> {
     let remote = parse_remote(url)?;
-    // SSH over the HTTPS port has a host of its own.
-    let host = if remote.hostname.eq_ignore_ascii_case("ssh.github.com") { "github.com".to_string() } else { remote.hostname.to_lowercase() };
+    let host = crate::account_repositories::host_of_remote(&remote.hostname);
     let mut there = accounts.iter().filter(|a| a.host().eq_ignore_ascii_case(&host) && !a.is_expired(SystemTime::now()));
     // With several, the repository's owner's own, else the first.
     let first = there.next();

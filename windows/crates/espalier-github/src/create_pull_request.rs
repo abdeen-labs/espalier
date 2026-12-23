@@ -59,7 +59,40 @@ fn refusal(status: u16, body: &[u8], repository: &str, new: &NewPullRequest) -> 
     }
 }
 
+/// Why a secret may be pushed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BypassReason {
+    FalsePositive,
+    UsedInTests,
+    WillFixLater,
+}
+
+impl BypassReason {
+    fn name(self) -> &'static str {
+        match self {
+            BypassReason::FalsePositive => "false_positive",
+            BypassReason::UsedInTests => "used_in_tests",
+            BypassReason::WillFixLater => "will_fix_later",
+        }
+    }
+}
+
 impl Api<'_> {
+    /// Lets a secret GitHub found be pushed, for the reason the user gave.
+    /// The error is for the user, and ends with the page to try it on.
+    pub fn bypass_push_protection(&self, owner: &str, name: &str, reason: BypassReason, id: &str, page: &str) -> Result<(), String> {
+        let path = format!("repos/{}/{}/secret-scanning/push-protection-bypasses", encode_component(owner), encode_component(name));
+        let body = serde_json::json!({ "reason": reason.name(), "placeholder_id": id });
+        let response = self.request_with(Method::Post, &path, None, body.to_string().into_bytes());
+        if response.is_ok_and(|r| r.ok()) {
+            return Ok(());
+        }
+        Err(format!(
+            "Couldn't create the push protection bypass.\n\nRepository: {owner}/{name}\nReason: {}\nPlaceholder ID: {id}\n\nTry again at: {page}",
+            reason.name()
+        ))
+    }
+
     /// Opens a pull request in `owner/name`. The error is for the user.
     pub fn create_pull_request(&self, owner: &str, name: &str, new: &NewPullRequest) -> Result<PullRequest, String> {
         let body = serde_json::json!({ "title": new.title, "body": new.body, "head": new.head, "base": new.base, "draft": new.is_draft });

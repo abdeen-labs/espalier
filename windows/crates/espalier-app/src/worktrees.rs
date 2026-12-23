@@ -481,6 +481,7 @@ impl MainWindow {
             item("Show Worktrees", MenuAction::ShowWorktrees(path.clone()), !is_missing),
             item("New Worktree…", MenuAction::NewWorktree { repository: Some(path.clone()), branch: None }, !is_missing),
         ]);
+        entries.extend(self.account_submenu(&path));
         entries.extend((!is_missing).then(|| MenuEntry::item("Repository Settings…", MenuAction::RepositorySettings(path.clone()))));
         let (shell, editor) = (self.shell(), self.editor());
         let open_in = |tool: &Option<crate::integrations::Tool>, other: &str| format!("Open in {}", tool.as_ref().map_or(other, |t| &t.name));

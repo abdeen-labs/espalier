@@ -372,8 +372,8 @@ impl MainWindow {
             .rounded_full()
             .map(|b| {
                 if is_focused {
-                    let lip = t.c(d.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
-                    b.bg(t.col(d.palette.prominent)).border_b(px(d.control_lip)).border_color(hsla(lip)).text_color(t.col(d.palette.prominent_text))
+                    let lip = crate::style::lip(&t, t.c(d.palette.prominent));
+                    b.bg(t.col(d.palette.prominent)).border_b(px(d.control_lip)).border_color(lip).text_color(t.col(d.palette.prominent_text))
                 } else {
                     b.bg(t.col(d.field)).hover(|s| s.bg(t.col(d.hover)))
                 }

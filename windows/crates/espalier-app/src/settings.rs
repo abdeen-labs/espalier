@@ -609,7 +609,7 @@ impl SettingsWindow {
                         cx.notify();
                     }))
                     .child(div().w(px(12.)).flex_shrink_0().children((popup.chosen == Some(ix)).then(|| icon(Icon::Check, 12., t.col(d.palette.accent)))))
-                    .child(div().flex_1().min_w_0().truncate().child(title.clone())),
+                    .child(div().flex_1().min_w_0().truncate().when(title == "Remove…", |l| l.text_color(t.col(d.destructive[1]))).child(title.clone())),
             );
         }
         let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
@@ -781,7 +781,10 @@ impl SettingsWindow {
                     let key = key.clone();
                     move |this, _, _, cx| this.sign_out(&key, cx)
                 }));
-                rows.push(self.account_row(t, avatar(&account, cx), &account, vec![button], None));
+                let repositories = self.account_button(t, "repositories", "Repositories…", &key).on_click(cx.listener(move |this, _, _, cx| {
+                    this.in_main_window(|main, cx| main.open_account_repositories(&key, cx), cx);
+                }));
+                rows.push(self.account_row(t, avatar(&account, cx), &account, vec![repositories, button], None));
             }
             for account in unreadable {
                 let key = account.key();
@@ -895,7 +898,18 @@ impl SettingsWindow {
     }
 
     fn sign_out(&mut self, key: &str, cx: &mut Context<Self>) {
-        self.account_problem = self.main.update(cx, |main, cx| main.sign_out(key, cx)).err();
+        self.account_problem = None;
+        let mut problem = None;
+        let mut asks = false;
+        self.main.update(cx, |main, cx| {
+            problem = main.request_sign_out(key, cx).err();
+            asks = main.sheet.is_some();
+        });
+        self.account_problem = problem;
+        // The question is on the main window.
+        if asks {
+            self.in_main_window(|_, _| {}, cx);
+        }
         cx.notify();
     }
 
@@ -1066,7 +1080,13 @@ impl SettingsWindow {
 
     fn sign_in(&mut self, enterprise: bool, again: Option<espalier_github::Account>, cx: &mut Context<Self>) {
         self.account_problem = None;
-        self.in_main_window(|main, cx| main.open_sign_in(enterprise, again.as_ref(), cx), cx);
+        self.in_main_window(
+            |main, cx| {
+                main.open_sign_in(enterprise, again.as_ref(), cx);
+                main.offer_repositories_after_sign_in();
+            },
+            cx,
+        );
     }
 
     fn integrations_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {

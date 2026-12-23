@@ -45,6 +45,11 @@ pub fn mono<E: Styled>(el: E, theme: &Theme, size: f32, weight: Weight) -> E {
 
 /// A floating card's ring and soft shadow: the raised shadow 1 down,
 /// blurred 3, and the raised ring as a hairline around it.
+/// The lip a filled capsule stands on: a deeper shade of its fill.
+pub fn lip(t: &Theme, fill: espalier_theme::Color) -> Hsla {
+    hsla(fill.blended(if t.is_dark() { 0.45 } else { 0.3 }, espalier_theme::Color::BLACK))
+}
+
 pub fn card_shadow(theme: &Theme) -> Vec<BoxShadow> {
     vec![
         BoxShadow {

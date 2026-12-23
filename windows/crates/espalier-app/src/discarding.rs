@@ -41,6 +41,8 @@ pub enum Confirmed {
     RemoveWorktree { path: std::path::PathBuf, force: bool, is_missing: bool, for_branch: Option<String> },
     RemoveRepository(std::path::PathBuf),
     ForcePush,
+    /// Aborts an operation whose conflicts were partly resolved.
+    AbortOperation,
     DeleteRemoteBranch { remote: String, branch: String },
     ResetTo { sha: String },
     CheckOutCommit { sha: String },
@@ -50,10 +52,13 @@ pub enum Confirmed {
     /// Commits without the co-authors that weren't found.
     CommitUnknownCoAuthors,
     CommitLargeFiles,
+    CommitConflictedFiles,
     Quit,
     /// Writes a commit message over the one typed.
     ReplaceMessage,
     RemoveAiProvider(String),
+    /// Signs out of an account that repositories are assigned to.
+    SignOut { key: String, clears_assignments: bool },
     DeleteTag { name: String },
     DiscardStash { sha: String },
     /// Signs in again to an account that was signed out.
@@ -72,6 +77,50 @@ pub enum Confirmed {
     EditGlobalConfig,
     /// Gives a fork's upstream remote its parent's URL.
     UpdateUpstream(std::path::PathBuf, String),
+}
+
+impl Confirmed {
+    /// Discards, deletions, and aborts: the default button is red.
+    pub fn is_destructive(&self) -> bool {
+        matches!(
+            self,
+            Confirmed::DiscardFiles(_)
+                | Confirmed::DiscardLines { .. }
+                | Confirmed::DiscardStash { .. }
+                | Confirmed::ReplaceMessage
+                | Confirmed::RemoveWorktree { .. }
+                | Confirmed::AbortOperation
+                | Confirmed::DeleteBranch { .. }
+                | Confirmed::DeleteRemoteBranch { .. }
+                | Confirmed::DeleteTag { .. }
+                | Confirmed::RemoveRepository(_)
+                | Confirmed::Leave(_)
+                | Confirmed::CleanUp { .. }
+                | Confirmed::Quit
+                | Confirmed::UpdateUpstream(..)
+                | Confirmed::RemoveAiProvider(_)
+                | Confirmed::InitializeLfs { answer: Some(_), .. }
+        )
+    }
+
+    /// What can't be undone, or changes what others have: a warning before
+    /// the title. Deleting a local branch is a sheet of its own, without.
+    pub fn is_critical(&self) -> bool {
+        matches!(
+            self,
+            Confirmed::DiscardFiles(_)
+                | Confirmed::DiscardPermanently(_)
+                | Confirmed::DiscardLines { .. }
+                | Confirmed::DiscardStash { .. }
+                | Confirmed::ForcePush
+                | Confirmed::Rewrite { .. }
+                | Confirmed::Amend
+                | Confirmed::DeleteRemoteBranch { .. }
+                | Confirmed::DeleteTag { .. }
+                | Confirmed::RemoveWorktree { is_missing: false, .. }
+                | Confirmed::RemoveAiProvider(_)
+        )
+    }
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -212,6 +261,7 @@ impl MainWindow {
             Confirmed::CleanUp { request, kind } => self.clean_up_now(request, kind, cx),
             Confirmed::PushAll(worktrees) => self.push_all_now(worktrees, cx),
             Confirmed::ReplaceMessage => self.generate_unless_unsure(true, cx),
+            Confirmed::SignOut { key, clears_assignments } => self.sign_out_now(&key, clears_assignments, cx),
             Confirmed::RemoveAiProvider(id) => self.remove_ai_provider(&id, cx),
             Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),
             Confirmed::CreatePullRequest => self.open_new_pull_request(cx),
@@ -246,6 +296,7 @@ impl MainWindow {
             Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
             Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
             Confirmed::ForcePush => self.force_push_now(cx),
+            Confirmed::AbortOperation => self.abort_operation_now(cx),
             Confirmed::InitializeLfs { paths, answer } => self.initialize_lfs_now(paths, answer, cx),
             Confirmed::UpdateLfsFilters(paths) => self.update_lfs_filters(paths, cx),
             Confirmed::EditGlobalConfig => {
@@ -259,7 +310,8 @@ impl MainWindow {
             Confirmed::CheckOutLinkedPull(pull) => self.check_out_pull(&pull, false, cx),
             Confirmed::CommitUnknownCoAuthors => self.commit_after(CommitGate::CoAuthors, cx),
             Confirmed::CommitFiltered => self.commit_after(CommitGate::Filter, cx),
-            Confirmed::CommitLargeFiles => self.commit_now(cx),
+            Confirmed::CommitLargeFiles => self.commit_after(CommitGate::LargeFiles, cx),
+            Confirmed::CommitConflictedFiles => self.commit_now(cx),
             Confirmed::UpdateUpstream(path, url) => self.update_upstream(path, url, cx),
             Confirmed::Quit => cx.quit(),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),

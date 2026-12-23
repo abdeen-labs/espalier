@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use espalier_git::{
     branches_on_remote, pull_request_seed,
-    check_branch_name, create_branch, fast_forward_other_branches, fetch, fetch_and_fast_forward, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
+    check_branch_name, create_branch, fast_forward_other_branches, fetch, fetch_and_fast_forward, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, prune_fork_remotes, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
     ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
 };
 
@@ -386,6 +386,16 @@ fn a_forks_pull_request_gets_its_own_remote_and_branch() {
     // Again, it's the same branch and remote.
     assert_eq!(find().unwrap(), "refs/heads/pr/7");
     assert_eq!(remote_urls(&env.rt, repo.path(), &env.opts).unwrap().len(), 2);
+    // The remote stays while a branch tracks it or a pull request is open,
+    // and the user's own remotes always do.
+    repo.git(&["remote", "add", "espalier-mine", "https://example.com/mine.git"]);
+    let prune = |open: &[String]| prune_fork_remotes(&env.rt, repo.path(), open, &env.opts).unwrap();
+    assert_eq!(prune(&[]), 0);
+    repo.git(&["branch", "-D", "pr/7"]);
+    assert_eq!(prune(&[head_of(fork.path(), "main").clone_url]), 0);
+    assert_eq!(prune(&[]), 1);
+    let left: Vec<String> = remote_urls(&env.rt, repo.path(), &env.opts).unwrap().into_iter().map(|(name, _)| name).collect();
+    assert_eq!(left, ["origin", "espalier-mine"]);
 }
 
 #[test]

@@ -57,34 +57,49 @@ enum Mark {
 
 struct Group {
     title: String,
+    /// The owner or host, without the account.
+    name: String,
     mark: Mark,
     rows: Vec<PathBuf>,
 }
 
-/// The repositories by GitHub owner and other host, then those with no
-/// remote; a long list starts with the recent ones. Each group is by name.
-fn groups(listed: &[(PathBuf, Option<String>)], recent: &[PathBuf], name: impl Fn(&Path) -> String) -> Vec<Group> {
+/// A repository to list, where it is on GitHub (its host and owner), and
+/// whose it is where the host has several accounts.
+struct Listed {
+    path: PathBuf,
+    place: Option<(String, String)>,
+    account: Option<String>,
+}
+
+/// The repositories by GitHub owner, then by Enterprise server, then those
+/// elsewhere; a long list starts with the recent ones. Each group is by
+/// name.
+fn groups(listed: &[Listed], recent: &[PathBuf], name: impl Fn(&Path) -> String) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     let mut other = Vec::new();
-    for (path, remote) in listed {
-        let Some(remote) = remote.as_deref().and_then(parse_remote) else {
+    for Listed { path, place, account } in listed {
+        let Some((host, owner)) = place else {
             other.push(path.clone());
             continue;
         };
-        let (title, mark) = if remote.hostname == "github.com" { (remote.owner, Mark::Owner) } else { (remote.hostname, Mark::Host) };
+        let (name, mark) = if host == "github.com" { (owner, Mark::Owner) } else { (host, Mark::Host) };
+        let title = match account {
+            Some(account) => format!("{name} \u{2013} {account}"),
+            None => name.clone(),
+        };
         match groups.iter_mut().find(|g| g.title.eq_ignore_ascii_case(&title) && g.mark == mark) {
             Some(group) => group.rows.push(path.clone()),
-            None => groups.push(Group { title, mark, rows: vec![path.clone()] }),
+            None => groups.push(Group { title, name: name.clone(), mark, rows: vec![path.clone()] }),
         }
     }
-    groups.sort_by_key(|g| g.title.to_lowercase());
+    groups.sort_by_key(|g| (g.mark == Mark::Host, g.name.to_lowercase(), g.title.to_lowercase()));
     if !other.is_empty() {
-        groups.push(Group { title: "Other".into(), mark: Mark::Other, rows: other });
+        groups.push(Group { title: "Other".into(), name: "Other".into(), mark: Mark::Other, rows: other });
     }
     if listed.len() > RECENT_THRESHOLD {
-        let rows: Vec<PathBuf> = listed.iter().map(|(p, _)| p.clone()).filter(|p| recent.iter().any(|r| same_path(r, p))).collect();
+        let rows: Vec<PathBuf> = listed.iter().map(|l| l.path.clone()).filter(|p| recent.iter().any(|r| same_path(r, p))).collect();
         if !rows.is_empty() {
-            groups.insert(0, Group { title: "Recent".into(), mark: Mark::Recent, rows });
+            groups.insert(0, Group { title: "Recent".into(), name: "Recent".into(), mark: Mark::Recent, rows });
         }
     }
     for group in &mut groups {
@@ -140,7 +155,21 @@ impl MainWindow {
     }
 
     fn repository_groups(&self) -> Vec<Group> {
-        let listed: Vec<_> = self.store.repositories.iter().map(|r| (r.path.clone(), r.remote.clone())).collect();
+        use crate::account_repositories::{github_place, hosts_with_several_accounts, login_of_key};
+        let accounts = self.github.accounts.accounts();
+        let several = hosts_with_several_accounts(&self.store.repositories, accounts);
+        let listed: Vec<_> = self
+            .store
+            .repositories
+            .iter()
+            .map(|record| {
+                let place = github_place(record, accounts);
+                let account = place.as_ref().filter(|(host, _)| several.contains(host)).map(|_| {
+                    crate::commit_identities::account_of(record, accounts).map_or("Unassociated".into(), |key| format!("@{}", login_of_key(&key)))
+                });
+                Listed { path: record.path.clone(), place, account }
+            })
+            .collect();
         groups(&listed, &self.store.recent, |p| self.store.display_name(p))
     }
 
@@ -251,6 +280,7 @@ impl MainWindow {
         let is_missing = !path.join(".git").exists();
         let is_open = !is_missing && !self.is_on_home() && same_path(path, &self.path);
         let title = self.store.display_name(path);
+        let kind = record.filter(|_| owner.is_some() && !is_missing).and_then(|r| if r.is_private { Some(Icon::Locked) } else { r.is_fork.then_some(Icon::Branch) });
         let glyph = div().w(px(GLYPH_WIDTH)).flex_shrink_0().flex().justify_center();
         let glyph = match (is_missing, group.mark, &owner) {
             (true, ..) => glyph.child(icon(Icon::FileSearchFolder, 14., t.col(d.text3))),
@@ -277,7 +307,16 @@ impl MainWindow {
             )
             .when(self.menu.is_none(), |r| r.tooltip(crate::tooltip::tooltip(&t, tip)))
             .child(glyph)
-            .child(sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, if is_open { 600 } else { 400 }).text_color(t.col(d.text)).child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.))
+                    .child(sans(div().min_w_0().truncate(), &t, text_style::BODY, if is_open { 600 } else { 400 }).text_color(t.col(d.text)).child(title))
+                    .children(kind.map(|glyph| icon(glyph, 10., t.col(d.text3)))),
+            )
             .children(subtitle.map(|s| sans(div().flex_shrink(2.).min_w_0().truncate(), &t, 12., 400).text_color(t.col(d.text3)).child(s)))
             .children(if is_missing { None } else { self.repository_status(path) })
             .into_any_element()
@@ -379,7 +418,7 @@ impl MainWindow {
             }
             let mark = match group.mark {
                 Mark::Recent => icon(Icon::Waiting, 12., t.col(d.text3)).into_any_element(),
-                Mark::Owner => self.avatar(&group.title, "", GROUP_AVATAR).into_any_element(),
+                Mark::Owner => self.avatar(&group.name, "", GROUP_AVATAR).into_any_element(),
                 Mark::Host => icon(Icon::Server, 12., t.col(d.text3)).into_any_element(),
                 Mark::Other => icon(Icon::Folder, 12., t.col(d.text3)).into_any_element(),
             };
@@ -451,24 +490,30 @@ mod tests {
 
     #[test]
     fn repositories_group_by_owner_then_host_and_long_lists_start_with_recent_ones() {
-        let entry = |name: &str, remote: &str| (PathBuf::from(format!("C:\\work\\{name}")), (!remote.is_empty()).then(|| remote.to_string()));
+        let entry = |name: &str, place: Option<(&str, &str)>, account: Option<&str>| Listed {
+            path: PathBuf::from(format!("C:\\work\\{name}")),
+            place: place.map(|(host, owner)| (host.to_string(), owner.to_string())),
+            account: account.map(String::from),
+        };
         let mut listed = vec![
-            entry("zed", "https://github.com/Octo/zed.git"),
-            entry("notes", ""),
-            entry("api", "git@github.com:octo/api.git"),
-            entry("site", "https://git.example.com/team/site.git"),
+            entry("site", Some(("git.example.com", "team")), None),
+            entry("zed", Some(("github.com", "Octo")), Some("@amal")),
+            entry("notes", None, None),
+            entry("api", Some(("github.com", "octo")), Some("@amal")),
+            entry("cli", Some(("github.com", "octo")), Some("Unassociated")),
         ];
         let name = |p: &Path| p.file_name().unwrap().to_string_lossy().into_owned();
         let shape = |g: &[Group]| g.iter().map(|g| (g.title.clone(), g.rows.iter().map(|p| name(p)).collect::<Vec<_>>())).collect::<Vec<_>>();
         let recent = [PathBuf::from("c:/work/notes")];
         let expected = vec![
-            ("git.example.com".to_string(), vec!["site".to_string()]),
-            ("Octo".to_string(), vec!["api".into(), "zed".into()]),
+            ("Octo \u{2013} @amal".to_string(), vec!["api".to_string(), "zed".into()]),
+            ("octo \u{2013} Unassociated".to_string(), vec!["cli".into()]),
+            ("git.example.com".to_string(), vec!["site".into()]),
             ("Other".to_string(), vec!["notes".into()]),
         ];
         assert_eq!(shape(&groups(&listed, &recent, name)), expected);
         for i in 0..4 {
-            listed.push(entry(&format!("r{i}"), ""));
+            listed.push(entry(&format!("r{i}"), None, None));
         }
         assert_eq!(shape(&groups(&listed, &recent, name))[0], ("Recent".to_string(), vec!["notes".to_string()]));
     }

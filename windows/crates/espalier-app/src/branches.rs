@@ -81,6 +81,9 @@ pub enum Sheet {
     /// "How are you planning to use this fork?", with its parent and own
     /// names.
     CreateFork(crate::protection::ForkStep),
+    /// Secrets GitHub refused a push for.
+    PushProtection(Box<crate::push_protection::PushProtection>),
+    AccountRepositories(Box<crate::account_repositories::AccountRepositories>),
     ForkUse { path: std::path::PathBuf, parent: String, fork: String, is_for_fork: bool },
     KeyboardShortcuts,
     /// What became of something, closed with OK.
@@ -368,6 +371,8 @@ impl MainWindow {
             Some(Sheet::PullRequestEvent(sheet)) => self.finish_event_sheet(sheet, cx),
             Some(Sheet::OpenWith(sheet)) => self.open_with_now(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
+            Some(Sheet::PushProtection(sheet)) => self.dismiss_push_protection(sheet),
+            Some(Sheet::AccountRepositories(sheet)) => self.save_account_repositories(sheet, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha }) => {
                 let (text, _) = self.tag_name(name.read(cx).text());
@@ -466,6 +471,7 @@ impl MainWindow {
             Some(Sheet::RepositorySettings(sheet)) => sheet.can_save(cx),
             Some(Sheet::Alias { name, .. }) => !name.read(cx).text().trim().is_empty(),
             Some(Sheet::Publish(sheet)) => sheet.can_publish(cx),
+            Some(Sheet::AccountRepositories(sheet)) => sheet.can_save(),
             Some(Sheet::RenameWorktree { name, path }) => {
                 let name = name.read(cx).text();
                 let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
@@ -486,7 +492,7 @@ impl MainWindow {
         }
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
-            Some(Sheet::Confirm { .. } | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
+            Some(Sheet::Confirm { .. } | Sheet::PushProtection(_) | Sheet::AccountRepositories(_) | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -686,6 +692,8 @@ impl MainWindow {
             Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
             Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
             Sheet::CreateFork(step) => return self.fork_sheet(step, cx),
+            Sheet::PushProtection(sheet) => return self.push_protection_layer(sheet, cx),
+            Sheet::AccountRepositories(sheet) => return self.account_repositories_layer(sheet, cx),
             Sheet::ForkUse { parent, fork, is_for_fork, .. } => (
                 "How are you planning to use this fork?".into(),
                 Some("This repository is a fork. How do you plan to use it?".into()),
@@ -895,6 +903,7 @@ impl MainWindow {
         use crate::discarding::Confirmed;
         let (is_on, label) = match action {
             Confirmed::DeleteBranch { upstream: Some(_), include_upstream, .. } => (*include_upstream, "Delete this branch on the remote"),
+            Confirmed::SignOut { clears_assignments, .. } => (*clears_assignments, "Clear the repositories' account assignments"),
             _ if self.suppression(action).is_some() => (self.suppresses_question, "Do not show this message again"),
             _ => return None,
         };
@@ -911,6 +920,8 @@ impl MainWindow {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.sheet {
                             *include_upstream = !*include_upstream;
+                        } else if let Some(Sheet::Confirm { action: Confirmed::SignOut { clears_assignments, .. }, .. }) = &mut this.sheet {
+                            *clears_assignments = !*clears_assignments;
                         } else {
                             this.suppresses_question = !this.suppresses_question;
                         }
@@ -955,7 +966,7 @@ impl MainWindow {
     ) -> Option<gpui::AnyElement> {
         let t = self.theme;
         let d = &t.definition;
-        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, if d.is_frost() { 15. } else { 17. }, 600).text_color(t.col(d.text)).child(title.clone()));
+        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(self.sheet_title(&title));
         if let Some(message) = message {
             for paragraph in message.split("\n\n") {
                 header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
@@ -978,11 +989,16 @@ impl MainWindow {
             }
             _ => None,
         };
+        let question = match sheet {
+            Some(Sheet::Confirm { action, .. }) => Some(action),
+            _ => None,
+        };
+        let kind = if question.is_some_and(|q| q.is_destructive()) { CapsuleKind::Destructive } else { CapsuleKind::Prominent };
         let is_working = match sheet {
             Some(Sheet::PullRequest(sheet)) => sheet.is_creating(),
             Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
             Some(Sheet::Publish(sheet)) => sheet.is_publishing,
-            _ => false,
+            _ => self.is_bypassing_secret(),
         };
         let buttons = div()
             .pt(px(4.))
@@ -995,9 +1011,10 @@ impl MainWindow {
                 let ignore = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.ignore_hook_failure(cx));
                 self.sheet_button("ignore-hook", "Ignore and Continue".into(), false, ignore)
             }))
-            .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
+            .children(cancel.map(|label| self.capsule_button("cancel-sheet", label, CapsuleKind::Secondary, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
             .children(alternative)
-            .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", label, true, on_confirm))));
+            .children(self.expose_button(cx).filter(|_| sheet.is_some()))
+            .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.capsule_button("confirm-sheet", label, kind, on_confirm))));
         let card = div()
             .id("sheet")
             .w(px(width))
@@ -1100,25 +1117,65 @@ impl MainWindow {
         default: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> impl IntoElement {
+        self.capsule_button(id, label, if default { CapsuleKind::Prominent } else { CapsuleKind::Quiet }, on_click)
+    }
+
+    /// A sheet's title, after a symbol where what it asks can't be undone
+    /// or a push was blocked.
+    fn sheet_title(&self, title: &str) -> Div {
+        use crate::icons::{icon, Icon};
+        let t = self.theme;
+        let d = &t.definition;
+        let size = if d.is_frost() { 15. } else { 17. };
+        let symbol = match self.sheet.as_ref().filter(|_| !self.shows_prompt()) {
+            Some(Sheet::Confirm { action, .. }) if action.is_critical() => Some((Icon::StatusWarning, d.modified)),
+            Some(Sheet::PushProtection(sheet)) if !sheet.is_asking() => Some((Icon::Untrusted, d.destructive[1])),
+            _ => None,
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap(px(espalier_theme::metrics::INSET_SMALL))
+            .children(symbol.map(|(glyph, tint)| div().flex_shrink_0().pt(px(2.)).child(icon(glyph, size, t.col(tint)))))
+            .child(sans(div().min_w_0(), &t, size, 600).text_color(t.col(d.text)).child(title.to_string()))
+    }
+
+    pub(crate) fn capsule_button(
+        &self,
+        id: &'static str,
+        label: String,
+        kind: CapsuleKind,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<Div> {
         let t = self.theme;
         let d = &t.definition;
         let button = div().id(id).h(px(28.)).px(px(14.)).flex().items_center().rounded_full().cursor_pointer().on_click(on_click);
-        if default {
-            let lip = t.c(d.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
-            sans(button, &t, espalier_theme::text_style::BODY, d.prominent_button_weight)
-                .bg(t.col(d.palette.prominent))
-                .border_b(px(d.control_lip))
-                .border_color(hsla(lip))
-                .text_color(t.col(d.palette.prominent_text))
-                .child(label)
-        } else {
-            sans(button, &t, espalier_theme::text_style::BODY, 500)
+        let filled = |button: gpui::Stateful<Div>, fill: espalier_theme::Dynamic, weight: u16| {
+            sans(button, &t, espalier_theme::text_style::BODY, weight).bg(t.col(fill)).border_b(px(d.control_lip)).border_color(crate::style::lip(&t, t.c(fill)))
+        };
+        match kind {
+            CapsuleKind::Prominent => filled(button, d.palette.prominent, d.prominent_button_weight).text_color(t.col(d.palette.prominent_text)).child(label),
+            CapsuleKind::Destructive => filled(button, d.destructive[0], d.prominent_button_weight).text_color(gpui::white()).child(label),
+            CapsuleKind::Secondary => filled(button, d.soft, 500).text_color(t.col(d.text)).child(label),
+            CapsuleKind::Quiet => sans(button, &t, espalier_theme::text_style::BODY, 500)
                 .bg(t.col(d.quiet_control))
                 .shadow(crate::style::card_shadow(&t))
                 .text_color(t.col(d.text))
-                .child(label)
+                .child(label),
         }
     }
+}
+
+/// How a capsule button is filled (CapsuleButtonStyle).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CapsuleKind {
+    /// The default button.
+    Prominent,
+    /// A default button that throws something away.
+    Destructive,
+    /// Cancel, and its like.
+    Secondary,
+    Quiet,
 }
 
 /// What the user is told when switching or creating a branch fails.

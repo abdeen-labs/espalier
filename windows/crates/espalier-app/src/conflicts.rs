@@ -30,6 +30,9 @@ use crate::views::{MainWindow, Place};
 #[derive(Default)]
 pub struct ConflictState {
     pub seen: BTreeSet<String>,
+    /// Conflicts were resolved since the operation began, in this commit
+    /// or one before it.
+    pub has_resolved: bool,
     /// HEAD of the merge whose message the composer was given.
     pub(crate) message_for: Option<Option<String>>,
     /// The selected conflicted file's text, as read when it was shown.
@@ -124,7 +127,9 @@ impl MainWindow {
         let conflicted: Vec<String> = s.status.files.iter().filter(|f| espalier_git::is_conflicted(f)).map(|f| f.path.clone()).collect();
         if s.in_progress.is_none() {
             self.conflicts.seen = conflicted.into_iter().collect();
+            self.conflicts.has_resolved = false;
         } else {
+            self.conflicts.has_resolved |= self.conflicts.seen.iter().any(|p| !conflicted.contains(p));
             self.conflicts.seen.extend(conflicted);
             let files: BTreeSet<&String> = s.status.files.iter().map(|f| &f.path).collect();
             self.conflicts.seen.retain(|p| files.contains(p) || s.status.files.is_empty());
@@ -175,10 +180,16 @@ impl MainWindow {
     /// The first file still in conflict, for refusing a commit.
     pub(crate) fn unresolved_file(&self) -> Option<String> {
         let files = self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default();
+        self.unresolved_among(&files).into_iter().next()
+    }
+
+    /// The files among these with conflicts left.
+    pub(crate) fn unresolved_among(&self, files: &[espalier_git::WorkingDirectoryFile]) -> Vec<String> {
         files
             .iter()
-            .find(|f| matches!(self.file_conflict(f), Some(FileConflict::Markers(_) | FileConflict::Manual { .. })))
+            .filter(|f| matches!(self.file_conflict(f), Some(FileConflict::Markers(_) | FileConflict::Manual { .. })))
             .map(|f| f.path.clone())
+            .collect()
     }
 
     // MARK: Intents
@@ -226,7 +237,23 @@ impl MainWindow {
         }
     }
 
+    /// Aborts the operation, once asked about the conflicts already
+    /// resolved in it.
     pub(crate) fn abort_operation(&mut self, cx: &mut Context<Self>) {
+        let Some(operation) = self.operation() else { return };
+        if !self.conflicts.has_resolved && self.resolved_count().0 == 0 {
+            return self.abort_operation_now(cx);
+        }
+        let name = operation.name();
+        self.ask(crate::branches::Question {
+            title: format!("Abort {name}?"),
+            message: format!("Your branch goes back to how it was before the {}, and the conflicts you've resolved are discarded.", name.to_lowercase()),
+            button: format!("Abort {name}"),
+            action: crate::discarding::Confirmed::AbortOperation,
+        }, cx);
+    }
+
+    pub(crate) fn abort_operation_now(&mut self, cx: &mut Context<Self>) {
         let Some(operation) = self.operation() else { return };
         let name = operation.name();
         let stopped = self.stopped_operation();

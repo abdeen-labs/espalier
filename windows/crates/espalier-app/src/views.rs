@@ -1069,6 +1069,7 @@ impl MainWindow {
             let search = self.search_box(cx);
             let chip = self.pull_request_chip(cx);
             let has_chip = chip.is_some();
+            let is_sidebar_hidden = self.is_sidebar_hidden();
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
             let tags = self.tags_to_push().len() as u32;
@@ -1091,7 +1092,7 @@ impl MainWindow {
             } else {
                 (t.definition.quiet_control, t.definition.text)
             };
-            let lip = t.c(fill).blended(0.25, espalier_theme::Color::BLACK);
+            let lip = crate::style::lip(t, t.c(fill));
             let mut push = div()
                 .id("sync")
                 .flex_shrink_0()
@@ -1102,7 +1103,7 @@ impl MainWindow {
                 .gap(px(8.))
                 .rounded_full()
                 .bg(t.col(fill))
-                .when(is_prominent, |b| b.border_b(px(t.definition.control_lip)).border_color(hsla(lip)))
+                .when(is_prominent, |b| b.border_b(px(t.definition.control_lip)).border_color(lip))
                 .when(!is_prominent && !t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                 .text_color(t.col(text))
                 .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
@@ -1157,6 +1158,7 @@ impl MainWindow {
             if matches!(action, Some(SyncAction::Pull { .. })) {
                 pills.reverse();
             }
+            let has_counts = pills.iter().any(|(_, count)| *count > 0);
             for (arrow, count) in pills.into_iter().filter(|(_, count)| *count > 0) {
                 push = push.child(count_pill(format!("{arrow}{count}")));
             }
@@ -1181,7 +1183,9 @@ impl MainWindow {
                 .child(search)
                 .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
                 .children(stop)
-                .children(fetched.filter(|_| !has_chip || self.window_width >= FETCHED_WIDTH))
+                // It goes first where the bar is short of room, then the
+                // search field narrows; the names come last.
+                .children(fetched.filter(|_| !(has_chip || is_sidebar_hidden && has_counts) || self.window_width >= FETCHED_WIDTH))
                 .child(push)
                 .child(div().w(px(14.)))
                 .children(self.place_shows_commits().then(|| {

@@ -25,6 +25,8 @@ pub struct SignInSheet {
     address: Entity<TextField>,
     client_id: Entity<TextField>,
     is_enterprise: bool,
+    /// Asks a new account's repositories after: signing in from Settings.
+    offers_repositories: bool,
     step: Step,
 }
 
@@ -67,6 +69,7 @@ impl MainWindow {
             address,
             client_id,
             is_enterprise: enterprise,
+            offers_repositories: false,
             step: if enterprise { Step::Address { error: None, is_checking: false } } else { Step::GettingCode },
         }));
         if !enterprise {
@@ -200,8 +203,13 @@ impl MainWindow {
             let login = account.login.clone();
             let added = this.update(cx, |this, cx| {
                 // A sheet closed meanwhile was a sign-in cancelled.
-                this.sign_in_sheet(id)?;
+                let offers = this.sign_in_sheet(id)?.offers_repositories;
+                let key = account.key();
+                let is_new = !this.github.accounts.accounts().iter().any(|a| a.key() == key);
                 let result = this.add_account(account, cx);
+                if result.is_ok() && offers && is_new {
+                    this.offer_repositories(&key);
+                }
                 if let (Ok(()), Some(sheet)) = (&result, this.sign_in_sheet(id)) {
                     sheet.step = Step::Done(login);
                 }
@@ -221,6 +229,13 @@ impl MainWindow {
             }
         })
         .detach();
+    }
+
+    /// Asks which repositories use the account, once it's signed in.
+    pub(crate) fn offer_repositories_after_sign_in(&mut self) {
+        if let Some(Sheet::SignIn(sheet)) = &mut self.sheet {
+            sheet.offers_repositories = true;
+        }
     }
 
     // MARK: Drawing
@@ -279,7 +294,7 @@ impl MainWindow {
         let left = authorization.expires_at.duration_since(SystemTime::now()).map_or(0, |l| l.as_secs());
         let copy = |code: String| move |_: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
         let (code, url) = (authorization.user_code.clone(), authorization.verification_url.clone());
-        let lip = t.c(d.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
+        let lip = crate::style::lip(&t, t.c(d.palette.prominent));
         div()
             .flex()
             .flex_col()
@@ -309,7 +324,7 @@ impl MainWindow {
                     .cursor_pointer()
                     .bg(t.col(d.palette.prominent))
                     .border_b(px(d.control_lip))
-                    .border_color(crate::style::hsla(lip))
+                    .border_color(lip)
                     .text_color(t.col(d.palette.prominent_text))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));

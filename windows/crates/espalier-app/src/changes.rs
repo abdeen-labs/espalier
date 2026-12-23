@@ -110,6 +110,7 @@ pub(crate) enum CommitGate {
     Start,
     CoAuthors,
     Filter,
+    LargeFiles,
 }
 
 /// A part of the composer's card.
@@ -663,14 +664,21 @@ impl MainWindow {
             let message = "A filter is hiding some of the changes that will be committed.".into();
             return self.ask(question("Commit Filtered Changes?", message, Confirmed::CommitFiltered), cx);
         }
-        let paths: Vec<String> = self.composer_facts(cx).0.into_iter().map(|f| f.path).collect();
-        let large = self.runtime.as_ref().map(|rt| oversized_files(rt, &self.path, &paths, LARGE_FILE, &ExecOptions::default())).unwrap_or_default();
+        let included = self.composer_facts(cx).0;
+        let paths: Vec<String> = included.iter().map(|f| f.path.clone()).collect();
+        let runtime = self.runtime.as_ref().filter(|_| answered < CommitGate::LargeFiles);
+        let large = runtime.map(|rt| oversized_files(rt, &self.path, &paths, LARGE_FILE, &ExecOptions::default())).unwrap_or_default();
         if !large.is_empty() {
             let message = format!(
                 "These files are larger than 100 MB:\n{}\n\nIf you commit them, you won't be able to push this repository to GitHub.com. Leave them out of the commit, or store large files with Git LFS.",
                 list(&large)
             );
             return self.ask(question("Commit Large Files?", message, Confirmed::CommitLargeFiles), cx);
+        }
+        let conflicted = if self.is_assisted() || self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) { Vec::new() } else { self.unresolved_among(&included) };
+        if !conflicted.is_empty() {
+            let message = format!("These files still have unresolved conflicts:\n{}", list(&conflicted));
+            return self.ask(question("Commit Conflicted Files?", message, Confirmed::CommitConflictedFiles), cx);
         }
         self.commit_now(cx);
     }
@@ -806,7 +814,7 @@ impl MainWindow {
             self.continue_operation(cx);
             return;
         }
-        if let Some(path) = self.unresolved_file() {
+        if let Some(path) = self.unresolved_file().filter(|_| self.is_assisted()) {
             self.changes.error = Some(format!("Resolve the conflicts in {path} first."));
             cx.notify();
             return;

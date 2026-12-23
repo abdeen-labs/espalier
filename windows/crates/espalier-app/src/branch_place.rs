@@ -16,7 +16,7 @@ use crate::discarding::Confirmed;
 use crate::icons::{icon, Icon};
 use crate::menu::{MenuAction, MenuEntry};
 use crate::repo::{HistoryScope, RepoSnapshot, HISTORY_PAGE};
-use crate::style::{card_shadow, hsla, sans, ThemeExt};
+use crate::style::{card_shadow, sans, ThemeExt};
 use crate::views::{MainWindow, Place};
 
 /// History loads no further than this to find a branch's or tag's commit.
@@ -427,7 +427,7 @@ impl MainWindow {
         let options = |this: &Self| MergeMethod::ALL.map(|m| MenuEntry::choice(m.label(), m.description(), m == this.branch.method, MenuAction::SetMergeMethod(m))).to_vec();
         let button = if can_start {
             // The split button: the method, a hairline, and its menu.
-            let lip = t.c(d.palette.prominent).blended(0.25, espalier_theme::Color::BLACK);
+            let lip = crate::style::lip(&t, t.c(d.palette.prominent));
             let text = t.col(d.palette.prominent_text);
             let (reference, busy) = (c.reference.clone(), self.busy.is_some());
             let name = name.to_string();
@@ -439,7 +439,7 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(d.palette.prominent))
                 .border_b(px(d.control_lip))
-                .border_color(hsla(lip))
+                .border_color(lip)
                 .text_color(text)
                 .when(busy, |b| b.opacity(0.45))
                 .child(

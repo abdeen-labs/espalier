@@ -90,6 +90,7 @@ icons! {
     NoUpstream => "circle-dashed", "circle.dashed";
     ForcePush => "triangle-exclamation-point", "exclamationmark.arrow.trianglehead.counterclockwise.rotate.90";
     Busy => "loader-circle", "ArcProgress";
+    Key => "key-round", "key.fill";
     Locked => "lock", "lock.fill";
     UpstreamGone => "cloud-off", "icloud.slash";
     RemoteBranches => "network", "network";

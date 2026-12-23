@@ -265,7 +265,7 @@ impl MainWindow {
 
     fn push_failed(&mut self, error: GitError) {
         self.github.creates_after_push = false;
-        if !self.offer_fork(&error) {
+        if !self.offer_bypass(&error) && !self.offer_fork(&error) {
             self.notice = Some(Notice::error(describe_error(&error)));
         }
     }
@@ -328,7 +328,7 @@ impl MainWindow {
                 }
                 this.store.save();
             }
-            Err(error) => this.notice = Some(Notice::error(describe_error(&error))),
+            Err(error) => this.push_failed(error),
         });
     }
 

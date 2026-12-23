@@ -94,7 +94,7 @@ fn refreshed(identities: &[AccountIdentity], accounts: &[Account]) -> Vec<Accoun
 
 /// The key of the account a repository uses: the one chosen for it, else
 /// the one that fits its remote.
-fn account_of(record: &RepositoryRecord, accounts: &[Account]) -> Option<String> {
+pub(crate) fn account_of(record: &RepositoryRecord, accounts: &[Account]) -> Option<String> {
     match record.account.as_deref() {
         Some("") => None,
         Some(key) => Some(key.to_string()),

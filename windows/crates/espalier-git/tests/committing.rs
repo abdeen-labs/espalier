@@ -385,6 +385,24 @@ fn bypassing_hooks_leaves_out_the_ones_that_check() {
 }
 
 #[test]
+fn a_file_with_conflicts_is_committed_as_it_is() {
+    let repo = Repo::new();
+    for (name, text) in [("a.txt", "one\n"), ("b.txt", "one\n")] {
+        repo.write(name, text.as_bytes());
+    }
+    repo.commit_all("start");
+    repo.write("a.txt", b"stashed\n");
+    repo.git(&["stash"]);
+    repo.write("a.txt", b"committed\n");
+    repo.commit_all("mine");
+    assert!(repo.rt.git(&["stash", "pop"], repo.path(), "test", &repo.opts).is_err());
+    let file = get_status(&repo.rt, repo.path(), true).unwrap().unwrap().files.into_iter().find(|f| f.path == "a.txt").unwrap();
+    commit_files(&repo.rt, repo.path(), "as it is", &[whole(file)], &CommitOptions::default(), &repo.opts).unwrap();
+    assert!(repo.git(&["show", "HEAD:a.txt"]).contains("<<<<<<<"));
+    assert_eq!(repo.git(&["ls-files", "--unmerged"]), "");
+}
+
+#[test]
 fn an_empty_commit_is_made_only_when_allowed() {
     let repo = Repo::new();
     let commit = |how: &CommitOptions| commit_files(&repo.rt, repo.path(), "Start", &[], how, &repo.opts);

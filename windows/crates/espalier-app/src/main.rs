@@ -5,6 +5,7 @@
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod account_repositories;
 mod about;
 mod ai;
 mod all_work;
@@ -55,6 +56,7 @@ mod preferences;
 mod rail;
 mod protection;
 mod provider_sheet;
+mod push_protection;
 mod publishing;
 mod pull_request_preview;
 mod pull_requests;

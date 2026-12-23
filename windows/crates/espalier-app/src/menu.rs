@@ -87,6 +87,7 @@ pub enum MenuAction {
     /// Opens the sheet that names a repository in the app.
     RepositoryAlias(PathBuf),
     RemoveAlias(PathBuf),
+    SetRepositoryAccount(PathBuf, String),
     ChooseTool(crate::custom_tools::ToolChoice),
     ChooseInRepositorySheet(crate::repository_settings::RepositoryChoice),
     /// Adds rules to the root .gitignore.
@@ -419,6 +420,7 @@ impl MainWindow {
                 MenuEntry::Item { label, action, enabled } => {
                     let action = action.clone();
                     let enabled = *enabled;
+                    let removes = matches!(action, MenuAction::Provider(crate::provider_sheet::ProviderChoice::RemoveModel(_)));
                     let mut row = div()
                         .id(SharedString::from(format!("{id}-{ix}")))
                         .h(px(self.item_height()))
@@ -429,7 +431,7 @@ impl MainWindow {
                         .children((leading > 0.).then(|| div().w(px(leading)).flex_shrink_0()))
                         .child(
                             sans(div(), &t, text_style::BODY, 400)
-                                .text_color(t.col(if enabled { d.text } else { d.text3 }))
+                                .text_color(t.col(if !enabled { d.text3 } else if removes { d.destructive[1] } else { d.text }))
                                 .child(label.clone()),
                         );
                     if enabled {
@@ -523,6 +525,7 @@ impl MainWindow {
             MenuAction::DiscardAll => self.request_discard_all(cx),
             MenuAction::RepositorySettings(path) => self.open_repository_settings(path, cx),
             MenuAction::RepositoryAlias(path) => self.open_alias_sheet(path, cx),
+            MenuAction::SetRepositoryAccount(path, key) => self.set_repository_account(&path, key, cx),
             MenuAction::RemoveAlias(path) => self.store.set_alias(&path, None),
             MenuAction::ChooseTool(choice) => self.choose_tool(choice, cx),
             MenuAction::ChooseInRepositorySheet(choice) => self.choose_in_repository_sheet(choice, cx),

@@ -42,6 +42,11 @@ pub struct RepositoryRecord {
     /// When its merged branches were last looked through, in seconds.
     #[serde(default)]
     pub last_pruned: Option<i64>,
+    /// What GitHub last said it is.
+    #[serde(default)]
+    pub is_private: bool,
+    #[serde(default)]
+    pub is_fork: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
