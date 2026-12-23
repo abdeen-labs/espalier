@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use espalier_ai::{plan_commits, repository_instructions, AiError, ChangeUnit, Feature, PlanAnswer, PlanningMode, RetryPolicy, Status};
 use espalier_git::{
-    describe_error, push, split_upstream, AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, CommitOptions, ExecOptions, PlannedCommit,
+    describe_error, AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, CommitOptions, ExecOptions, PlannedCommit,
     ValidPlan,
 };
 use espalier_theme::{metrics, text_style};
@@ -365,7 +365,7 @@ impl MainWindow {
 
     /// Pushes the branch the commits are on. They're kept if it fails.
     fn push_assisted(&mut self, cx: &mut Context<Self>) {
-        let Some((branch, remote, name)) = self.push_target() else {
+        let Some(request) = self.push_request() else {
             self.ai.assisted.state = State::PushFailed("This repository has no remote to push to. Publish it first.".into());
             cx.notify();
             return;
@@ -374,25 +374,12 @@ impl MainWindow {
             return;
         }
         self.ai.assisted.state = State::Running(Phase::Pushing);
-        let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
         let path = self.path.clone();
-        self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), move |this, result| {
+        self.push_with(request, cx, move |this, result| {
             if this.path == path {
                 this.ai.assisted.state = result.map_or_else(|error| State::PushFailed(describe_error(&error)), |()| State::Idle);
             }
         });
-    }
-
-    /// The branch, and where a push of it goes: its upstream, or the first
-    /// remote, to publish it to.
-    fn push_target(&self) -> Option<(String, String, Option<String>)> {
-        let snapshot = self.snapshot.as_ref().ok()?;
-        let branch = snapshot.status.current_branch.clone()?;
-        let upstream = snapshot.status.current_upstream_branch.as_deref().filter(|_| snapshot.status.ahead_behind.is_some());
-        Some(match upstream.map(|u| split_upstream(u, &snapshot.remotes)) {
-            Some((remote, name)) => (branch, remote, Some(name)),
-            None => (branch, snapshot.remotes.first()?.clone(), None),
-        })
     }
 
     fn can_cancel_assisted(&self) -> bool {

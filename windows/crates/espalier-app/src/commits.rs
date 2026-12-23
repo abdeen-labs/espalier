@@ -118,7 +118,8 @@ impl MainWindow {
         entries.push(item("Create Tag…", MenuAction::TagCommit(sha.clone()), idle));
         if !commit.tags.is_empty() {
             entries.push(MenuEntry::Separator);
-            let delete = |label: &str, tag: &str| item(label, MenuAction::DeleteTag(tag.to_string()), idle);
+            // Only tags made here and not pushed yet can be deleted.
+            let delete = |label: &str, tag: &str| item(label, MenuAction::DeleteTag(tag.to_string()), idle && self.is_waiting_to_be_pushed(tag));
             entries.push(match commit.tags.as_slice() {
                 [tag] => delete(&format!("Delete Tag {tag}…"), tag),
                 tags => MenuEntry::Submenu { label: "Delete Tag".into(), entries: tags.iter().map(|tag| delete(tag, tag)).collect() },
@@ -252,9 +253,8 @@ impl MainWindow {
     }
 
     pub(crate) fn open_new_tag(&mut self, sha: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(name) = self.name_field("Tag name", window, cx) {
-            let label = Self::short(&sha);
-            self.sheet = Some(Sheet::NewTag { name, error: None, sha, label });
+        if let Some(name) = self.name_field("v1.0.0", window, cx) {
+            self.sheet = Some(Sheet::NewTag { name, sha });
             cx.notify();
         }
     }
@@ -272,8 +272,13 @@ impl MainWindow {
         self.run(
             format!("Deleting {name}"),
             cx,
-            move |rt, path, opts| espalier_git::delete_tag(rt, path, &name, opts),
-            |this, result| this.report_operation(result.map(|_| OperationResult::AlreadyUpToDate), String::new()),
+            move |rt, path, opts| espalier_git::delete_tag(rt, path, &name, opts).map(|_| name),
+            |this, result| {
+                if let Ok(name) = &result {
+                    this.unqueue_tags(&this.path.clone(), std::slice::from_ref(name));
+                }
+                this.report_operation(result.map(|_| OperationResult::AlreadyUpToDate), String::new());
+            },
         );
     }
 

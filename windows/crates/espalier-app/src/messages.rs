@@ -350,15 +350,21 @@ impl MainWindow {
                     Command::Pull,
                 )
             }
-            SyncAction::Push { remote, ahead } => make(
-                Icon::ArrowUp,
-                Icon::CircleArrowUp,
-                format!("Push commits to the {remote} remote"),
-                format!("You have {} waiting to be pushed to {place}.", if ahead == 1 { "1 local commit".into() } else { format!("{} local commits", count(ahead as usize)) }),
-                format!("Push {remote}"),
-                format!("Always available in the toolbar when there are local commits waiting to be pushed, or {}", keys(Command::Push)),
-                Command::Push,
-            ),
+            SyncAction::Push { remote, ahead } => {
+                let tags = self.tags_to_push().len();
+                let counted = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{} {one}s", count(n)) };
+                let kinds = [(ahead as usize, "commits", "local commit"), (tags, "tags", "tag")].into_iter().filter(|(n, ..)| *n > 0);
+                let (kinds, counts): (Vec<_>, Vec<_>) = kinds.map(|(n, kind, one)| (kind, counted(n, one))).unzip();
+                make(
+                    Icon::ArrowUp,
+                    Icon::CircleArrowUp,
+                    format!("Push {} to the {remote} remote", kinds.join(" and ")),
+                    format!("You have {} waiting to be pushed to {place}.", counts.join(" and ")),
+                    format!("Push {remote}"),
+                    format!("Always available in the toolbar when there are local commits waiting to be pushed, or {}", keys(Command::Push)),
+                    Command::Push,
+                )
+            }
             SyncAction::Fetch { .. } if is_github && self.current_pull_request().is_none() && !self.is_on_default_branch() => {
                 let published = format!("The current branch ({branch}) is already published to GitHub.");
                 let (command, next) = if self.store.preferences.suggests_creating_pull_requests {

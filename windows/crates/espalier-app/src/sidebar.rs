@@ -274,7 +274,23 @@ impl MainWindow {
         let open_branches = self.section_is_open("branches", true);
         let content = Content::of(s, filter);
         let is_filtering = !filter.is_empty();
-        let header = self.section_header("branches", "Branches", content.branch_count(), open_branches, cx).child(
+        let header = self.section_header("branches", "Branches", content.branch_count(), open_branches, cx).children(self.pruned_menu().map(|entries| {
+            let menu = entries.clone();
+            div()
+                .id("more-branch-actions")
+                .mr(px(8.))
+                .cursor_pointer()
+                .tooltip(crate::tooltip::tooltip(t, "More"))
+                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), menu.clone(), cx)))
+                .child(icon(Icon::Ellipsis, 14., t.col(t.definition.text3)))
+        })).on_mouse_down(
+            gpui::MouseButton::Right,
+            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                if let Some(entries) = this.pruned_menu() {
+                    this.open_menu(event.position, entries, cx);
+                }
+            }),
+        ).child(
             div()
                 .id("new-branch")
                 .cursor_pointer()
@@ -496,15 +512,25 @@ impl MainWindow {
 
     fn tag_row(&self, name: &str, sha: &str, cx: &mut Context<Self>) -> AnyElement {
         let (menu_name, menu_sha) = (name.to_string(), sha.to_string());
+        let is_waiting = self.is_waiting_to_be_pushed(name) && self.snapshot.as_ref().is_ok_and(|s| !s.remotes.is_empty());
+        let arrow = is_waiting.then(|| {
+            div()
+                .id(SharedString::from(format!("not-pushed-{name}")))
+                .flex_shrink_0()
+                .tooltip(crate::tooltip::tooltip(&self.theme, "This tag hasn't been pushed yet"))
+                .child(icon(Icon::CircleArrowUp, 14., self.theme.col(self.theme.definition.text3)))
+        });
         self.place_row(format!("tag:{name}"), Icon::Tag, Some(TAGS), name.to_string(), Place::Tag(name.to_string()), cx)
+            .children(arrow)
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    let delete = if this.is_waiting_to_be_pushed(&menu_name) { MenuEntry::item } else { MenuEntry::disabled };
                     let entries = vec![
                         MenuEntry::item("Create Branch from Tag…", MenuAction::BranchFromCommit(menu_sha.clone())),
                         MenuEntry::item("Copy Tag Name", MenuAction::Copy(menu_name.clone())),
                         MenuEntry::Separator,
-                        MenuEntry::item("Delete Tag…", MenuAction::DeleteTag(menu_name.clone())),
+                        delete("Delete Tag…", MenuAction::DeleteTag(menu_name.clone())),
                     ];
                     this.open_menu(event.position, entries, cx);
                 }),

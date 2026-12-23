@@ -50,7 +50,7 @@ fn branches_to_push(current: Option<&str>, default: Option<&str>) -> Vec<String>
     default.filter(|d| *d != current).into_iter().chain([current]).map(String::from).collect()
 }
 
-fn publish(runtime: &GitRuntime, path: &std::path::Path, account: &Account, transport: &dyn espalier_github::Transport, new: &NewRepository, branches: &[String]) -> Published {
+fn publish(runtime: &GitRuntime, path: &std::path::Path, account: &Account, transport: &dyn espalier_github::Transport, new: &NewRepository, branches: &[String], tags: &[String]) -> Published {
     let options = ExecOptions::default();
     // Adding origin after GitHub made the repository would fail.
     match espalier_git::remote_urls(runtime, path, &options) {
@@ -65,8 +65,11 @@ fn publish(runtime: &GitRuntime, path: &std::path::Path, account: &Account, tran
     };
     let after = || {
         espalier_git::add_remote(runtime, path, "origin", &created.clone_url, &options).map_err(|e| format!("Couldn't add it as origin: {}", described(&e)))?;
-        for branch in branches {
-            espalier_git::push(runtime, path, "origin", branch, None, &options)
+        for (ix, branch) in branches.iter().enumerate() {
+            // The tags go along with the first.
+            let tags = if ix == 0 { tags.to_vec() } else { Vec::new() };
+            let request = espalier_git::PushRequest { remote: "origin".into(), branch: branch.clone(), tags, ..Default::default() };
+            espalier_git::push_all(runtime, path, &request, &options)
                 .map_err(|e| format!("Couldn't push {branch}: {}", espalier_git::describe_error(&e)))?;
         }
         Ok::<_, String>(())
@@ -177,14 +180,15 @@ impl MainWindow {
         let default = s.default_ref.as_deref().and_then(|r| r.strip_prefix("refs/heads/"));
         // Nothing to push before the first commit, or from a detached HEAD.
         let branches = branches_to_push(s.status.current_branch.as_deref().filter(|_| s.status.current_tip.is_some()), default);
+        let tags = self.tags_to_push().to_vec();
         let (path, transport, key) = (sheet.path.clone(), self.github.transport.clone(), account.key());
         self.busy = Some(format!("Publishing {}", new.name));
         sheet.is_publishing = true;
         sheet.problem = None;
         self.sheet = Some(Sheet::Publish(sheet));
         let task = cx.background_executor().spawn({
-            let path = path.clone();
-            async move { publish(&runtime, &path, &account, &*transport, &new, &branches) }
+            let (path, tags) = (path.clone(), tags.clone());
+            async move { publish(&runtime, &path, &account, &*transport, &new, &branches, &tags) }
         });
         cx.spawn(async move |this, cx| {
             let published = task.await;
@@ -202,6 +206,9 @@ impl MainWindow {
                         if let Some(record) = this.store.record_mut(&path) {
                             record.account = Some(key);
                             this.store.save();
+                        }
+                        if problem.is_none() {
+                            this.unqueue_tags(&path, &tags);
                         }
                         this.notice = problem.map(|message| Notice::error(message));
                         this.github.accounts_changed();
@@ -351,18 +358,18 @@ mod tests {
         let branches = branches_to_push(Some("tides"), Some("main"));
         let answer = |status, body: String| Answers(Mutex::new(vec![(status, body)]));
 
-        let refused = publish(&runtime, &path, &account(), &answer(422, r#"{"message":"No"}"#.into()), &new, &branches);
+        let refused = publish(&runtime, &path, &account(), &answer(422, r#"{"message":"No"}"#.into()), &new, &branches, &[]);
         assert!(matches!(refused, Published::Refused(why) if why == "No"));
         assert_eq!(git(&["remote"]), "");
 
         let url = server.to_str().unwrap().replace('\\', "/");
         let body = format!(r#"{{"name":"repo","owner":{{"login":"octo"}},"html_url":"https://github.com/octo/repo","clone_url":"{url}"}}"#);
-        let made = publish(&runtime, &path, &account(), &answer(201, body), &new, &branches);
+        let made = publish(&runtime, &path, &account(), &answer(201, body), &new, &branches, &[]);
         assert!(matches!(made, Published::Created(None)));
         assert_eq!(git(&["for-each-ref", "--format=%(refname:short) %(upstream:short)", "refs/heads"]), "main origin/main\ntides origin/tides");
 
         // With an origin already, GitHub isn't asked.
-        let again = publish(&runtime, &path, &account(), &Answers(Mutex::new(vec![])), &new, &branches);
+        let again = publish(&runtime, &path, &account(), &Answers(Mutex::new(vec![])), &new, &branches, &[]);
         assert!(matches!(again, Published::Refused(_)));
     }
 

@@ -247,7 +247,7 @@ fn pushes_a_linked_worktree_and_leaves_the_others() {
     // Commits on main that nobody asked to push.
     made.repo.git(&["commit", "-q", "--allow-empty", "-m", "Main"]);
     let remote_main = env.git(made.remote.path(), &["rev-parse", "main"]);
-    let target = push_worktree(&env.rt, &made.feature, &env.opts).unwrap();
+    let (target, _) = push_worktree(&env.rt, &made.feature, &[], &env.opts).unwrap();
     assert_eq!((target.branch.as_str(), target.ahead_behind), ("feature", Some((1, 0))));
     assert_eq!(env.git(made.remote.path(), &["rev-parse", "feature"]).trim(), made.repo.head("feature"));
     assert_eq!(env.git(made.remote.path(), &["rev-parse", "main"]), remote_main);
@@ -266,7 +266,7 @@ fn says_how_far_behind_a_branch_is_and_never_forces_it() {
     made.in_feature(&["commit", "-q", "--allow-empty", "-m", "Mine too"]);
     let target = push_target(&env.rt, &made.feature, &env.opts).unwrap().unwrap();
     assert_eq!(target.ahead_behind, Some((2, 1)));
-    assert!(push_worktree(&env.rt, &made.feature, &env.opts).is_err());
+    assert!(push_worktree(&env.rt, &made.feature, &[], &env.opts).is_err());
     assert_eq!(env.git(made.remote.path(), &["rev-parse", "feature"]), theirs);
 }
 

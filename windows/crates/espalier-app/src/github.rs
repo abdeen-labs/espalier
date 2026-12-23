@@ -442,7 +442,7 @@ impl MainWindow {
                 },
                 cx,
             ),
-            Some(SyncAction::Push { ahead, .. }) => {
+            Some(SyncAction::Push { ahead: ahead @ 1.., .. }) => {
                 let message = if ahead == 1 {
                     format!("{branch} has 1 local commit that hasn't been pushed. Push it before opening the pull request?")
                 } else {

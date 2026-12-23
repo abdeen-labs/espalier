@@ -4,8 +4,8 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_error, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
-    SwitchOutcome, SyncAction,
+    create_branch, describe_error, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
+    SwitchOutcome,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
 
@@ -55,7 +55,7 @@ pub enum Sheet {
     /// "Rename Worktree": its new name, and its folder.
     RenameWorktree { name: Entity<TextField>, path: std::path::PathBuf },
     /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
-    NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
+    NewTag { name: Entity<TextField>, sha: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
     CherryPick { shas: Vec<String>, pick: crate::branch_popover::BranchPick, is_on_current: bool },
     Squash(Box<crate::rewriting::SquashSheet>),
@@ -265,12 +265,7 @@ impl MainWindow {
         cx.subscribe(&name, |this, _, event, cx| match event {
             FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
-            FieldEvent::Changed => {
-                if let Some(Sheet::NewTag { error, .. }) = &mut this.sheet {
-                    *error = None;
-                }
-                cx.notify();
-            }
+            FieldEvent::Changed => cx.notify(),
         })
         .detach();
         let handle = name.read(cx).focus_handle(cx);
@@ -375,18 +370,11 @@ impl MainWindow {
             Some(Sheet::OpenWith(sheet)) => self.open_with_now(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
-            Some(Sheet::NewTag { name, sha, label, .. }) => {
-                let text = name.read(cx).text().trim().to_string();
-                let Some(runtime) = self.runtime.clone() else { return };
-                if let Err(message) = espalier_git::check_tag_name(&runtime, &self.path, &text, &ExecOptions::default()) {
-                    self.sheet = Some(Sheet::NewTag { name, error: Some(message), sha, label });
-                    cx.notify();
-                    return;
-                }
-                self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts), |this, result| {
-                    if let Err(error) = result {
-                        this.notice = Some(Notice::error(describe_branch_error(&error)));
-                    }
+            Some(Sheet::NewTag { name, sha }) => {
+                let (text, _) = self.tag_name(name.read(cx).text());
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts).map(|_| text), |this, result| match result {
+                    Ok(name) => this.queue_tag(name),
+                    Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
                 });
             }
             Some(Sheet::CherryPick { shas, pick, is_on_current }) => match &pick.selected {
@@ -469,6 +457,7 @@ impl MainWindow {
         match &self.sheet {
             Some(Sheet::NewBranch { name, .. }) => valid(name, None),
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
+            Some(Sheet::NewTag { name, .. }) => matches!(self.tag_name(name.read(cx).text()), (name, None) if !name.is_empty()),
             Some(Sheet::CreateFork(step)) => *step != crate::protection::ForkStep::Forking,
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
@@ -555,102 +544,6 @@ impl MainWindow {
             self.sheet = None;
         }
         cx.notify();
-    }
-
-    /// "Pull origin", or with Rebase where the repository's set to.
-    pub(crate) fn pull_title(&self, remote: &str) -> String {
-        let rebases = self.snapshot.as_ref().is_ok_and(|s| s.pull_rebases);
-        if rebases { format!("Pull {remote} with Rebase") } else { format!("Pull {remote}") }
-    }
-
-    /// What the sync button does now.
-    pub(crate) fn sync_action(&self) -> Option<SyncAction> {
-        let snapshot = self.snapshot.as_ref().ok()?;
-        let action = SyncAction::for_status(&snapshot.status, &snapshot.remotes);
-        // Diverged only because the app rewrote what was pushed.
-        if let SyncAction::Pull { remote, ahead: ahead @ 1.., behind } = &action {
-            let branch = snapshot.status.current_branch.as_deref().unwrap_or_default();
-            if self.rewrite_lease(branch).is_some() {
-                return Some(SyncAction::ForcePush { remote: remote.clone(), ahead: *ahead, behind: *behind });
-            }
-        }
-        Some(action)
-    }
-
-    /// Fetches the current branch's remote, or the default one.
-    pub(crate) fn fetch_now(&mut self, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
-        let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, false);
-        let Some(remote) = remotes.first().cloned() else { return };
-        self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| {
-            if let Err(error) = result {
-                this.notice = Some(Notice::error(describe_error(&error)));
-            }
-        });
-    }
-
-    /// Pushes the current branch after a commit, publishing one that isn't
-    /// on a remote yet.
-    pub(crate) fn push_commits(&mut self, cx: &mut Context<Self>) {
-        let Ok(snapshot) = &self.snapshot else { return };
-        let Some(branch) = snapshot.status.current_branch.clone() else { return };
-        let upstream = snapshot.status.current_upstream_branch.as_deref().filter(|_| snapshot.status.ahead_behind.is_some());
-        let target = upstream.map(|u| split_upstream(u, &snapshot.remotes)).map(|(remote, name)| (remote, Some(name)));
-        let Some((remote, name)) = target.or_else(|| Some((snapshot.remotes.first()?.clone(), None))) else {
-            self.notice = Some(Notice::error("The commit wasn't pushed: this repository has no remote.".into()));
-            return;
-        };
-        let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
-        self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), |this, result| {
-            if let Err(error) = result {
-                if this.offer_fork(&error) {
-                    return;
-                }
-                this.notice = Some(Notice::error(describe_error(&error)));
-            }
-        });
-    }
-
-    /// Runs the sync button's action.
-    pub(crate) fn run_sync(&mut self, cx: &mut Context<Self>) {
-        let (Some(action), Ok(snapshot)) = (self.sync_action(), &self.snapshot) else { return };
-        let branch = snapshot.status.current_branch.clone().unwrap_or_default();
-        let upstream = snapshot.status.current_upstream_branch.clone();
-        let remotes = snapshot.remotes.clone();
-        let split = move || upstream.as_deref().map(|u| split_upstream(u, &remotes));
-        let (label, job): (String, Box<dyn FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<(), GitError> + Send>) =
-            match action {
-                SyncAction::NoRemote => return self.open_publish_sheet(cx),
-                SyncAction::DetachedHead => return,
-                SyncAction::ForcePush { .. } => {
-                    self.request_force_push(cx);
-                    return;
-                }
-                SyncAction::PublishBranch { remote } => {
-                    (format!("Publishing {branch}"), Box::new(move |rt, path, opts| push(rt, path, &remote, &branch, None, opts)))
-                }
-                SyncAction::Push { remote, .. } => {
-                    let (name, remote_branch) = split().unwrap_or((remote.clone(), branch.clone()));
-                    (format!("Pushing {remote}"), Box::new(move |rt, path, opts| push(rt, path, &name, &branch, Some(&remote_branch), opts)))
-                }
-                SyncAction::Pull { remote, .. } => {
-                    let name = split().map(|(r, _)| r).unwrap_or(remote.clone());
-                    (format!("Pulling {remote}"), Box::new(move |rt, path, opts| pull(rt, path, &name, opts)))
-                }
-                SyncAction::Fetch { .. } => {
-                    self.fetch_now(cx);
-                    return;
-                }
-            };
-        self.run(label, cx, job, |this, result| {
-            if let Err(error) = result {
-                this.github.creates_after_push = false;
-                if this.offer_fork(&error) {
-                    return;
-                }
-                this.notice = Some(Notice::error(describe_error(&error)));
-            }
-        });
     }
 
     /// Runs `job` with git off the main thread, showing `label` meanwhile,
@@ -834,10 +727,7 @@ impl MainWindow {
                     Some(list),
                 )
             }
-            Sheet::NewTag { name, error, label, .. } => {
-                let content = self.name_sheet_content(name, error.as_deref());
-                ("New Tag".into(), Some(format!("The tag goes on commit {label}.")), SHEET_COMPACT_WIDTH, "Create Tag".into(), Some(content))
-            }
+            Sheet::NewTag { name, .. } => ("Create Tag".into(), None, SHEET_COMPACT_WIDTH, "Create Tag".into(), Some(self.new_tag_content(name, cx))),
             Sheet::CherryPick { shas, pick, .. } => {
                 let button = self.cherry_pick_button(shas, pick.selected.as_deref(), self.pick_matches_nothing(pick));
                 (Self::cherry_pick_title(shas), None, SHEET_STANDARD_WIDTH, button, Some(self.compare_branch_content(pick, cx)))
@@ -854,7 +744,7 @@ impl MainWindow {
                 let problem = Self::worktree_name_problem(path, name.read(cx).text());
                 let delete = self.theme.definition.delete;
                 let content = self
-                    .name_sheet_content(name, None)
+                    .name_sheet_content(name)
                     .children(problem.map(|p| self.icon_line(crate::icons::Icon::StatusInvalid, delete, delete, p)));
                 let button = format!("Rename {}", path.file_name().unwrap_or_default().to_string_lossy());
                 ("Rename Worktree".into(), None, SHEET_COMPACT_WIDTH, button, Some(content))
@@ -882,34 +772,48 @@ impl MainWindow {
     }
 
     /// A sheet's name field, and why the last name was refused.
-    pub(crate) fn name_sheet_content(&self, name: &Entity<TextField>, error: Option<&str>) -> Div {
-        let t = self.theme;
+    pub(crate) fn name_sheet_content(&self, name: &Entity<TextField>) -> Div {
+        div().flex().flex_col().gap(px(8.)).child(self.capsule_field(name))
+    }
+
+    /// The tag a typed name makes, and why it can't.
+    fn tag_name(&self, text: &str) -> (String, Option<String>) {
+        let Ok(s) = &self.snapshot else { return (String::new(), None) };
+        let branches: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).chain(s.remote_branches.iter().map(|(name, _)| name.as_str())).collect();
+        let tags: Vec<&str> = s.tags.iter().map(|(name, _)| name.as_str()).collect();
+        crate::branch_place::validate_tag_name(text, &branches, &tags)
+    }
+
+    /// Create Tag: the name, what it becomes or what's wrong with it, and
+    /// the newest tags like it (CreateTagForm).
+    fn new_tag_content(&self, field: &Entity<TextField>, cx: &gpui::App) -> Div {
+        let t = &self.theme;
         let d = &t.definition;
-        {
-            {
-                let field = div()
-                    .h(px(28.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(d.radii.small))
-                    .bg(t.col(d.quiet))
-                    .border_1()
-                    .border_color(t.col(if error.is_some() { d.delete } else { d.line2 }))
-                    .child(div().flex_1().child(name.clone()));
-                let mut content = div().flex().flex_col().gap(px(6.)).child(field);
-                if let Some(error) = error {
-                    content = content.child(sans(div(), &t, 12.0, 500).text_color(t.col(d.delete)).child(error.to_string()));
-                }
-                content
-            }
-        }
+        let text = field.read(cx).text();
+        let (name, problem) = self.tag_name(text);
+        let message = match problem {
+            Some(problem) => Some(self.icon_line(crate::icons::Icon::StatusInvalid, d.delete, d.delete, problem)),
+            None if !text.is_empty() && name != text => Some(self.icon_line(crate::icons::Icon::Info, d.text3, d.text2, format!("Will be created as {name}"))),
+            None => None,
+        };
+        let mut tags: Vec<&String> = self.snapshot.iter().flat_map(|s| &s.tags).map(|(name, _)| name).filter(|name| name.contains(text)).collect();
+        tags.sort_by(|a, b| crate::sidebar::natural_cmp(b, a));
+        tags.truncate(3);
+        let previous = if tags.is_empty() {
+            let none = if text.is_empty() { "No tags yet".to_string() } else { format!("No tags contain \u{201C}{text}\u{201D}") };
+            sans(div(), t, 12., 400).text_color(t.col(d.text3)).child(none)
+        } else {
+            let pill = |tag: &String| self.capsule(&crate::views::Capsule::Tag(tag.clone())).min_w_0();
+            div().flex().gap(px(6.)).overflow_hidden().children(tags.into_iter().map(pill))
+        };
+        let label = sans(div(), t, d.section_label_size, d.section_label_weight).text_color(t.col(d.text2)).child("Previous Tags");
+        self.name_sheet_content(field).children(message).child(div().pt(px(12.)).flex().flex_col().gap(px(8.)).child(label).child(previous))
     }
 
     /// A branch's name field, and what the typed name becomes or why it
     /// can't be used.
     fn branch_name_content(&self, name: &Entity<TextField>, renaming: Option<&str>, cx: &gpui::App) -> Div {
-        let content = self.name_sheet_content(name, None);
+        let content = self.name_sheet_content(name);
         let Ok(s) = &self.snapshot else { return content };
         let (sanitized, mut messages) = validate_branch_name(name.read(cx).text(), s, renaming);
         messages.extend(self.branch_name_rule(&sanitized).map(|(text, is_warning)| (!is_warning, text)));

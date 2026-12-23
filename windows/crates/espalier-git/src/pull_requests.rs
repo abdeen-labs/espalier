@@ -12,7 +12,7 @@ use crate::{ExecOptions, GitError, GitRuntime};
 /// The prefix of the remotes Espalier adds for forks, and the variable that
 /// marks one as its own.
 pub const FORK_REMOTE_PREFIX: &str = "espalier-";
-const FORK_MARK: &str = "espalierFork";
+pub(crate) const FORK_MARK: &str = "espalierFork";
 
 /// The branch a pull request is from.
 #[derive(Clone, Debug, PartialEq, Eq)]

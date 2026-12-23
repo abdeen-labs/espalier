@@ -36,6 +36,12 @@ pub struct RepositoryRecord {
     /// The fork's upstream remote points elsewhere, and stays so.
     #[serde(default)]
     pub ignores_upstream: bool,
+    /// The tags made in the app that no push took along yet.
+    #[serde(default)]
+    pub tags_to_push: Vec<String>,
+    /// When its merged branches were last looked through, in seconds.
+    #[serde(default)]
+    pub last_pruned: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

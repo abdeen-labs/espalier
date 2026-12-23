@@ -327,7 +327,7 @@ impl MainWindow {
             let (glyph, tint, color) = if *is_error { (Icon::StatusInvalid, d.delete, d.delete) } else { (Icon::Info, d.text3, d.text2) };
             self.icon_line(glyph, tint, color, text.clone())
         });
-        gpui::div().flex().flex_col().gap(px(8.)).child(self.name_sheet_content(&sheet.field, None)).children(message)
+        gpui::div().flex().flex_col().gap(px(8.)).child(self.name_sheet_content(&sheet.field)).children(message)
     }
 }
 

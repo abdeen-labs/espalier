@@ -14,16 +14,34 @@ use crate::views::MainWindow;
 use espalier_theme::text_style;
 
 const MENU_WIDTH: f32 = 240.;
-/// A menu whose choices say what they do.
 /// The app menu's list of menus, and a menu with shortcuts.
 const MENUS_WIDTH: f32 = 150.;
 const COMMANDS_WIDTH: f32 = 385.;
+/// A menu whose choices say what they do.
 const DESCRIBED_WIDTH: f32 = 320.;
 /// A choice with its description on two lines.
 const DESCRIBED_HEIGHT: f32 = 62.;
 const COMPACT_ITEM_HEIGHT: f32 = 24.;
 const ROOMY_ITEM_HEIGHT: f32 = 30.;
-const MENU_INSET: f32 = 5.;
+/// The check column.
+const CHECK_WIDTH: f32 = 12.;
+
+/// Metrics.Menu: a roomy menu's measures, or Frost's compact ones.
+struct Measures {
+    inset: f32,
+    row_padding: f32,
+    column_spacing: f32,
+    symbol_width: f32,
+    header_top: f32,
+    header_bottom: f32,
+    divider_inset: f32,
+    divider_spacing: f32,
+}
+
+const ROOMY: Measures = Measures { inset: 6., row_padding: 10., column_spacing: 8., symbol_width: 20., header_top: 8., header_bottom: 4., divider_inset: 14., divider_spacing: 5. };
+const COMPACT: Measures = Measures { inset: 5., row_padding: 8., column_spacing: 6., symbol_width: 16., header_top: 6., header_bottom: 3., divider_inset: 10., divider_spacing: 4. };
+/// A header's line.
+const HEADER_LINE: f32 = 14.;
 
 /// What a menu command does.
 #[derive(Clone, Debug)]
@@ -103,6 +121,10 @@ pub enum MenuAction {
     BranchFromCommit(String),
     TagCommit(String),
     DeleteTag(String),
+    RestorePruned(espalier_git::PrunedBranch),
+    /// Has a push also go to the remote, or no longer.
+    PushAlsoTo(String, bool),
+    ShowFetchFailure,
     CherryPick(Vec<String>),
     /// Which pull request suggestion Changes makes.
     SuggestCreatingPullRequests(bool),
@@ -139,6 +161,10 @@ pub enum MenuEntry {
     Item { label: String, action: MenuAction, enabled: bool },
     /// One of several choices, checked when it's the one in effect.
     Choice { label: String, description: Option<String>, checked: bool, action: MenuAction },
+    /// An alternative to a button's action, and what it does.
+    Alternative { glyph: Icon, label: String, description: String, action: MenuAction },
+    /// The heading of the rows under it.
+    Header(String),
     /// A branch or tag, only to read.
     Capsule(crate::views::Capsule),
     /// One of the app menu's commands, checked while it's on.
@@ -199,30 +225,58 @@ impl MainWindow {
         if self.theme.definition.is_frost() { COMPACT_ITEM_HEIGHT } else { ROOMY_ITEM_HEIGHT }
     }
 
+    fn measures(&self) -> Measures {
+        if self.theme.definition.is_frost() { COMPACT } else { ROOMY }
+    }
+
+    fn entry_height(&self, entry: &MenuEntry) -> f32 {
+        let m = self.measures();
+        match entry {
+            MenuEntry::Separator => 1. + m.divider_spacing * 2.,
+            MenuEntry::Header(_) => m.header_top + HEADER_LINE + m.header_bottom,
+            MenuEntry::Choice { description: Some(_), .. } => DESCRIBED_HEIGHT,
+            // About how many letters fit a line.
+            MenuEntry::Alternative { description, .. } => {
+                let lines: usize = description.lines().map(|l| l.chars().count().div_ceil(42)).sum();
+                30. + 15. * lines as f32
+            }
+            _ => self.item_height(),
+        }
+    }
+
     /// A menu's card, with its width and height.
     fn menu_card(&self, id: &'static str, entries: &[MenuEntry], open: Option<usize>, cx: &mut Context<Self>) -> (gpui::Stateful<gpui::Div>, f32, f32) {
         let t = self.theme;
         let d = &t.definition;
-        let is_described = entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. }));
+        let is_described = entries.iter().any(|e| matches!(e, MenuEntry::Choice { description: Some(_), .. } | MenuEntry::Alternative { .. }));
+        let m = self.measures();
+        let has_checks = entries.iter().any(|e| matches!(e, MenuEntry::Choice { .. }));
+        let has_symbols = entries.iter().any(|e| matches!(e, MenuEntry::Alternative { .. }));
+        // The check and symbol columns before the titles.
+        let checks = if has_checks { CHECK_WIDTH + m.column_spacing } else { 0. };
+        let leading = checks + if has_symbols { m.symbol_width + m.column_spacing } else { 0. };
         let width = match entries.first() {
-            Some(MenuEntry::Submenu { .. }) => MENUS_WIDTH,
+            Some(MenuEntry::Submenu { .. }) => {
+                let letters = entries.iter().map(|e| if let MenuEntry::Submenu { label, .. } = e { label.chars().count() } else { 0 }).max().unwrap_or(0);
+                MENUS_WIDTH.max(letters as f32 * 7. + 50.)
+            }
             Some(MenuEntry::Command { .. }) if entries.iter().all(|e| matches!(e, MenuEntry::Command { shortcut: None, .. })) => MENU_WIDTH,
             Some(MenuEntry::Command { .. }) => COMMANDS_WIDTH,
             _ if is_described => DESCRIBED_WIDTH,
             // About a letter's width each, for the longer items.
             _ => {
                 let longest = entries.iter().map(|e| match e {
-                    MenuEntry::Item { label, .. } | MenuEntry::Submenu { label, .. } => label.chars().count(),
+                    MenuEntry::Item { label, .. } | MenuEntry::Submenu { label, .. } | MenuEntry::Choice { label, .. } => label.chars().count(),
                     _ => 0,
                 });
-                (longest.max().unwrap_or(0) as f32 * 7. + 32.).clamp(MENU_WIDTH, COMMANDS_WIDTH)
+                (longest.max().unwrap_or(0) as f32 * 7. + 36. + leading).clamp(MENU_WIDTH, COMMANDS_WIDTH)
             }
         };
         let mut list = div()
             .id(id)
             .absolute()
             .w(px(width))
-            .p(px(MENU_INSET))
+            .p(px(m.inset))
             .flex()
             .flex_col()
             .rounded(px(d.radii.small + 3.))
@@ -231,16 +285,15 @@ impl MainWindow {
             .border_color(t.col(d.line))
             .shadow(card_shadow(&t))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let mut height = MENU_INSET * 2.;
+        let height = m.inset * 2. + entries.iter().map(|e| self.entry_height(e)).sum::<f32>();
         for (ix, entry) in entries.iter().enumerate() {
             match entry {
                 MenuEntry::Submenu { label, .. } => {
-                    height += self.item_height();
                     list = list.child(
                         sans(div(), &t, text_style::BODY, 400)
                             .id(SharedString::from(format!("{id}-{ix}")))
                             .h(px(self.item_height()))
-                            .px(px(8.))
+                            .px(px(m.row_padding))
                             .flex()
                             .items_center()
                             .rounded(px(d.radii.small))
@@ -264,16 +317,15 @@ impl MainWindow {
                     );
                 }
                 MenuEntry::Command { label, shortcut, is_on, enabled, command } => {
-                    height += self.item_height();
                     let command = *command;
                     list = list.child(
                         sans(div(), &t, text_style::BODY, 400)
                             .id(SharedString::from(format!("{id}-{ix}")))
                             .h(px(self.item_height()))
-                            .px(px(8.))
+                            .px(px(m.row_padding))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(m.column_spacing))
                             .rounded(px(d.radii.small))
                             .text_color(t.col(if *enabled { d.text } else { d.text3 }))
                             .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
@@ -295,25 +347,56 @@ impl MainWindow {
                     );
                 }
                 MenuEntry::Separator => {
-                    height += 9.;
-                    list = list.child(div().my(px(4.)).mx(px(6.)).h(px(1.)).bg(t.col(d.line)));
+                    list = list.child(div().my(px(m.divider_spacing)).mx(px(m.divider_inset - m.inset)).h(px(1.)).flex_shrink_0().bg(t.col(d.line)));
+                }
+                MenuEntry::Header(text) => {
+                    let text_color = t.col(d.text2);
+                    let title = if d.is_frost() { sans(div(), &t, d.section_label_size, d.section_label_weight) } else { sans(div(), &t, 11., 600) };
+                    list = list.child(title.pl(px(m.row_padding + leading)).pr(px(m.row_padding)).pt(px(m.header_top)).pb(px(m.header_bottom)).line_height(px(HEADER_LINE)).text_color(text_color).child(text.clone()));
+                }
+                MenuEntry::Alternative { glyph, label, description, action } => {
+                    let action = action.clone();
+                    list = list.child(
+                        div()
+                            .id(SharedString::from(format!("{id}-{ix}")))
+                            .px(px(m.row_padding))
+                            .py(px(5.))
+                            .flex()
+                            .items_start()
+                            .gap(px(m.column_spacing))
+                            .rounded(px(d.radii.small))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(t.col(d.selection)))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.menu = None;
+                                this.run_menu_action(action.clone(), window, cx);
+                                cx.notify();
+                            }))
+                            .children(has_checks.then(|| div().w(px(CHECK_WIDTH)).flex_shrink_0()))
+                            .child(div().w(px(m.symbol_width)).pt(px(2.)).flex_shrink_0().flex().justify_center().child(icon(*glyph, 14., t.col(d.text2))))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(sans(div(), &t, text_style::BODY, 400).text_color(t.col(d.text)).child(label.clone()))
+                                    .child(sans(div(), &t, 11., 400).text_color(t.col(d.text2)).child(description.clone())),
+                            ),
+                    );
                 }
                 MenuEntry::Capsule(capsule) => {
-                    height += self.item_height();
-                    list = list.child(div().h(px(self.item_height())).px(px(8.)).flex().items_center().child(self.capsule(capsule)));
+                    list = list.child(div().h(px(self.item_height())).px(px(m.row_padding)).flex().items_center().child(self.capsule(capsule)));
                 }
                 MenuEntry::Choice { label, description, checked, action } => {
-                    let row_height = if description.is_some() { DESCRIBED_HEIGHT } else { self.item_height() };
-                    height += row_height;
+                    let row_height = self.entry_height(entry);
                     let action = action.clone();
                     list = list.child(
                         div()
                             .id(SharedString::from(format!("{id}-{ix}")))
                             .h(px(row_height))
-                            .px(px(8.))
+                            .px(px(m.row_padding))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(m.column_spacing))
                             .rounded(px(d.radii.small))
                             .cursor_pointer()
                             .hover(|s| s.bg(t.col(d.selection)))
@@ -323,6 +406,7 @@ impl MainWindow {
                                 cx.notify();
                             }))
                             .child(div().w(px(12.)).flex_shrink_0().children(checked.then(|| icon(Icon::Check, 12., t.col(d.palette.accent)))))
+                            .children(has_symbols.then(|| div().w(px(m.symbol_width)).flex_shrink_0()))
                             .child(
                                 div()
                                     .flex_1()
@@ -333,16 +417,16 @@ impl MainWindow {
                     );
                 }
                 MenuEntry::Item { label, action, enabled } => {
-                    height += self.item_height();
                     let action = action.clone();
                     let enabled = *enabled;
                     let mut row = div()
                         .id(SharedString::from(format!("{id}-{ix}")))
                         .h(px(self.item_height()))
-                        .px(px(8.))
+                        .px(px(m.row_padding))
                         .flex()
                         .items_center()
                         .rounded(px(d.radii.small))
+                        .children((leading > 0.).then(|| div().w(px(leading)).flex_shrink_0()))
                         .child(
                             sans(div(), &t, text_style::BODY, 400)
                                 .text_color(t.col(if enabled { d.text } else { d.text3 }))
@@ -384,11 +468,12 @@ impl MainWindow {
             let MenuEntry::Submenu { entries, .. } = menu.entries.get(ix)? else { return None };
             let (card, card_width, height) = self.menu_card(SUBMENU, entries, menu.nested, cx);
             let left = x + px(width - 3.);
-            let top = (y + px(self.item_height() * ix as f32)).min(viewport.height - px(height + 8.)).max(px(8.));
+            let above: f32 = menu.entries[..ix].iter().map(|e| self.entry_height(e)).sum();
+            let top = (y + px(above)).min(viewport.height - px(height + 8.)).max(px(8.));
             nested = menu.nested.and_then(|ix| {
                 let MenuEntry::Submenu { entries: inner, .. } = entries.get(ix)? else { return None };
                 let (card, width, height) = self.menu_card("nested-menu", inner, None, cx);
-                let above: f32 = entries[..ix].iter().map(|e| if matches!(e, MenuEntry::Separator) { 9. } else { self.item_height() }).sum();
+                let above: f32 = entries[..ix].iter().map(|e| self.entry_height(e)).sum();
                 let left = (left + px(card_width - 3.)).min(viewport.width - px(width + 8.)).max(px(8.));
                 Some(card.left(left).top((top + px(above)).min(viewport.height - px(height + 8.)).max(px(8.))))
             });
@@ -492,6 +577,9 @@ impl MainWindow {
             MenuAction::RevertCommit(sha) => self.revert_now(sha, cx),
             MenuAction::BranchFromCommit(sha) => self.open_branch_from_commit(sha, window, cx),
             MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),
+            MenuAction::RestorePruned(branch) => self.restore_pruned(branch, cx),
+            MenuAction::PushAlsoTo(name, is_on) => self.toggle_push_destination(name, is_on, cx),
+            MenuAction::ShowFetchFailure => self.show_fetch_failure(window),
             MenuAction::DeleteTag(name) => self.request_delete_tag(name, cx),
             MenuAction::CherryPick(shas) => self.open_cherry_pick(shas, window, cx),
             MenuAction::Squash { shas, onto } => self.request_squash(shas, onto, window, cx),

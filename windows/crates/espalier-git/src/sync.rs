@@ -76,7 +76,11 @@ pub fn split_upstream(upstream: &str, remotes: &[String]) -> (String, String) {
 
 /// Fetches `remote`, pruning branches it no longer has.
 pub fn fetch(runtime: &GitRuntime, path: &Path, remote: &str, base: &ExecOptions) -> Result<(), GitError> {
-    runtime.git(&["fetch", "--prune", "--recurse-submodules=on-demand", "--", remote], path, "fetch", base)?;
+    let mut args = vec!["fetch", "--prune", "--recurse-submodules=on-demand", "--", remote];
+    if base.stop.is_some() {
+        args.insert(1, "--progress");
+    }
+    runtime.git(&args, path, "fetch", base)?;
     Ok(())
 }
 
@@ -127,7 +131,9 @@ pub fn fetch_and_fast_forward(runtime: &GitRuntime, path: &Path, remotes: &[Stri
     }
     // The fetch is what was asked for; a branch that stays behind is no
     // failure of it.
-    let _ = fast_forward_other_branches(runtime, path, base);
+    if !matches!(result, Err(GitError::Stopped)) {
+        let _ = fast_forward_other_branches(runtime, path, base);
+    }
     result
 }
 
@@ -169,10 +175,16 @@ pub fn pull(runtime: &GitRuntime, path: &Path, remote: &str, base: &ExecOptions)
     if config_value(runtime, path, "pull.ff", base)?.is_none() {
         args.push("--ff");
     }
+    if base.stop.is_some() {
+        args.push("--progress");
+    }
     args.extend(["--recurse-submodules", "--", remote]);
     let mut options = base.clone();
     options.success_exit_codes = vec![0, 1];
     let output = runtime.git(&args, path, "pull", &options)?;
+    if output.exit_code != 0 && base.stop.as_ref().is_some_and(|s| s.is_stopped()) {
+        return Err(GitError::Stopped);
+    }
     if output.exit_code != 0 {
         // A merge's conflicts are reported on standard output.
         return Err(GitError::Failed {

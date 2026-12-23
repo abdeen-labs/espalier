@@ -102,24 +102,7 @@ fn converse(pipe: &Pipe, host: &Arc<Host>) {
 /// The ssh that `process`, a helper, was started for, so that a second
 /// question from the same one is known; 0 when there's none.
 pub fn asking_ssh(process: u32) -> u32 {
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-    let mut processes = std::collections::HashMap::new();
-    // SAFETY: the entry says its size, and the snapshot is closed after.
-    unsafe {
-        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snapshot == INVALID_HANDLE_VALUE {
-            return 0;
-        }
-        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
-        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
-        let mut more = Process32FirstW(snapshot, &mut entry);
-        while more != 0 {
-            let end = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
-            processes.insert(entry.th32ProcessID, (entry.th32ParentProcessID, String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase()));
-            more = Process32NextW(snapshot, &mut entry);
-        }
-        CloseHandle(snapshot);
-    }
+    let processes = crate::stopping::processes();
     // ssh starts the helper from a copy of itself, so the farthest one in
     // the line is the ssh that asks.
     let (mut found, mut current) = (0, process);

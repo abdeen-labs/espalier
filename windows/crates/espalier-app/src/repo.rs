@@ -122,6 +122,8 @@ pub struct RepoSnapshot {
     /// The remotes, `origin` first.
     pub remotes: Vec<String>,
     pub pull_rebases: bool,
+    /// The user's remotes, and whether a push also goes to each.
+    pub push_remotes: Vec<(String, bool)>,
     /// A merge, rebase, cherry-pick or revert git is in the middle of.
     pub in_progress: Option<espalier_git::InProgress>,
     /// The git folder.
@@ -176,13 +178,14 @@ impl RepoSnapshot {
             let git_dir = scope.spawn(|| espalier_git::git_dir(runtime, path, options));
             let worktrees = scope.spawn(|| espalier_git::list_worktrees(runtime, path, options));
             let rebases = scope.spawn(|| espalier_git::pull_rebases(runtime, path, options));
+            let push_remotes = scope.spawn(|| espalier_git::push_remotes(runtime, path, options).unwrap_or_default());
             (
                 join(status),
                 (join(refs), join(tags), join(remote_tips), join(remote_head), join(default_setting), join(recent)),
-                (join(ident), join(remotes), join(stashes), join(git_dir), join(worktrees), join(rebases)),
+                (join(ident), join(remotes), join(stashes), join(git_dir), join(worktrees), (join(rebases), join(push_remotes))),
             )
         });
-        let (status, (refs, tags, remote_tips, remote_head, default_setting, recent), (ident, remotes, stashes, git_dir, worktrees, pull_rebases)) = first;
+        let (status, (refs, tags, remote_tips, remote_head, default_setting, recent), (ident, remotes, stashes, git_dir, worktrees, (pull_rebases, push_remotes))) = first;
         let status = status?.ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
         let (refs, tags, remote_tips, recent) = (refs?, tags?, remote_tips?, recent?);
         let (remotes, stashes, git_dir, worktrees) = (remotes?, stashes?, git_dir?, worktrees?);
@@ -376,6 +379,7 @@ impl RepoSnapshot {
             author,
             remotes,
             pull_rebases,
+            push_remotes,
             in_progress,
             git_dir,
             conflict_markers,

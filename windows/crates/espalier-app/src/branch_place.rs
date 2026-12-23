@@ -676,6 +676,29 @@ impl MainWindow {
     }
 }
 
+/// GitHub refuses longer tag names, in UTF-16 units.
+const MAX_TAG_NAME_LENGTH: usize = 245;
+
+/// What a typed tag name becomes, and why it can't be used
+/// (TagOperations.swift's tagNameError).
+pub fn validate_tag_name(text: &str, branches: &[&str], tags: &[&str]) -> (String, Option<String>) {
+    let name = espalier_git::sanitized_ref_name(text);
+    if name.is_empty() {
+        return (name, (!text.is_empty()).then(|| format!("{text} is not a valid name.")));
+    }
+    let problem = if name.encode_utf16().count() > MAX_TAG_NAME_LENGTH {
+        Some(format!("The tag name cannot be longer than {MAX_TAG_NAME_LENGTH} characters"))
+    } else if branches.contains(&name.as_str()) {
+        Some(format!("A branch named {name} already exists"))
+    } else {
+        espalier_git::ref_name_conflict(&name, tags.iter().copied()).map(|conflict| {
+            let existing = conflict.existing;
+            if conflict.is_same_name { format!("A tag named {existing} already exists") } else { format!("A tag named {existing} already exists, so {name} can't be used") }
+        })
+    };
+    (name, problem)
+}
+
 /// What a typed branch name becomes, and what to say about it: errors
 /// refuse it (BranchNameValidation).
 pub fn validate_branch_name(text: &str, s: &RepoSnapshot, renaming: Option<&str>) -> (String, Vec<(bool, String)>) {
@@ -694,6 +717,10 @@ pub fn validate_branch_name(text: &str, s: &RepoSnapshot, renaming: Option<&str>
     if renaming == Some(name.as_str()) {
         return (name, messages);
     }
+    if s.remote_branches.iter().any(|(r, _)| *r == name) {
+        messages.push((true, format!("A branch named {name} already exists.")));
+        return (name, messages);
+    }
     let others = s.branches.iter().map(|b| b.name.as_str()).filter(|n| Some(*n) != renaming);
     if let Some(conflict) = espalier_git::ref_name_conflict(&name, others) {
         let existing = conflict.existing;
@@ -705,6 +732,8 @@ pub fn validate_branch_name(text: &str, s: &RepoSnapshot, renaming: Option<&str>
                 format!("A branch named {existing} already exists, so {name} can't be used.")
             },
         ));
+    } else if s.tags.iter().any(|(tag, _)| *tag == name) {
+        messages.push((true, format!("A tag named {name} already exists.")));
     } else if renaming.is_none() && s.remote_branches.iter().any(|(r, _)| split_upstream(r, &s.remotes).1 == name) {
         messages.push((false, format!("A branch named {name} already exists on the remote.")));
     }

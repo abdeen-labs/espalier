@@ -9,7 +9,7 @@ use std::time::SystemTime;
 use crate::branching::checkout_target;
 use crate::worktrees::same_folder;
 use crate::{
-    get_commits, get_remotes, get_status, git_dir, in_progress, is_conflicted, list_worktrees, push, remove_worktree, split_upstream,
+    get_commits, get_remotes, get_status, git_dir, in_progress, is_conflicted, list_worktrees, push_all, PushRequest, Pushed, remove_worktree, split_upstream,
     AppFileStatusKind, CheckoutTarget, ExecOptions, GitError, GitRuntime, InProgress, Worktree,
 };
 
@@ -195,11 +195,19 @@ pub fn push_target(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Res
     Ok(Ok(PushTarget { branch, remote: remote.into(), remote_branch: remote_branch.into(), ahead_behind }))
 }
 
-/// Pushes what `push_target` says, reading it again first.
-pub fn push_worktree(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<PushTarget, GitError> {
+/// Pushes what `push_target` says, reading it again first, with the
+/// repository's `tags` waiting to be pushed.
+pub fn push_worktree(runtime: &GitRuntime, path: &Path, tags: &[String], base: &ExecOptions) -> Result<(PushTarget, Pushed), GitError> {
     let target = push_target(runtime, path, base)?.map_err(|refusal| GitError::Parse(refusal.message()))?;
-    push(runtime, path, &target.remote, &target.branch, Some(&target.remote_branch), base)?;
-    Ok(target)
+    let request = PushRequest {
+        remote: target.remote.clone(),
+        branch: target.branch.clone(),
+        remote_branch: Some(target.remote_branch.clone()),
+        tags: tags.to_vec(),
+        ..Default::default()
+    };
+    let pushed = push_all(runtime, path, &request, base)?;
+    Ok((target, pushed))
 }
 
 /// The remote `branch` is set to follow, whether or not it's still there.

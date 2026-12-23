@@ -556,7 +556,7 @@ impl MainWindow {
                     .children(c.tags.iter().take(2).map(|tag| self.capsule(&Capsule::Tag(tag.clone())).flex_shrink_0()))
                     .children((c.tags.len() > 2).then(|| sans(div().flex_shrink_0(), t, 11., 500).text_color(t.col(d.text2)).child(format!("+{}", c.tags.len() - 2))))
                     .child(title)
-                    .children(row.is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, crate::views::UNPUSHED_GLYPH_SIZE, t.col(d.palette.accent))))),
+                    .children(self.unpushed_tooltip(row.is_unpushed, &c.tags).map(|why| self.unpushed_arrow(&c.sha, why))),
             )
             .child(sans(div().min_w_0().truncate(), t, 12., 400).text_color(t.col(d.text3)).child(meta));
 

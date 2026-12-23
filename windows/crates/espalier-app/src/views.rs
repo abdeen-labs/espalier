@@ -145,6 +145,10 @@ pub struct MainWindow {
     /// The toast showing: its message, once its timer is running.
     pub(crate) toast: crate::undo::ToastState,
     pub(crate) undo: crate::undo::UndoState,
+    pub(crate) syncing: crate::syncing::Syncing,
+    /// Whether Stop shows beside the sync button.
+    pub(crate) offers_stop: bool,
+    pub(crate) pruned: Vec<crate::pruning::Pruned>,
     /// History shows the uncommitted changes, not a commit.
     pub(crate) is_working_copy_selected: bool,
     /// Why the open repository can't be shown.
@@ -226,7 +230,7 @@ impl MainWindow {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_composer_popover() {
+        } else if self.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_fetch_failure() || self.close_composer_popover() {
         } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
         } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
             self.diff_pane_mut(place).selection = None;
@@ -242,6 +246,15 @@ impl MainWindow {
     /// Where popovers under the location control start.
     pub(crate) fn popover_left(&self) -> f32 {
         self.location_left.get()
+    }
+
+    /// The arrow after the title of a commit with something to push.
+    pub(crate) fn unpushed_arrow(&self, sha: &str, why: String) -> gpui::Stateful<Div> {
+        div()
+            .id(SharedString::from(format!("unpushed-{sha}")))
+            .flex_shrink_0()
+            .tooltip(crate::tooltip::tooltip(&self.theme, SharedString::from(why)))
+            .child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, self.theme.col(self.theme.definition.palette.accent)))
     }
 
     /// The operation the toolbar shows. The composer shows a commit.
@@ -270,6 +283,12 @@ impl MainWindow {
             }
             quits
         });
+        // Quitting ends a fetch or push that runs.
+        cx.on_app_quit(|this, cx| {
+            this.stop_sync(cx);
+            async {}
+        })
+        .detach();
         let changes = ChangesState::new(&theme, cx);
         // Leaving the co-authors' field makes what was typed one.
         let field = gpui::Focusable::focus_handle(changes.co_authors.field.read(cx), cx);
@@ -339,6 +358,9 @@ impl MainWindow {
             notice: None,
             toast: Default::default(),
             undo: Default::default(),
+            syncing: Default::default(),
+            offers_stop: false,
+            pruned: Vec::new(),
             is_working_copy_selected: false,
             unavailable: None,
             select_next: None,
@@ -456,6 +478,7 @@ impl MainWindow {
         self.reconcile_changes();
         self.reconcile_stash();
         self.reconcile_undo();
+        self.reconcile_tags();
     }
 
     /// Selects a commit, loads its files, and selects its first.
@@ -649,6 +672,7 @@ impl Render for MainWindow {
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
             .children(self.hook_output(window, cx))
+            .children(self.fetch_failure_card(window, cx))
             .children(self.composer_popover(window, cx))
             .children(ai_conflicts)
             .children(sheet)
@@ -1041,14 +1065,15 @@ impl MainWindow {
             let has_chip = chip.is_some();
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
+            let tags = self.tags_to_push().len() as u32;
             let (glyph, label, counts) = match &action {
                 Some(SyncAction::NoRemote) => (Icon::ArrowUp, "Publish Repository".to_string(), (0, 0)),
                 Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead) | None => {
                     (Icon::ArrowUp, "Publish Branch".to_string(), (0, 0))
                 }
-                Some(SyncAction::Push { remote, ahead }) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
-                Some(SyncAction::ForcePush { remote, ahead, behind }) => (Icon::ForcePush, format!("Force Push {remote}"), (*ahead, *behind)),
-                Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, self.pull_title(remote), (*ahead, *behind)),
+                Some(SyncAction::Push { remote, ahead }) => (Icon::ArrowUp, format!("Push {remote}{}", self.also_pushed_to()), (*ahead + tags, 0)),
+                Some(SyncAction::ForcePush { remote, ahead, behind }) => (Icon::ForcePush, format!("Force Push {remote}{}", self.also_pushed_to()), (*ahead + tags, *behind)),
+                Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, self.pull_title(remote), (*ahead + tags, *behind)),
                 Some(SyncAction::Fetch { .. }) => (Icon::Fetch, "Fetch".to_string(), (0, 0)),
             };
             let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead) | None);
@@ -1076,6 +1101,7 @@ impl MainWindow {
                 .text_color(t.col(text))
                 .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
                 .when(!enabled && self.toolbar_operation().is_none(), |b| b.opacity(0.45))
+                .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(t, SharedString::from(self.sync_detail()))))
                 .child(if self.toolbar_operation().is_some() {
                     use gpui::AnimationExt;
                     let turn = gpui::Animation::new(std::time::Duration::from_millis(900)).repeat();
@@ -1083,7 +1109,8 @@ impl MainWindow {
                         .with_animation("sync-busy", turn, |glyph, delta| glyph.with_transformation(gpui::Transformation::rotate(gpui::percentage(delta))))
                         .into_any_element()
                 } else {
-                    icon(glyph, 15., t.col(text)).into_any_element()
+                    let badge = self.fetch_failure().is_some().then(|| div().absolute().top(px(-4.)).right(px(-5.)).child(icon(Icon::StatusWarning, 9., t.col(t.definition.modified))));
+                    div().relative().child(icon(glyph, 15., t.col(text))).children(badge).into_any_element()
                 })
                 .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
             let count_pill = |count: String| {
@@ -1098,6 +1125,26 @@ impl MainWindow {
             let is_about_commits = matches!(action, Some(SyncAction::Push { .. } | SyncAction::ForcePush { .. } | SyncAction::Pull { .. } | SyncAction::Fetch { .. }));
             let fetched = snapshot.filter(|_| is_about_commits && self.toolbar_operation().is_none()).and_then(|s| last_fetched(&s.git_dir)).map(|seconds| {
                 sans(div().flex_shrink_0(), t, 11., 400).mr(px(10.)).text_color(t.col(t.definition.text3)).child(format!("Fetched {}", crate::formatting::relative_time(seconds)))
+            });
+            // Stop, in the fetch's place, while git hangs.
+            let stop = self.offers_stop.then(|| {
+                let label = self.busy.clone().unwrap_or_default();
+                let mut letters = label.chars();
+                let lowered: String = letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect();
+                div()
+                    .id("stop-sync")
+                    .flex_shrink_0()
+                    .mr(px(10.))
+                    .h(px(metrics::control::TOOLBAR))
+                    .px(px(14.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(t.col(t.definition.quiet_control))
+                    .cursor_pointer()
+                    .tooltip(crate::tooltip::tooltip(t, SharedString::from(format!("Stop {lowered}"))))
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_sync(cx)))
+                    .child(div().size(px(9.)).rounded(px(1.5)).bg(t.col(t.definition.text2)))
             });
             // Pull leads with what it brings in.
             let mut pills = [("↑", counts.0), ("↓", counts.1)];
@@ -1116,7 +1163,9 @@ impl MainWindow {
                         .py(px(6.))
                         .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                             cx.stop_propagation();
-                            this.open_menu(event.position(), this.sync_menu(), cx);
+                            // Under the button.
+                            let below = px((metrics::toolbar::HEIGHT + metrics::control::TOOLBAR) / 2. + 4.);
+                            this.open_menu(gpui::point(event.position().x + px(18.), below), this.sync_menu(), cx);
                         }))
                         .child(icon(Icon::ChevronDown, 11., text)),
                 );
@@ -1125,6 +1174,7 @@ impl MainWindow {
                 .children(chip)
                 .child(search)
                 .child(div().w(px(metrics::toolbar::SEARCH_SPACING)))
+                .children(stop)
                 .children(fetched.filter(|_| !has_chip || self.window_width >= FETCHED_WIDTH))
                 .child(push)
                 .child(div().w(px(14.)))
@@ -1461,7 +1511,7 @@ impl MainWindow {
         let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text3)) } else { summary };
         // The unpushed arrow: an accent arrow right after the title.
-        let is_unpushed = self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha));
+        let unpushed = self.unpushed_tooltip(self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha)), &c.tags);
         let title = div()
             .flex_1()
             .min_w_0()
@@ -1470,7 +1520,7 @@ impl MainWindow {
             .items_center()
             .gap(px(4.))
             .child(summary.child(espalier_core::rich_text::emojified(&c.summary)))
-            .children(is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, t.col(t.definition.palette.accent)))));
+            .children(unpushed.map(|why| self.unpushed_arrow(&c.sha, why)));
         let drag = self.commit_drag(c);
         row.relative()
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -1493,7 +1543,7 @@ pub(crate) fn commit_title_weight(t: &Theme, is_head: bool) -> u16 {
 }
 
 /// When the last fetch was. An empty FETCH_HEAD is one that failed.
-fn last_fetched(git_dir: &std::path::Path) -> Option<i64> {
+pub(crate) fn last_fetched(git_dir: &std::path::Path) -> Option<i64> {
     let file = std::fs::metadata(git_dir.join("FETCH_HEAD")).ok().filter(|m| m.len() > 0)?;
     let since = file.modified().ok()?.duration_since(std::time::SystemTime::UNIX_EPOCH).ok()?;
     i64::try_from(since.as_secs()).ok()

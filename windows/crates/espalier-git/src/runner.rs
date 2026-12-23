@@ -123,6 +123,18 @@ pub struct ExecOptions {
     pub is_background: bool,
     /// Signs in with the credential helpers of the user's configuration.
     pub uses_own_helpers: bool,
+    /// Follows the operation's processes, so it can be stopped.
+    pub stop: Option<crate::Stop>,
+}
+
+/// Standard error with only the last of each line's updates, which end in a
+/// carriage return.
+fn without_progress(stderr: &[u8]) -> Vec<u8> {
+    let last = |line: &[u8]| -> Vec<u8> {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        line.rsplit(|b| *b == b'\r').next().unwrap_or_default().to_vec()
+    };
+    stderr.split(|b| *b == b'\n').map(last).collect::<Vec<_>>().join(&b'\n')
 }
 
 /// What a run of git returned.
@@ -183,11 +195,18 @@ impl GitRuntime {
         on_line: &mut dyn FnMut(&str),
     ) -> Result<GitOutput, GitError> {
         use std::io::Read;
+        let stop = options.stop.as_ref();
+        if stop.is_some_and(|s| s.is_stopped()) {
+            return Err(GitError::Stopped);
+        }
         let mut command = self.command(args, cwd, options)?;
         let credentials = self.begin_credentials(&mut command, args, cwd, options);
         let started = std::time::Instant::now();
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
+        if let Some(stop) = stop {
+            stop.started(child.id(), args);
+        }
         let mut stdout = child.stdout.take().expect("stdout is piped");
         let reader = std::thread::spawn(move || {
             let mut bytes = Vec::new();
@@ -202,6 +221,9 @@ impl GitRuntime {
             let n = stderr.read(&mut buffer).map_err(|source| GitError::Spawn { name: name.into(), source })?;
             if n == 0 {
                 break;
+            }
+            if let Some(stop) = stop {
+                stop.heard();
             }
             all.extend_from_slice(&buffer[..n]);
             for &byte in &buffer[..n] {
@@ -218,6 +240,10 @@ impl GitRuntime {
         if !line.is_empty() {
             on_line(&String::from_utf8_lossy(&line));
         }
+        if let Some(stop) = stop {
+            stop.ended();
+            all = without_progress(&all);
+        }
         let status = child.wait().map_err(|source| GitError::Spawn { name: name.into(), source })?;
         let stdout = reader.join().unwrap_or_default();
         let exit_code = status.code().unwrap_or(-1);
@@ -227,6 +253,8 @@ impl GitRuntime {
         let was_refused = credentials.is_some_and(|c| c.finish(accepted, &result.stderr_text()));
         if accepted {
             Ok(result)
+        } else if stop.is_some_and(|s| s.is_stopped()) {
+            Err(GitError::Stopped)
         } else if was_refused {
             Err(unauthenticated(name, exit_code))
         } else {
@@ -237,6 +265,9 @@ impl GitRuntime {
     /// Runs git with `args` in `cwd`, failing when its exit code isn't one
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
+        if let (Some(stop), None) = (&options.stop, &options.stdin) {
+            return self.git_with_progress(args, cwd, name, options, &mut |line| stop.said(line));
+        }
         let mut command = self.command(args, cwd, options)?;
         let credentials = self.begin_credentials(&mut command, args, cwd, options);
         let started = std::time::Instant::now();

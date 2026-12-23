@@ -264,7 +264,26 @@ impl MainWindow {
 
     pub(crate) fn capsule_field(&self, field: &Entity<TextField>) -> Div {
         let t = &self.theme;
-        div().h(px(28.)).px(px(12.)).flex().items_center().rounded_full().bg(t.col(t.definition.field)).child(div().flex_1().min_w_0().child(field.clone()))
+        let (name, color) = (field.clone(), crate::style::hsla(t.accent().with_alpha(0.55)));
+        // The focus ring, inside the capsule's edge.
+        let ring = gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, cx| {
+                if name.read(cx).focus_handle(cx).is_focused(window) {
+                    window.paint_quad(gpui::outline(bounds, color, gpui::BorderStyle::Solid).corner_radii(bounds.size.height / 2.).border_widths(px(2.)));
+                }
+            },
+        );
+        div()
+            .relative()
+            .h(px(28.))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .bg(t.col(t.definition.field))
+            .child(div().flex_1().min_w_0().child(field.clone()))
+            .child(ring.absolute().inset_0())
     }
 
     /// A capsule showing the choice, which opens the others as a menu.

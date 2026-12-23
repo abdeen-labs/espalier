@@ -137,6 +137,7 @@ impl MainWindow {
         // The first repository after launch waits a little, so the launch
         // itself stays light and copies of the app don't fetch in step.
         let skew = skew();
+        let fetched = self.path.clone();
         let fetching = cx.spawn(async move |this, cx| {
             let mut delay = if is_first { skew } else { Duration::ZERO };
             loop {
@@ -149,13 +150,19 @@ impl MainWindow {
                 let Ok(job) = this.update(cx, |this, _| this.background_fetch()) else { return };
                 let Some(job) = job else { continue };
                 // A remote that can't be reached is tried again next time.
-                let _ = cx.background_executor().spawn(async move { job() }).await;
-                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                let result = cx.background_executor().spawn(async move { job() }).await;
+                let fetched = fetched.clone();
+                let told = this.update(cx, |this, cx| {
+                    this.background_fetch_ended(fetched, result);
+                    this.refresh(cx);
+                    cx.notify();
+                });
+                if told.is_err() {
                     return;
                 }
             }
         });
-        self.upkeep = Some(Upkeep { _watcher: watcher, _tasks: vec![watching, fetching] });
+        self.upkeep = Some(Upkeep { _watcher: watcher, _tasks: vec![watching, fetching, self.pruning(cx)] });
     }
 
     /// The hourly fetch of every remote, which never asks to sign in.

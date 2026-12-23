@@ -531,7 +531,7 @@ impl MainWindow {
 
     // MARK: Rewritten branches
 
-    fn upstream_tip(&self, branch: &str) -> Option<String> {
+    pub(crate) fn upstream_tip(&self, branch: &str) -> Option<String> {
         self.snapshot.as_ref().ok()?.upstream_tips.get(branch).cloned()
     }
 
@@ -574,53 +574,5 @@ impl MainWindow {
     pub(crate) fn rewrite_lease(&self, branch: &str) -> Option<String> {
         let recorded = self.store.record(&self.path)?.rewritten.get(branch)?.clone();
         (self.upstream_tip(branch).as_ref() == Some(&recorded)).then_some(recorded)
-    }
-
-    pub(crate) fn request_force_push(&mut self, cx: &mut Context<Self>) {
-        let Some(upstream) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_upstream_branch.clone()) else { return };
-        self.ask(crate::branches::Question {
-            title: "Force Push?".into(),
-            message: format!("Force pushing rewrites the history of {upstream}. Anyone working on this branch will need to reset their local branch to match it."),
-            button: "Force Push".into(),
-            action: Confirmed::ForcePush,
-        }, cx);
-    }
-
-    pub(crate) fn force_push_now(&mut self, cx: &mut Context<Self>) {
-        let Ok(s) = self.snapshot.clone() else { return };
-        let (Some(branch), Some(upstream)) = (s.status.current_branch.clone(), s.status.current_upstream_branch.clone()) else { return };
-        let (remote, remote_branch) = split_upstream(&upstream, &s.remotes);
-        // The commit History shows as the upstream's, not one fetched since.
-        let lease = self.upstream_tip(&branch);
-        let pushed = branch.clone();
-        self.run(
-            format!("Pushing to {remote}"),
-            cx,
-            move |rt, path, opts| espalier_git::force_push(rt, path, &remote, &branch, &remote_branch, lease.as_deref(), opts),
-            move |this, result| match result {
-                Ok(()) => {
-                    if let Some(record) = this.store.record_mut(&this.path.clone()) {
-                        record.rewritten.remove(&pushed);
-                    }
-                    this.store.save();
-                }
-                Err(error) => this.notice = Some(Notice::error(espalier_git::describe_error(&error))),
-            },
-        );
-    }
-
-    /// The arrow beside the sync button: what else it can do.
-    pub(crate) fn sync_menu(&self) -> Vec<MenuEntry> {
-        use espalier_git::SyncAction;
-        let mut entries = Vec::new();
-        let action = self.sync_action();
-        if let Some(SyncAction::PublishBranch { remote } | SyncAction::Push { remote, .. } | SyncAction::Pull { remote, .. } | SyncAction::ForcePush { remote, .. }) = &action {
-            entries.push(MenuEntry::choice(&format!("Fetch {remote}"), &format!("Fetch the latest changes from {remote}"), false, MenuAction::Fetch));
-        }
-        if let Some(SyncAction::Pull { remote, ahead: 1.., .. }) = &action {
-            let description = format!("Overwrite any changes on {remote} with your local changes");
-            entries.push(MenuEntry::choice(&format!("Force Push {remote}…"), &description, false, MenuAction::ForcePush));
-        }
-        entries
     }
 }

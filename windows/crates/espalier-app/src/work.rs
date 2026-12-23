@@ -322,14 +322,14 @@ enum Pushed {
 
 /// Pushes one of Push All's worktrees, after looking again at whether
 /// there's still something to push.
-fn push_one(runtime: &GitRuntime, path: &Path) -> Pushed {
+fn push_one(runtime: &GitRuntime, path: &Path, tags: &[String]) -> Pushed {
     let options = quiet_options();
     let not = |branch: Option<&str>, why: &str| Pushed::Not { branch: branch.map(Into::into), why: why.into() };
     match espalier_git::push_target(runtime, path, &options) {
         Ok(Ok(target)) => match target.ahead_behind {
             Some((0, _)) => not(Some(&target.branch), "It has nothing to push."),
             Some((_, behind)) if behind > 0 => not(Some(&target.branch), "It needs a pull first."),
-            _ => match espalier_git::push_worktree(runtime, path, &options) {
+            _ => match espalier_git::push_worktree(runtime, path, tags, &options) {
                 Ok(_) => Pushed::Done,
                 Err(error) => not(Some(&target.branch), &espalier_git::describe_error(&error)),
             },
@@ -779,12 +779,19 @@ impl MainWindow {
         }
         let key = piece.worktree.clone();
         self.work.running.insert(key.clone());
-        let job = cx.background_executor().spawn(async move { espalier_git::push_worktree(&runtime, &path, &ExecOptions::default()) });
+        let listed = self.listed(&piece.repository).unwrap_or_else(|| path.clone());
+        let tags = self.store.record(&listed).map(|r| r.tags_to_push.clone()).unwrap_or_default();
+        let sent = tags.clone();
+        let job = cx.background_executor().spawn(async move { espalier_git::push_worktree(&runtime, &path, &sent, &ExecOptions::default()) });
         cx.spawn(async move |this, cx| {
             let pushed = job.await;
             this.update(cx, |this, cx| {
-                if let Err(error) = pushed {
-                    this.notice = Some(Notice::error(espalier_git::describe_error(&error)));
+                match pushed {
+                    Ok((target, pushed)) => {
+                        this.unqueue_tags(&listed, &tags);
+                        this.tell_pushed(&target.branch, &target.remote, pushed);
+                    }
+                    Err(error) => this.notice = Some(Notice::error(espalier_git::describe_error(&error))),
                 }
                 this.after_step(&key, cx);
             })
@@ -1016,6 +1023,7 @@ impl MainWindow {
         let pieces = self.pieces();
         // A repository's worktrees go one after another: they share its refs.
         let mut groups: BTreeMap<String, Vec<(String, PathBuf)>> = BTreeMap::new();
+        let mut waiting: BTreeMap<String, (PathBuf, Vec<String>)> = BTreeMap::new();
         let mut problems = Vec::new();
         let total = worktrees.len();
         for key in worktrees {
@@ -1026,18 +1034,27 @@ impl MainWindow {
                 continue;
             }
             self.work.running.insert(key);
+            if let Some(record) = self.listed(&piece.repository).and_then(|p| self.store.record(&p)) {
+                waiting.insert(piece.repository.clone(), (record.path.clone(), record.tags_to_push.clone()));
+            }
             groups.entry(piece.repository.clone()).or_default().push((piece.title.clone(), path));
         }
         let results = in_batches(
-            groups.into_values().collect(),
+            groups.into_iter().map(|(key, group)| (waiting.remove(&key).unwrap_or_default(), group)).collect(),
             PUSHES_AT_ONCE,
-            move |group: Vec<(String, PathBuf)>| group.into_iter().map(|(title, path)| (title, push_one(&runtime, &path), path)).collect::<Vec<_>>(),
+            move |((listed, tags), group): ((PathBuf, Vec<String>), Vec<(String, PathBuf)>)| {
+                let pushed = group.into_iter().map(|(title, path)| (title, push_one(&runtime, &path, &tags), path)).collect::<Vec<_>>();
+                (listed, tags, pushed)
+            },
             cx.background_executor(),
         );
         cx.spawn(async move |this, cx| {
             let mut pushed = 0;
-            while let Ok(group) = results.recv().await {
+            while let Ok((listed, tags, group)) = results.recv().await {
                 let told = this.update(cx, |this, cx| {
+                    if group.iter().any(|(_, outcome, _)| matches!(outcome, Pushed::Done)) {
+                        this.unqueue_tags(&listed, &tags);
+                    }
                     for (title, outcome, path) in group {
                         match outcome {
                             Pushed::Done => pushed += 1,

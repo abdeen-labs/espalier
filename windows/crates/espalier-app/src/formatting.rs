@@ -170,7 +170,7 @@ pub fn example(pattern: &str) -> String {
     format(&time, pattern)
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -178,6 +178,11 @@ fn now() -> i64 {
 pub fn full(seconds: i64) -> String {
     let (time, formatting) = (local(seconds), current());
     format!("{} {}", format(&time, formatting.date), format(&time, formatting.time))
+}
+
+/// The day alone.
+pub fn day(seconds: i64) -> String {
+    format(&local(seconds), current().date)
 }
 
 /// History's time column: "2h" today, then "Nov 23", then the year.

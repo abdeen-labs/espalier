@@ -73,6 +73,8 @@ mod simple;
 mod stashes;
 mod store;
 mod style;
+mod syncing;
+mod pruning;
 mod text_field;
 mod tooltip;
 mod views;
