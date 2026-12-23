@@ -110,6 +110,10 @@ pub enum MenuAction {
     DiscardStash(String),
     SetSplitDiff(bool),
     ToggleWrapLines,
+    CopyDiff(crate::diff_view::DiffPlace),
+    SelectDiff(crate::diff_view::DiffPlace),
+    ExpandDiff(crate::diff_view::DiffPlace),
+    CollapseDiff(crate::diff_view::DiffPlace),
     ToggleHideWhitespace(crate::diff_view::DiffPlace),
     /// Opens a file in its default app.
     OpenFile(PathBuf),
@@ -473,6 +477,10 @@ impl MainWindow {
             MenuAction::ApplyStash(sha) => self.apply_stash_now(sha, cx),
             MenuAction::DiscardStash(sha) => self.request_discard_stash(sha, cx),
             MenuAction::SetSplitDiff(split) => self.change_diff_preferences(|p| p.is_split = split, cx),
+            MenuAction::CopyDiff(place) => self.copy_diff_text(place, cx),
+            MenuAction::SelectDiff(place) => self.select_all_diff_text(place, cx),
+            MenuAction::ExpandDiff(place) => self.change_expansion(place, espalier_git::Expandable::expand_whole, cx),
+            MenuAction::CollapseDiff(place) => self.collapse_diff(place, cx),
             MenuAction::ToggleWrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
             MenuAction::ToggleHideWhitespace(place) => self.change_diff_preferences(
                 |p| match place {

@@ -313,6 +313,13 @@ impl TextField {
         self.select_to(self.content.len(), window, cx);
     }
 
+    /// Selects all the text.
+    pub fn choose_all(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
         let cursor = self.cursor_offset();
         let to = if self.multiline { self.content[..cursor].rfind('\n').map_or(0, |i| i + 1) } else { 0 };

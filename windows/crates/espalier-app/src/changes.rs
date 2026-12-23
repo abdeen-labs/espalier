@@ -403,6 +403,33 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Whether lines of the selected file can be chosen now.
+    pub(crate) fn can_choose_lines(&self) -> bool {
+        !self.changes.committing && !self.store.diff.hides_whitespace_in_changes
+    }
+
+    /// Whether the commit takes a line of git's diff of the selected file.
+    pub(crate) fn includes_line(&self, line: usize) -> bool {
+        match (&self.changes.selected, &self.changes.diff.value) {
+            (Some(path), Some(Ok(diff))) => self.selection_in(path, diff).is_selected(line),
+            _ => false,
+        }
+    }
+
+    /// Includes or leaves out the changed lines in a range of git's diff.
+    pub(crate) fn include_lines(&mut self, lines: std::ops::RangeInclusive<usize>, include: bool, cx: &mut Context<Self>) {
+        let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) else { return };
+        if !self.can_choose_lines() {
+            return;
+        }
+        let mut selection = self.selection_in(&path, &diff);
+        for line in lines.filter(|ix| diff.lines.get(*ix).is_some_and(|l| l.is_change())) {
+            selection.set(line, include);
+        }
+        self.set_lines(&path, &diff, selection);
+        cx.notify();
+    }
+
     /// The files the commit includes and the summary it would take when
     /// none is typed.
     fn composer_facts(&self, cx: &Context<Self>) -> (Vec<WorkingDirectoryFile>, Option<String>, String) {
@@ -1182,9 +1209,8 @@ impl MainWindow {
         }
         let staging = match &self.changes.diff.value {
             Some(Ok(diff)) if file.status.kind() != AppFileStatusKind::Conflicted => Some(Staging {
-                path: file.path.clone(),
                 selection: self.selection_in(&file.path, diff),
-                is_enabled: !self.changes.committing && !self.store.diff.hides_whitespace_in_changes,
+                is_enabled: self.can_choose_lines(),
             }),
             _ => None,
         };

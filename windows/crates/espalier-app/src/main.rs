@@ -25,7 +25,9 @@ mod credentials;
 mod commits;
 mod conflicts;
 mod custom_tools;
+mod diff_find;
 mod diff_images;
+mod diff_select;
 mod diff_text;
 mod diff_view;
 mod discarding;
@@ -124,6 +126,7 @@ fn main() {
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
         text_field::bind_keys(cx);
+        diff_select::bind_keys(cx);
         let is_test = is_test_run();
         let display_id = is_test.then(|| leftmost_display(cx)).flatten();
         let bounds = Bounds::centered(

@@ -104,6 +104,29 @@ impl Laid {
         at + if after == 0 { 0 } else { self.shifts[after - 1].1 }
     }
 
+    /// The byte of `text`, which this lays out, nearest a column of a visual
+    /// line.
+    pub fn nearest(&self, text: &str, part: usize, column: f32) -> usize {
+        let Some(line) = self.parts.get(part) else { return text.len() };
+        let mut left = line.indent as f32;
+        for (at, c) in text.char_indices() {
+            let start = self.place(at);
+            if start < line.range.start {
+                continue;
+            }
+            if start >= line.range.end {
+                return at;
+            }
+            let end = at + c.len_utf8();
+            let w = if c == '\t' { self.place(end) - start } else { width(c) } as f32;
+            if column < left + w / 2. {
+                return at;
+            }
+            left += w;
+        }
+        text.len()
+    }
+
     /// The part of an original range that's on a visual line, in bytes from
     /// that line's start.
     pub fn within(&self, range: &Range<usize>, part: usize) -> Option<Range<usize>> {
@@ -161,6 +184,17 @@ mod tests {
         assert_eq!(laid.within(&(2..5), 0), Some(2..4));
         assert_eq!(laid.within(&(2..5), 1), Some(0..1));
         assert_eq!(laid.within(&(2..5), 2), None);
+    }
+
+    #[test]
+    fn a_column_finds_the_nearest_character() {
+        let text = "\ta漢b";
+        let laid = Laid::new(text, 4, usize::MAX);
+        let near = |column| laid.nearest(text, 0, column);
+        assert_eq!([near(-3.), near(1.9), near(2.1), near(4.6), near(5.9), near(6.1), near(99.)], [0, 0, 1, 2, 2, 5, 6]);
+        // On a continuation, columns count from its indent.
+        let laid = Laid::new("abcdefgh", 4, 4);
+        assert_eq!([laid.nearest("abcdefgh", 1, 0.), laid.nearest("abcdefgh", 1, 3.2), laid.nearest("abcdefgh", 1, 9.)], [4, 5, 6]);
     }
 
     #[test]

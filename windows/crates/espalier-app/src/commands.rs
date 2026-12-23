@@ -30,8 +30,10 @@ pub enum Command {
     ToggleInspector,
     FilterSidebar,
     Search,
+    FindInDiff,
     NextMatch,
     PreviousMatch,
+    FindSelection,
     SplitDiff,
     HideWhitespace,
     WrapLines,
@@ -118,7 +120,7 @@ const fn keyed(command: Command, key: &'static str) -> Row {
     Some((command, Some(key)))
 }
 
-const MENUS: [(&str, &[Row]); 7] = [
+const MENUS: [(&str, &[Row]); 8] = [
     (
         "File",
         &[
@@ -134,6 +136,15 @@ const MENUS: [(&str, &[Row]); 7] = [
         ],
     ),
     (
+        "Edit",
+        &[
+            keyed(C::FindInDiff, "ctrl-f"),
+            keyed(C::NextMatch, "ctrl-g"),
+            keyed(C::PreviousMatch, "ctrl-shift-g"),
+            keyed(C::FindSelection, "ctrl-e"),
+        ],
+    ),
+    (
         "View",
         &[
             keyed(C::ShowChanges, "ctrl-1"),
@@ -146,8 +157,6 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::FilterSidebar, "ctrl-alt-j"),
             keyed(C::Search, "ctrl-alt-f"),
             keyed(C::CommandPalette, "ctrl-k"),
-            keyed(C::NextMatch, "ctrl-g"),
-            keyed(C::PreviousMatch, "ctrl-shift-g"),
             LINE,
             row(C::SplitDiff),
             row(C::HideWhitespace),
@@ -297,6 +306,8 @@ impl Command {
             C::ToggleInspector => "Show Inspector",
             C::FilterSidebar => "Filter Sidebar",
             C::Search => "Search",
+            C::FindInDiff => "Find…",
+            C::FindSelection => "Use Selection for Find",
             C::NextMatch => "Find Next",
             C::PreviousMatch => "Find Previous",
             C::SplitDiff => "Split Diff",
@@ -602,7 +613,9 @@ impl MainWindow {
             C::CommandPalette => done(!self.store.repositories.is_empty()),
             C::Home => done(self.store.preferences.shows_home && !self.store.repositories.is_empty()),
             C::Search => done(snapshot.is_some()),
-            C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
+            C::FindInDiff => done(self.shown_diff.get().is_some() || snapshot.is_some()),
+            C::FindSelection => done(self.shown_diff.get().and_then(|p| self.selection_to_find(p)).is_some()),
+            C::NextMatch | C::PreviousMatch => done(self.shown_diff.get().is_some() || self.search.is_on()),
             C::FilterSidebar => done(snapshot.is_some()),
             C::ToggleInspector => done(snapshot.is_some() && self.place_shows_commits()),
             C::OpenWith => done(snapshot.is_some()),
@@ -690,7 +703,24 @@ impl MainWindow {
             C::ToggleInspector => self.shows_commit_info = !self.shows_commit_info,
             C::FilterSidebar => self.filter_sidebar(cx),
             C::Search => self.pending_focus = Some(self.search_field.read(cx).focus_handle(cx)),
-            C::NextMatch | C::PreviousMatch => self.step_match(command == C::NextMatch, cx),
+            C::FindInDiff => match self.shown_diff.get() {
+                Some(place) => self.show_diff_find(place, cx),
+                None => self.pending_focus = Some(self.search_field.read(cx).focus_handle(cx)),
+            },
+            C::FindSelection => {
+                if let Some(place) = self.shown_diff.get() {
+                    self.find_selection(place, cx);
+                }
+            }
+            // A search of the commits goes on while the diff isn't in use.
+            C::NextMatch | C::PreviousMatch => {
+                let forward = command == C::NextMatch;
+                let is_in_diff = self.diff_find.get_mut().is_shown || self.diff_focus.is_focused(window) || !self.search.is_on();
+                match self.shown_diff.get().filter(|_| is_in_diff) {
+                    Some(place) => self.step_diff_find(place, forward, cx),
+                    None => self.step_match(forward, cx),
+                }
+            }
             C::SplitDiff => self.change_diff_preferences(|p| p.is_split = !p.is_split, cx),
             C::WrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
             C::HideWhitespace => {

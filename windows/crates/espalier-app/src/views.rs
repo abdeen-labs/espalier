@@ -95,6 +95,14 @@ pub struct MainWindow {
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
+    /// The keyboard is on the shown diff.
+    pub(crate) diff_focus: gpui::FocusHandle,
+    pub(crate) is_diff_focused: bool,
+    pub(crate) diff_drag: Option<crate::diff_select::DiffDrag>,
+    pub(crate) diff_find: std::cell::RefCell<crate::diff_find::DiffFind>,
+    pub(crate) find_field: gpui::Entity<crate::text_field::TextField>,
+    /// The place whose diff was drawn last.
+    pub(crate) shown_diff: std::cell::Cell<Option<crate::diff_view::DiffPlace>>,
     pub(crate) notifying: crate::notifying::Notifying,
     pub(crate) identities: crate::commit_identities::Identities,
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
@@ -184,6 +192,9 @@ impl MainWindow {
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
         } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
+        } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
+        } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
+            self.diff_pane_mut(place).selection = None;
         } else {
             self.cancel_generation(cx);
             self.cancel_assisted();
@@ -246,6 +257,17 @@ impl MainWindow {
         })
         .detach();
         cx.subscribe(&sidebar_filter, |_, _, _, cx| cx.notify()).detach();
+        let find_field = cx.new(|cx| crate::text_field::TextField::new(cx, "Find in Diff", false, crate::text_field::FieldLook::body(&theme)));
+        cx.subscribe(&find_field, |this: &mut Self, _, event, cx| match event {
+            crate::text_field::FieldEvent::Changed => this.find_changed(cx),
+            crate::text_field::FieldEvent::Next => {
+                if let Some(place) = this.shown_diff.get() {
+                    this.step_diff_find(place, true, cx);
+                }
+            }
+            _ => {}
+        })
+        .detach();
         let missing_git = runtime.is_none();
         let notifying = crate::notifying::Notifying::new(window, cx);
         let mut this = Self {
@@ -308,6 +330,12 @@ impl MainWindow {
             prompts: Default::default(),
             sheet_behind: None,
             preview_diff: Default::default(),
+            diff_focus: cx.focus_handle(),
+            is_diff_focused: false,
+            diff_drag: None,
+            diff_find: Default::default(),
+            find_field,
+            shown_diff: Default::default(),
             notifying,
             identities: Default::default(),
             pending_message: None,
@@ -431,6 +459,8 @@ impl Render for MainWindow {
         self.measure_code(window);
         self.update_all_work(cx);
         self.read_diffs(cx);
+        self.shown_diff.set(None);
+        self.is_diff_focused = self.diff_focus.is_focused(window) && window.is_window_active();
         let t = self.theme;
         let root = div()
             .size_full()
