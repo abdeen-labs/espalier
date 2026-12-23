@@ -64,6 +64,8 @@ pub enum Sheet {
     Alias { name: Entity<TextField>, path: std::path::PathBuf },
     /// "Preview Pull Request".
     PreviewPullRequest(Box<crate::pull_request_preview::PreviewSheet>),
+    CustomTool(Box<crate::custom_tools::CustomToolSheet>),
+    OpenWith(Box<crate::custom_tools::OpenWithSheet>),
     /// "Publish Repository".
     Publish(Box<crate::publishing::PublishSheet>),
     /// "Clone a Repository".
@@ -278,6 +280,8 @@ impl MainWindow {
             Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
             Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
             Some(Sheet::PreviewPullRequest(sheet)) => self.create_from_preview(sheet, cx),
+            Some(Sheet::CustomTool(sheet)) => self.save_custom_tool(sheet, cx),
+            Some(Sheet::OpenWith(sheet)) => self.open_with_now(sheet, cx),
             Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
             Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
             Some(Sheet::NewTag { name, sha, label, .. }) => {
@@ -387,7 +391,7 @@ impl MainWindow {
     pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
-            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. }) => {
+            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -733,6 +737,8 @@ impl MainWindow {
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
             Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
             Sheet::PreviewPullRequest(sheet) => return Some(self.preview_layer(sheet, cx)),
+            Sheet::CustomTool(sheet) => return self.custom_tool_layer(sheet, cx),
+            Sheet::OpenWith(sheet) => return self.open_with_layer(sheet, cx),
             Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
             Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
             Sheet::Alias { name, path } => {

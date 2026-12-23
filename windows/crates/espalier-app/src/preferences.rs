@@ -87,6 +87,10 @@ pub struct Preferences {
     /// The editor and shell picked by name; a custom one by its command.
     pub editor: Option<String>,
     pub shell: Option<String>,
+    pub custom_editor: Option<crate::integrations::CustomTool>,
+    pub custom_shell: Option<crate::integrations::CustomTool>,
+    pub uses_custom_editor: bool,
+    pub uses_custom_shell: bool,
     /// Windows open to Home, and the toolbar has its button.
     pub shows_home: bool,
     /// Keeps every listed repository's status up to date.
@@ -115,6 +119,10 @@ impl Default for Preferences {
             always_uses_ai_for_conflicts: false,
             editor: None,
             shell: None,
+            custom_editor: None,
+            custom_shell: None,
+            uses_custom_editor: false,
+            uses_custom_shell: false,
             shows_home: true,
             shows_status_icons: true,
             work: Default::default(),

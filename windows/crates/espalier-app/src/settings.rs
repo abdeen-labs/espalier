@@ -1023,54 +1023,72 @@ impl SettingsWindow {
     }
 
     fn integrations_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
-        use crate::integrations::{editors, shells, Tool};
+        use crate::custom_tools::ToolKind;
+        use crate::integrations::{editors, shells};
         let p = self.preferences(cx);
-        // The one picked shows even when it's gone; Settings never changes it.
-        let titled = |tools: &[Tool], picked: &Option<String>| {
-            let mut titles: Vec<String> = tools.iter().map(|t| t.name.to_string()).collect();
+        let mut sections = Vec::new();
+        for kind in [ToolKind::Editor, ToolKind::Shell] {
+            let is_editor = kind == ToolKind::Editor;
+            let tools = if is_editor { editors() } else { shells() };
+            let (picked, custom, uses_custom) = if is_editor { (&p.editor, &p.custom_editor, p.uses_custom_editor) } else { (&p.shell, &p.custom_shell, p.uses_custom_shell) };
+            let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+            let mut titles = names.clone();
             let mut chosen = (!titles.is_empty()).then_some(0);
             if let Some(name) = picked {
+                // The one picked shows even when it's gone; Settings never
+                // changes it.
                 chosen = titles.iter().position(|t| t == name).or_else(|| {
                     titles.push(format!("{name} (Not Installed)"));
                     Some(titles.len() - 1)
                 });
             }
-            (titles, chosen)
-        };
-        let (found, shells) = (editors(), shells());
-        let (titles, chosen) = titled(&found, &p.editor);
-        let mut editor = Vec::new();
-        if titles.is_empty() {
-            let d = &t.definition;
-            let install = sans(div(), t, 12., 500).id("install-editor").cursor_pointer().text_color(t.col(d.link)).child("Install Visual Studio Code?");
-            let install = install.on_click(cx.listener(|_, _, _, cx| cx.open_url("https://code.visualstudio.com")));
-            editor.push(
-                div()
-                    .min_h(px(ROW_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .child(sans(div(), t, 12., 400).text_color(t.col(d.text3)).child("No other editors found."))
-                    .child(install),
-            );
-        } else {
-            let choose: Choose = Rc::new(move |ix, this, cx| {
-                if let Some(name) = found.get(ix).map(|t| t.name) {
-                    this.change(|p| p.editor = Some(name.into()), cx);
+            let listed = titles.len();
+            if let Some(custom) = custom {
+                titles.push(format!("Custom: {}", custom.name()));
+                if uses_custom {
+                    chosen = Some(listed);
                 }
-            });
-            let control = self.pop_up(t, "editor", CONTROL_WIDTH, titles, chosen, choose, cx);
-            editor.push(self.row(t, "Editor", Some("Used by Open in External Editor."), control));
-        }
-        let (titles, chosen) = titled(&shells, &p.shell);
-        let choose: Choose = Rc::new(move |ix, this, cx| {
-            if let Some(name) = shells.get(ix).map(|t| t.name) {
-                this.change(|p| p.shell = Some(name.into()), cx);
             }
-        });
-        let control = self.pop_up(t, "shell", CONTROL_WIDTH, titles, chosen, choose, cx);
-        let shell = self.row(t, "Shell", Some("Used by Open in Terminal."), control);
-        vec![self.section(t, Some("External editor"), editor), self.section(t, Some("Terminal"), vec![shell])]
+            titles.push(if is_editor { "Configure Custom Editor…" } else { "Configure Custom Shell…" }.into());
+            let (configure, saved) = (titles.len() - 1, custom.clone());
+            let choose: Choose = Rc::new(move |ix, this, cx| {
+                // A saved one whose program is gone opens the sheet again.
+                if ix == configure || (ix == listed && !saved.as_ref().is_some_and(|c| c.is_valid())) {
+                    this.in_main_window(move |main, cx| main.open_custom_tool(kind, cx), cx);
+                    return;
+                }
+                let name = names.get(ix).cloned();
+                if name.is_none() && ix != listed {
+                    return;
+                }
+                this.change(
+                    move |p| {
+                        let (picked, uses_custom) = if is_editor { (&mut p.editor, &mut p.uses_custom_editor) } else { (&mut p.shell, &mut p.uses_custom_shell) };
+                        *uses_custom = ix == listed && name.is_none();
+                        if name.is_some() {
+                            *picked = name;
+                        }
+                    },
+                    cx,
+                );
+            });
+            let (id, title, description) = if is_editor { ("editor", "Editor", "Used by Open in External Editor.") } else { ("shell", "Shell", "Used by Open in Terminal.") };
+            let mut rows = vec![self.row(t, title, Some(description), self.pop_up(t, id, CONTROL_WIDTH, titles, chosen, choose, cx))];
+            if let Some(custom) = custom.as_ref().filter(|_| uses_custom) {
+                let command = format!("{} {}", custom.path, custom.arguments);
+                let text = mono(div().max_w(px(380.)).text_right(), t, 11.5, 400).text_color(t.col(t.definition.text2)).child(command);
+                rows.push(self.row(t, "Command", None, text));
+            }
+            if is_editor && tools.is_empty() {
+                let d = &t.definition;
+                let install = sans(div(), t, 12., 500).id("install-editor").cursor_pointer().text_color(t.col(d.link)).child("Install Visual Studio Code?");
+                let install = install.on_click(cx.listener(|_, _, _, cx| cx.open_url("https://code.visualstudio.com")));
+                let note = sans(div(), t, 12., 400).text_color(t.col(d.text3)).child("No other editors found.");
+                rows.push(div().min_h(px(ROW_HEIGHT)).flex().items_center().gap(px(4.)).child(note).child(install));
+            }
+            sections.push(self.section(t, Some(if is_editor { "External editor" } else { "Terminal" }), rows));
+        }
+        sections
     }
 
     fn appearance_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {

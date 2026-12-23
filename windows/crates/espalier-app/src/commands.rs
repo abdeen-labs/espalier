@@ -54,6 +54,7 @@ pub enum Command {
     RemoveAlias,
     PublishRepository,
     OpenInEditor,
+    OpenWith,
     OpenInTerminal,
     ShowInExplorer,
     NewWorktree,
@@ -180,6 +181,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::RemoveRepository),
             LINE,
             keyed(C::OpenInEditor, "ctrl-shift-a"),
+            keyed(C::OpenWith, "ctrl-alt-shift-a"),
             keyed(C::OpenInTerminal, "ctrl-`"),
             keyed(C::ShowInExplorer, "ctrl-shift-f"),
             keyed(C::ViewOnGitHub, "ctrl-alt-shift-g"),
@@ -313,6 +315,7 @@ impl Command {
             C::RemoveAlias => "Remove Alias",
             C::PublishRepository => "Publish Repository…",
             C::OpenInEditor => "Open in External Editor",
+            C::OpenWith => "Open With…",
             C::OpenInTerminal => "Open in Terminal",
             C::ShowInExplorer => "Show in Explorer",
             C::NewWorktree => "New Worktree…",
@@ -498,10 +501,18 @@ impl MainWindow {
     }
 
     pub(crate) fn editor(&self) -> Option<integrations::Tool> {
+        let p = &self.store.preferences;
+        if let Some(custom) = p.custom_editor.as_ref().filter(|_| p.uses_custom_editor) {
+            return Some(integrations::Tool::custom(custom));
+        }
         integrations::chosen(integrations::editors(), self.store.preferences.editor.as_deref())
     }
 
     pub(crate) fn shell(&self) -> Option<integrations::Tool> {
+        let p = &self.store.preferences;
+        if let Some(custom) = p.custom_shell.as_ref().filter(|_| p.uses_custom_shell) {
+            return Some(integrations::Tool::custom(custom));
+        }
         integrations::chosen(integrations::shells(), self.store.preferences.shell.as_deref())
     }
 
@@ -582,6 +593,7 @@ impl MainWindow {
             C::Search => done(snapshot.is_some()),
             C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
             C::FilterSidebar => done(snapshot.is_some() && !self.store.sidebar_hidden),
+            C::OpenWith => done(snapshot.is_some()),
             C::OpenInEditor => done(snapshot.is_some() && self.editor().is_some()),
             C::OpenInTerminal => done(snapshot.is_some() && self.shell().is_some()),
             C::FirstParent => done(self.relative_of_commit(command).is_some()),
@@ -710,6 +722,7 @@ impl MainWindow {
                 let opened = self.editor().map(|editor| integrations::open_in_editor(&editor, &self.path));
                 self.report_opening(opened);
             }
+            C::OpenWith => self.open_with_sheet(self.path.clone(), cx),
             C::OpenInTerminal => {
                 let opened = self.shell().map(|shell| integrations::open_in_shell(&shell, &self.path));
                 self.report_opening(opened);

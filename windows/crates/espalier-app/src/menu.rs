@@ -69,6 +69,7 @@ pub enum MenuAction {
     /// Opens the sheet that names a repository in the app.
     RepositoryAlias(PathBuf),
     RemoveAlias(PathBuf),
+    ChooseTool(crate::custom_tools::ToolChoice),
     ChooseInRepositorySheet(crate::repository_settings::RepositoryChoice),
     /// Adds rules to the root .gitignore.
     Ignore(espalier_git::Ignore),
@@ -416,6 +417,7 @@ impl MainWindow {
             MenuAction::RepositorySettings(path) => self.open_repository_settings(path, cx),
             MenuAction::RepositoryAlias(path) => self.open_alias_sheet(path, cx),
             MenuAction::RemoveAlias(path) => self.store.set_alias(&path, None),
+            MenuAction::ChooseTool(choice) => self.choose_tool(choice, cx),
             MenuAction::ChooseInRepositorySheet(choice) => self.choose_in_repository_sheet(choice, cx),
             MenuAction::Ignore(what) => self.ignore_changes(what, cx),
             MenuAction::ToggleFilter(option) => self.toggle_filter(option, cx),

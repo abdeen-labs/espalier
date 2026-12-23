@@ -20,6 +20,7 @@ mod command_palette;
 mod commands;
 mod commits;
 mod conflicts;
+mod custom_tools;
 mod diff_images;
 mod diff_text;
 mod diff_view;
