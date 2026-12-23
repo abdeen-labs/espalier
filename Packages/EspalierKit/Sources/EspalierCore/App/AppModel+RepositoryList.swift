@@ -73,6 +73,8 @@ extension AppModel {
     ///   as missing, to be trusted.
     /// - Anything else, bare repositories included, is an invalid path, with
     ///   `invalidRepoPathsMessage(_:)`.
+    /// - When git fails to say what a path is, the other paths are added,
+    ///   then the first such error is thrown.
     ///
     /// Each added repository loads its remotes, then its account and GitHub
     /// association (`associateAddedRepository`) and whether it uses Git
@@ -86,10 +88,18 @@ extension AppModel {
     /// scans of the watched folders stop skipping the ones they had removed.
     func addRepositories(_ paths: [String], account: AddedRepositoryAccount) async throws(OperationError) -> AddRepositoriesResult {
         var result = AddRepositoriesResult()
+        var failure: OperationError?
         for path in paths {
-            _ = await addRepository(at: path, into: &result, account: account)
+            do throws(OperationError) {
+                _ = try await addRepository(at: path, into: &result, account: account)
+            } catch {
+                failure = failure ?? error
+            }
         }
         includeInScans(result.repositories)
+        if let failure {
+            throw failure
+        }
         if !result.invalidPaths.isEmpty {
             result.invalidPathsMessage = invalidRepoPathsMessage(result.invalidPaths)
         }
@@ -98,12 +108,27 @@ extension AppModel {
 
     /// Adds the repository at `path` to `result`, and returns it, unless the
     /// path is invalid.
+    ///
+    /// - Throws: Git's error when it fails to say what `path` is: it may
+    ///   well be a repository, so it isn't an invalid path.
     func addRepository(
         at path: String,
         into result: inout AddRepositoriesResult,
         account: AddedRepositoryAccount = .choose
-    ) async -> RepositoryID? {
-        switch await repositoryType(path) {
+    ) async throws(OperationError) -> RepositoryID? {
+        let type: RepositoryType
+        do {
+            type = try await environment.withRuntimes { try await getRepositoryType(path) }
+        } catch {
+            logger.error("Could not determine the type of a repository to add: \(error.localizedDescription, privacy: .public)")
+            throw await ErrorClassifier.classify(
+                error,
+                descriptor: OperationDescriptor(kind: .addRepository, lanes: []),
+                record: nil,
+                context: ClassificationContext()
+            )
+        }
+        switch type {
         case .unsafe(let unsafePath):
             if let existing = matchExistingRepository(path) {
                 result.existing.append(existing.id)

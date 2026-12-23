@@ -209,7 +209,8 @@ extension AppModel {
                 guard !Task.isCancelled, isWatchedFolder(folder) else {
                     break
                 }
-                _ = await addRepository(at: path, into: &result, account: .withoutAsking)
+                // One git fails on is logged, and found again by the next scan.
+                _ = try? await addRepository(at: path, into: &result, account: .withoutAsking)
             }
         }
         let added = result.repositories.filter { !result.existing.contains($0) }

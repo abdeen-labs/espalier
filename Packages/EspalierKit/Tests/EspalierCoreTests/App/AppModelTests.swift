@@ -94,6 +94,31 @@ struct AppModelTests {
         await app.idle()
     }
 
+    @Test("adding throws git's error when git can't run, rather than reporting an invalid path", arguments: [false, true])
+    func addingWhenGitFails(asFolder: Bool) async throws {
+        let repository = try setupEmptyRepository()
+        // A git that can't be launched.
+        let directory = try createTempDirectory()
+        try FileManager.default.createDirectory(atPath: POSIXPath.join(directory, "bin"), withIntermediateDirectories: false)
+        try Data().write(to: URL(filePath: POSIXPath.join(directory, "bin", "git")))
+        var runtime = TestEnvironment.runtime
+        runtime.gitDirectory = URL(filePath: directory, directoryHint: .isDirectory)
+        let app = await (try AppHarness(git: runtime)).loadedApp()
+
+        let error = await #expect(throws: OperationError.self) {
+            if asFolder {
+                _ = try await app.handle(.folders([repository.path]))
+            } else {
+                _ = try await app.addRepositories([repository.path])
+            }
+        }
+
+        #expect(error?.operation == .addRepository)
+        #expect((error?.underlying as? ExecError)?.code == "EACCES")
+        #expect(app.repositories.isEmpty)
+        await app.idle()
+    }
+
     @Test("a repository whose folder disappeared is marked missing")
     func missing() async throws {
         let harness = try AppHarness()

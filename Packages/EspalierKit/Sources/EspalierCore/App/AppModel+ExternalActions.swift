@@ -163,7 +163,7 @@ extension AppModel {
                 return .ignored("Espalier can't open this link: \(string)")
             }
         case .folders(let paths):
-            return await openFolders(paths)
+            return try await openFolders(paths)
         case .clone(let url, let branch):
             // Assume name with owner slug if it looks like it.
             let url = isOwnerAndName(url) ? "https://github.com/\(url)" : url
@@ -443,14 +443,22 @@ extension AppModel {
 
     // MARK: Folders
 
-    private func openFolders(_ paths: [String]) async -> ExternalActionResult {
+    /// Adds the repositories at `paths` and selects the first. When git
+    /// fails to say what a path is, the others are added, then the first
+    /// such error is thrown.
+    private func openFolders(_ paths: [String]) async throws(OperationError) -> ExternalActionResult {
         var result = AddRepositoriesResult()
+        var failure: OperationError?
         for path in paths {
             if let id = await switchToWorktreeOfListedRepository(path) {
                 result.existing.append(id)
                 result.repositories.append(id)
             } else {
-                _ = await addRepository(at: path, into: &result)
+                do throws(OperationError) {
+                    _ = try await addRepository(at: path, into: &result)
+                } catch {
+                    failure = failure ?? error
+                }
             }
         }
         includeInScans(result.repositories)
@@ -459,6 +467,9 @@ extension AppModel {
         }
         if let selected = result.added.first ?? result.existing.first ?? result.unsafe.first {
             select(.repository(selected))
+        }
+        if let failure {
+            throw failure
         }
         return .addedRepositories(result)
     }
