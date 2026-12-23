@@ -121,6 +121,7 @@ pub struct RepoSnapshot {
     pub author: Option<(String, String)>,
     /// The remotes, `origin` first.
     pub remotes: Vec<String>,
+    pub pull_rebases: bool,
     /// A merge, rebase, cherry-pick or revert git is in the middle of.
     pub in_progress: Option<espalier_git::InProgress>,
     /// The git folder.
@@ -174,13 +175,14 @@ impl RepoSnapshot {
             let stashes = scope.spawn(|| espalier_git::get_stashes(runtime, path, options));
             let git_dir = scope.spawn(|| espalier_git::git_dir(runtime, path, options));
             let worktrees = scope.spawn(|| espalier_git::list_worktrees(runtime, path, options));
+            let rebases = scope.spawn(|| espalier_git::pull_rebases(runtime, path, options));
             (
                 join(status),
                 (join(refs), join(tags), join(remote_tips), join(remote_head), join(default_setting), join(recent)),
-                (join(ident), join(remotes), join(stashes), join(git_dir), join(worktrees)),
+                (join(ident), join(remotes), join(stashes), join(git_dir), join(worktrees), join(rebases)),
             )
         });
-        let (status, (refs, tags, remote_tips, remote_head, default_setting, recent), (ident, remotes, stashes, git_dir, worktrees)) = first;
+        let (status, (refs, tags, remote_tips, remote_head, default_setting, recent), (ident, remotes, stashes, git_dir, worktrees, pull_rebases)) = first;
         let status = status?.ok_or_else(|| GitError::Parse(format!("{} isn't a git repository", path.display())))?;
         let (refs, tags, remote_tips, recent) = (refs?, tags?, remote_tips?, recent?);
         let (remotes, stashes, git_dir, worktrees) = (remotes?, stashes?, git_dir?, worktrees?);
@@ -373,6 +375,7 @@ impl RepoSnapshot {
             line_counts,
             author,
             remotes,
+            pull_rebases,
             in_progress,
             git_dir,
             conflict_markers,

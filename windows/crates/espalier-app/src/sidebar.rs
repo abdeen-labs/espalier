@@ -489,7 +489,7 @@ impl MainWindow {
     }
 
     /// Commits ahead or behind: in a pill, or as text in Frost.
-    fn tracking_count(&self, text: String, color: Dynamic, weight: espalier_theme::Weight) -> Div {
+    pub(crate) fn tracking_count(&self, text: String, color: Dynamic, weight: espalier_theme::Weight) -> Div {
         let t = &self.theme;
         if t.definition.is_frost() { mono(div(), t, 11., weight).text_color(t.col(color)).child(text) } else { self.candy_pill(text, color, false) }
     }

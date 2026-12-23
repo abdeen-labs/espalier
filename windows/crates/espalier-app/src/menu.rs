@@ -91,6 +91,8 @@ pub enum MenuAction {
     ChooseResolution { path: String, side: Option<espalier_git::Side> },
     /// Opens a file in the external editor.
     OpenInEditor(PathBuf),
+    /// Opens a terminal in a folder.
+    OpenInShell(PathBuf),
     /// Marks a conflicted file resolved as it is.
     MarkResolved(String),
     /// Takes back the side chosen for a file.
@@ -475,6 +477,10 @@ impl MainWindow {
             MenuAction::SetHistoryScope(scope) => self.set_history_scope(scope, cx),
             MenuAction::UseSide { path, side } => self.use_side(path, side, cx),
             MenuAction::ChooseResolution { path, side } => self.choose_resolution(path, side, cx),
+            MenuAction::OpenInShell(path) => {
+                let opened = self.shell().map(|shell| crate::integrations::open_in_shell(&shell, &path));
+                self.report_opening(opened);
+            }
             MenuAction::OpenInEditor(path) => {
                 let opened = self.editor().map(|editor| crate::integrations::open_in_editor(&editor, &path));
                 self.report_opening(opened);

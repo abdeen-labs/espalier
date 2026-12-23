@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use espalier_git::{
     branches_on_remote, pull_request_seed,
-    check_branch_name, create_branch, fast_forward_other_branches, fetch, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
+    check_branch_name, create_branch, fast_forward_other_branches, fetch, fetch_and_fast_forward, get_remotes, get_stashes, get_status, last_stash_for_branch, pop_stash, pull, pull_request_branch, pull_request_changes, push, remote_urls, is_fork_remote_marked, switch_branch, urls_match, DiffSource, PullRequestHead,
     ChangesStrategy, ExecOptions, GitRuntime, StatusResult, SwitchOutcome, SyncAction,
 };
 
@@ -481,4 +481,27 @@ fn a_linked_branch_is_the_local_one_first() {
     // A tag isn't a branch.
     repo.git(&["tag", "v1"]);
     assert_eq!(find("v1"), None);
+}
+
+#[test]
+fn fetching_follows_the_remotes_default_branch() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let remote = tempfile::tempdir().unwrap();
+    env.git(remote.path(), &["clone", "-q", "--bare", source.path().to_str().unwrap(), "."]);
+    let clone = Repo::clone_of(&env, remote.path());
+    env.git(remote.path(), &["branch", "trunk", "main"]);
+    env.git(remote.path(), &["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+    fetch_and_fast_forward(&env.rt, clone.path(), &["origin".into()], &env.opts).unwrap();
+    assert_eq!(clone.git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).trim(), "origin/trunk");
+}
+
+#[test]
+fn a_fetch_from_a_remote_with_no_default_branch_succeeds() {
+    let env = Env::new();
+    let repo = Repo::new(&env);
+    let remote = tempfile::tempdir().unwrap();
+    env.git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
+    repo.git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
+    fetch_and_fast_forward(&env.rt, repo.path(), &["origin".into()], &env.opts).unwrap();
 }

@@ -54,8 +54,13 @@ pub struct RewriteStart {
 const WORKTREES: espalier_theme::Dynamic = espalier_theme::Dynamic::fixed(0x3E9A57, 0x338448);
 const SUGGESTIONS: usize = 10;
 
+/// A worktree's branch, or its commit's short name.
+fn worktree_detail(worktree: &Worktree) -> String {
+    worktree.branch_name().map_or_else(|| worktree.head.chars().take(7).collect(), str::to_string)
+}
+
 impl MainWindow {
-    fn worktrees(&self) -> &[Worktree] {
+    pub(crate) fn worktrees(&self) -> &[Worktree] {
         self.snapshot.as_ref().map_or(&[], |s| &s.worktrees)
     }
 
@@ -394,80 +399,70 @@ impl MainWindow {
         ]
     }
 
-    /// The Worktrees group: shown with more than one, or when asked for.
-    pub(crate) fn worktrees_group(&self, filter: &str, revealed: bool, cx: &mut Context<Self>) -> Option<Div> {
+    /// The worktrees the popover lists: with more than one, or when asked
+    /// for.
+    pub(crate) fn listed_worktrees(&self, filter: &str, revealed: bool) -> Vec<&Worktree> {
         let all = self.worktrees();
         if all.len() < 2 && !revealed && !(self.store.preferences.always_shows_worktrees && !all.is_empty()) {
-            return None;
+            return Vec::new();
         }
+        let matches = |w: &&Worktree| filter.is_empty() || w.name().to_lowercase().contains(filter) || worktree_detail(w).to_lowercase().contains(filter);
+        all.iter().filter(matches).collect()
+    }
+
+    /// The Worktrees group's label: a title, or Frost's group label.
+    pub(crate) fn worktrees_label(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let detail = |w: &Worktree| w.branch_name().map_or_else(|| w.head.chars().take(7).collect(), str::to_string);
-        let matches = |w: &&Worktree| filter.is_empty() || w.name().to_lowercase().contains(filter) || detail(w).to_lowercase().contains(filter);
-        let shown: Vec<&Worktree> = all.iter().filter(matches).collect();
-        if shown.is_empty() {
-            return None;
-        }
-        let mut group = div().child(
+        let label = self.picker_label("Worktrees", icon(Icon::Worktrees, 12., t.col(d.text3)));
+        let label = if d.is_frost() { label } else { label.font_weight(gpui::FontWeight(700.)) };
+        label.child(
             div()
-                .px(px(14.))
-                .pt(px(2.))
-                .pb(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(icon(Icon::Worktrees, 12., t.col(d.text3)))
-                .child(sans(div().flex_1(), &t, 12.0, 700).text_color(t.col(d.text)).child("Worktrees"))
-                .child(
-                    div()
-                        .id("new-worktree")
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.open_add_worktree(None, window, cx)))
-                        .child(icon(Icon::Plus, 14., t.col(d.text3))),
-                ),
-        );
-        for worktree in shown {
-            let is_current = same_folder(&worktree.path, &self.path);
-            let (opened, menu) = (worktree.clone(), worktree.clone());
-            let mark = if worktree.is_missing() {
-                div().w(px(15.)).flex().justify_center().child(icon(Icon::StatusUnknown, 13., t.col(d.text3)))
-            } else {
-                self.branch_dot(WORKTREES, is_current)
-            };
-            let detail_text = div().flex_shrink(2.).min_w_0().truncate();
-            let detail_text = if worktree.branch.is_some() { sans(detail_text, &t, 12., 400) } else { mono(detail_text, &t, 11., 400) };
-            group = group.child(
-                div()
-                    .id(SharedString::from(format!("worktree:{}", worktree.path.display())))
-                    .mx(px(6.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(d.radii.row))
-                    .when(is_current, |r| r.bg(t.col(d.selection)))
-                    .when(!is_current, |r| r.hover(|s| s.bg(t.col(d.hover))))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&opened, cx)))
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                            let entries = this.worktree_menu(&menu);
-                            this.open_menu(event.position, entries, cx);
-                        }),
-                    )
-                    .child(mark)
-                    .child(
-                        sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, if is_current { 600 } else { 400 })
-                            .text_color(t.col(d.text))
-                            .child(worktree.name()),
-                    )
-                    .children(worktree.is_locked.then(|| icon(Icon::Locked, 11., t.col(d.text3))))
-                    .child(detail_text.text_color(t.col(d.text3)).child(detail(worktree))),
-            );
-        }
-        Some(group)
+                .id("new-worktree")
+                .cursor_pointer()
+                .tooltip(crate::tooltip::tooltip(&t, "New Worktree…"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_add_worktree(None, window, cx)))
+                .child(icon(Icon::Plus, 14., t.col(d.text3))),
+        )
+    }
+
+    pub(crate) fn worktree_row(&self, worktree: &Worktree, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = self.theme;
+        let d = &t.definition;
+        let is_current = same_folder(&worktree.path, &self.path);
+        let (opened, menu) = (worktree.clone(), worktree.clone());
+        let mark = if worktree.is_missing() {
+            div().w(px(15.)).flex().justify_center().child(icon(Icon::StatusUnknown, 13., t.col(d.text3)))
+        } else {
+            self.branch_dot(WORKTREES, is_current)
+        };
+        let detail_text = div().flex_shrink(2.).min_w_0().truncate();
+        let detail_text = if worktree.branch.is_some() { sans(detail_text, &t, 12., 400) } else { mono(detail_text, &t, 11., 400) };
+        let path = worktree.path.display();
+        let tip = match (worktree.is_locked, worktree.is_missing()) {
+            (true, _) => format!("{path}\nThis worktree is locked."),
+            (_, true) => format!("{path}\nThis worktree's folder no longer exists."),
+            _ => path.to_string(),
+        };
+        self.picker_row(format!("worktree:{path}"), crate::repository_popover::RowId::Worktree(worktree.path.clone()), cx)
+            .when(self.menu.is_none(), |r| r.tooltip(crate::tooltip::tooltip(&t, tip)))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_worktree(&opened, cx)))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    let entries = this.worktree_menu(&menu);
+                    this.open_menu(event.position, entries, cx);
+                }),
+            )
+            .child(mark)
+            .child(
+                sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, if is_current { 600 } else { 400 })
+                    .text_color(t.col(d.text))
+                    .child(worktree.name()),
+            )
+            .children(worktree.is_locked.then(|| icon(Icon::Locked, 11., t.col(d.text3))))
+            .child(detail_text.text_color(t.col(d.text3)).child(worktree_detail(worktree)))
+            .into_any_element()
     }
 
     /// A repository's right-click menu in the popover.
@@ -482,18 +477,24 @@ impl MainWindow {
         let alias = if has_alias { "Change Alias…" } else { "Create Alias…" };
         let mut entries = vec![MenuEntry::item(alias, MenuAction::RepositoryAlias(path.clone()))];
         entries.extend(has_alias.then(|| MenuEntry::item("Remove Alias", MenuAction::RemoveAlias(path.clone()))));
-        entries.push(MenuEntry::Separator);
         entries.extend([
             item("Show Worktrees", MenuAction::ShowWorktrees(path.clone()), !is_missing),
             item("New Worktree…", MenuAction::NewWorktree { repository: Some(path.clone()), branch: None }, !is_missing),
+        ]);
+        entries.extend((!is_missing).then(|| MenuEntry::item("Repository Settings…", MenuAction::RepositorySettings(path.clone()))));
+        let (shell, editor) = (self.shell(), self.editor());
+        let open_in = |tool: &Option<crate::integrations::Tool>, other: &str| format!("Open in {}", tool.as_ref().map_or(other, |t| &t.name));
+        let removal = if is_missing || !self.store.preferences.confirm.remove_repository { "Remove" } else { "Remove…" };
+        entries.extend([
             MenuEntry::item("Copy Repository Name", MenuAction::Copy(path.file_name().unwrap_or_default().to_string_lossy().into_owned())),
             MenuEntry::item("Copy Repository Path", MenuAction::Copy(path.display().to_string())),
             MenuEntry::Separator,
             item("View on GitHub", MenuAction::OpenUrl(url), web.is_some()),
+            item(&open_in(&shell, "Shell"), MenuAction::OpenInShell(path.clone()), !is_missing && shell.is_some()),
             item("Show in Explorer", MenuAction::ShowInExplorer(path.clone()), !is_missing),
+            item(&open_in(&editor, "External Editor"), MenuAction::OpenInEditor(path.clone()), !is_missing && editor.is_some()),
             MenuEntry::Separator,
-            item("Repository Settings…", MenuAction::RepositorySettings(path.clone()), !is_missing),
-            MenuEntry::item(if is_missing { "Remove" } else { "Remove…" }, MenuAction::RemoveRepository(path)),
+            MenuEntry::item(removal, MenuAction::RemoveRepository(path)),
         ]);
         entries
     }
@@ -522,9 +523,10 @@ impl MainWindow {
         }
         self.popover = None;
         self.toggle_repository_popover(window, cx);
-        if let Some(Popover::Repositories { reveals_worktrees, .. }) = &mut self.popover {
-            *reveals_worktrees = true;
+        if let Some(Popover::Repositories(list)) = &mut self.popover {
+            list.reveals_worktrees = true;
         }
+        self.highlight_open_repository(cx);
     }
 
     // MARK: Rewritten branches

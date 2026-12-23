@@ -7,10 +7,10 @@
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, sanitized_repository_name, RepositoryType,
+    clone_folder_name, clone_repository, clone_url, create_repository, sanitized_repository_name, RepositoryType,
     validate_clone_path, CloneProgress, ExecOptions,
 };
-use gpui::{div, prelude::*, px, Context, Div, Entity, ExternalPaths, Focusable, MouseButton, PathPromptOptions, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Div, Entity, ExternalPaths, Focusable, PathPromptOptions, SharedString, Window};
 
 use crate::branches::{Notice, Sheet};
 use crate::icons::{icon, Icon};
@@ -28,8 +28,6 @@ const ACTION_ROW_PADDING: f32 = 10.;
 const ACTION_SYMBOL: f32 = 18.;
 const ACTION_SYMBOL_WIDTH: f32 = 24.;
 /// The repository popover's width and its rows' inset.
-const POPOVER_WIDTH: f32 = 360.;
-const LIST_ROW_INSET: f32 = 6.;
 
 /// The Clone sheet's state.
 pub struct CloneSheet {
@@ -52,12 +50,10 @@ pub struct CreateSheet {
     pub error: Option<String>,
 }
 
-/// A list with more repositories than this starts with the recent ones.
-const RECENT_THRESHOLD: usize = 7;
 
 /// The location control's popovers.
 pub enum Popover {
-    Repositories { filter: Entity<TextField>, adding: bool, reveals_worktrees: bool },
+    Repositories(crate::repository_popover::RepositoryList),
     Branches(crate::branch_popover::BranchPick),
 }
 
@@ -223,21 +219,10 @@ impl MainWindow {
     // MARK: The repository popover
 
     pub(crate) fn toggle_repository_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.popover.take(), Some(Popover::Repositories { .. })) {
-            let filter = cx.new(|cx| TextField::new(cx, "Filter", false, FieldLook::body(&self.theme)));
-            cx.observe(&filter, |_, _, cx| cx.notify()).detach();
-            cx.subscribe(&filter, |this, _, event, cx| {
-                if let FieldEvent::Submit | FieldEvent::Next = event {
-                    // Return opens the first repository the filter leaves.
-                    if let Some(first) = this.filtered_repositories(cx).into_iter().next() {
-                        this.switch_to(first, cx);
-                    }
-                }
-            })
-            .detach();
-            let handle = filter.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-            self.popover = Some(Popover::Repositories { filter, adding: false, reveals_worktrees: false });
+        if !matches!(self.popover.take(), Some(Popover::Repositories(_))) {
+            let list = self.repository_list(window, cx);
+            self.popover = Some(Popover::Repositories(list));
+            self.highlight_open_repository(cx);
         }
         cx.notify();
     }
@@ -252,229 +237,13 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn filtered_repositories(&self, cx: &Context<Self>) -> Vec<PathBuf> {
-        let filter = match &self.popover {
-            Some(Popover::Repositories { filter, .. }) => filter.read(cx).text().to_lowercase(),
-            _ => String::new(),
-        };
-        self.grouped_repositories()
-            .into_iter()
-            .flat_map(|(_, rows)| rows)
-            .filter(|p| filter.is_empty() || self.repository_matches(p, &filter))
-            .collect()
-    }
-
-    /// Whether a repository's name or alias has `text`, in lowercase.
-    fn repository_matches(&self, path: &Path, text: &str) -> bool {
-        repository_name(path).to_lowercase().contains(text) || self.store.display_name(path).to_lowercase().contains(text)
-    }
-
-    /// The repositories in the popover's groups: each GitHub owner, each
-    /// other host, then Other for those without a remote.
-    fn grouped_repositories(&self) -> Vec<(String, Vec<PathBuf>)> {
-        let mut groups: Vec<(String, Vec<PathBuf>)> = Vec::new();
-        let mut other = Vec::new();
-        // A longer list starts with the ones used last, in their own groups too.
-        let listed = &self.store.repositories;
-        let recent: Vec<PathBuf> = listed.iter().map(|r| r.path.clone()).filter(|p| listed.len() > RECENT_THRESHOLD && self.store.recent.iter().any(|r| same_path(r, p))).collect();
-        for record in &self.store.repositories {
-            let key = record.remote.as_deref().and_then(parse_remote).map(|r| {
-                if r.hostname == "github.com" { r.owner } else { r.hostname }
-            });
-            match key {
-                Some(key) => match groups.iter_mut().find(|(k, _)| *k == key) {
-                    Some((_, rows)) => rows.push(record.path.clone()),
-                    None => groups.push((key, vec![record.path.clone()])),
-                },
-                None => other.push(record.path.clone()),
-            }
-        }
-        groups.sort_by_key(|(k, _)| k.to_lowercase());
-        for (_, rows) in &mut groups {
-            rows.sort_by_key(|p| self.store.display_name(p).to_lowercase());
-        }
-        other.sort_by_key(|p| self.store.display_name(p).to_lowercase());
-        if !other.is_empty() {
-            groups.push(("Other".into(), other));
-        }
-        if !recent.is_empty() {
-            groups.insert(0, ("Recent".into(), recent));
-            groups[0].1.sort_by_key(|p| self.store.display_name(p).to_lowercase());
-        }
-        groups
-    }
-
     /// The popover, under the location control, over a layer that closes
     /// it on a click elsewhere.
     pub(crate) fn popover_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (filter, adding, reveals_worktrees) = match self.popover.as_ref()? {
-            Popover::Repositories { filter, adding, reveals_worktrees } => (filter, adding, reveals_worktrees),
-            Popover::Branches(pick) => return self.branch_popover(pick, cx),
-        };
-        let t = self.theme;
-        let d = &t.definition;
-        let text = filter.read(cx).text().to_lowercase();
-
-        let header = div()
-            .flex()
-            .items_center()
-            .px(px(12.))
-            .pt(px(12.))
-            .child(sans(div().flex_1(), &t, text_style::BODY, 700).text_color(t.col(d.text)).child("Repositories"))
-            .child(
-                div()
-                    .id("add-menu")
-                    .h(px(24.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .rounded_full()
-                    .bg(t.col(d.quiet_control))
-                    .shadow(card_shadow(&t))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(Popover::Repositories { adding, .. }) = &mut this.popover {
-                            *adding = !*adding;
-                        }
-                        cx.notify();
-                    }))
-                    .child(icon(Icon::Plus, 12., t.col(d.text2)))
-                    .child(sans(div(), &t, 12.0, 600).text_color(t.col(d.text)).child("Add"))
-                    .child(icon(Icon::ChevronDown, 10., t.col(d.text3))),
-            );
-        let field = div()
-            .mx(px(12.))
-            .mt(px(10.))
-            .h(px(28.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded_full()
-            .bg(t.col(d.quiet))
-            .border_1()
-            .border_color(t.col(d.line))
-            .child(icon(Icon::Search, 13., t.col(d.text3)))
-            .child(div().flex_1().child(filter.clone()));
-
-        let mut list = div().id("repository-list").flex().flex_col().overflow_y_scroll().max_h(px(420.)).py(px(8.));
-        if *adding {
-            let item = |id: &'static str, glyph: Icon, label: &'static str, keys: &'static str| {
-                div()
-                    .id(id)
-                    .mx(px(LIST_ROW_INSET))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(d.radii.row))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
-                    .child(icon(glyph, 15., t.col(d.text2)))
-                    .child(sans(div().flex_1(), &t, text_style::BODY, 500).text_color(t.col(d.text)).child(label))
-                    .child(sans(div(), &t, 11.0, 500).text_color(t.col(d.text3)).child(keys))
-            };
-            list = list
-                .child(item("menu-clone", Icon::CloneRepository, "Clone Repository…", "Ctrl+Shift+O").on_click(cx.listener(|this, _, window, cx| this.open_clone_sheet(None, window, cx))))
-                .child(item("menu-create", Icon::CreateRepository, "Create New Repository…", "Ctrl+N").on_click(cx.listener(|this, _, window, cx| this.open_create_sheet(window, cx))))
-                .child(item("menu-add", Icon::Folder, "Add Existing Repository…", "Ctrl+O").on_click(cx.listener(|this, _, _, cx| this.add_repository(cx))))
-                .child(div().mx(px(12.)).my(px(6.)).h(px(1.)).bg(t.col(d.line)));
+        match self.popover.as_ref()? {
+            Popover::Repositories(list) => Some(self.repository_popover(list, cx)),
+            Popover::Branches(pick) => self.branch_popover(pick, cx),
         }
-        let worktrees = self.worktrees_group(&text, *reveals_worktrees, cx);
-        let mut shown = usize::from(worktrees.is_some());
-        list = list.children(worktrees);
-        for (group, rows) in self.grouped_repositories() {
-            let rows: Vec<PathBuf> = rows.into_iter().filter(|p| text.is_empty() || self.repository_matches(p, &text)).collect();
-            if rows.is_empty() {
-                continue;
-            }
-            list = list.child(
-                div()
-                    .px(px(14.))
-                    .pt(px(if shown == 0 { 2. } else { 10. }))
-                    .pb(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon(if group == "Other" { Icon::Folder } else { Icon::Remotes }, 12., t.col(d.text3)))
-                    .child(sans(div(), &t, 12.0, 700).text_color(t.col(d.text2)).child(group)),
-            );
-            for path in rows {
-                shown += 1;
-                let selected = !self.is_on_home() && same_path(&path, &self.path);
-                let open = path.clone();
-                let menu = path.clone();
-                let missing = !path.join(".git").exists();
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("repo:{}", path.display())))
-                        .mx(px(LIST_ROW_INSET))
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .rounded(px(d.radii.row))
-                        .when(selected, |r| r.bg(t.col(d.selection)))
-                        .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| this.switch_to(open.clone(), cx)))
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                                let entries = this.repository_menu(&menu);
-                                this.open_menu(event.position, entries, cx);
-                            }),
-                        )
-                        .child(div().w(px(15.)))
-                        .child(
-                            sans(div().flex_1().truncate(), &t, text_style::BODY, if selected { 600 } else { 400 })
-                                .text_color(t.col(if missing { d.text3 } else { d.text }))
-                                .child(self.store.display_name(&path)),
-                        ),
-                );
-            }
-        }
-        if shown == 0 {
-            list = list.child(
-                sans(div().py(px(18.)).flex().justify_center(), &t, text_style::BODY, 500)
-                    .text_color(t.col(d.text3))
-                    .child(if self.store.repositories.is_empty() { "No Repositories" } else { "No Matching Repositories" }),
-            );
-        }
-
-        let card = div()
-            .id("repository-popover")
-            .absolute()
-            .top(px(46.))
-            .left(px(self.popover_left()))
-            .w(px(POPOVER_WIDTH))
-            .flex()
-            .flex_col()
-            .rounded(px(d.radii.card))
-            .bg(t.col(d.background))
-            .shadow(card_shadow(&t))
-            .border_1()
-            .border_color(t.col(d.line))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(header)
-            .child(field)
-            .child(list);
-        Some(
-            div()
-                .id("popover-layer")
-                .occlude()
-                .absolute()
-                .inset_0()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                    this.popover = None;
-                    cx.notify();
-                }))
-                .child(card)
-                .into_any_element(),
-        )
     }
 
     // MARK: Get Started

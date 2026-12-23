@@ -935,7 +935,7 @@ impl MainWindow {
             );
 
         let t2 = self.theme;
-        let open = matches!(self.popover, Some(crate::home::Popover::Repositories { .. }));
+        let open = matches!(self.popover, Some(crate::home::Popover::Repositories(_)));
         let repository = div()
             .id("location-repository")
             .min_w_0()
@@ -1048,7 +1048,7 @@ impl MainWindow {
                 }
                 Some(SyncAction::Push { remote, ahead }) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
                 Some(SyncAction::ForcePush { remote, ahead, behind }) => (Icon::ForcePush, format!("Force Push {remote}"), (*ahead, *behind)),
-                Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, format!("Pull {remote}"), (*ahead, *behind)),
+                Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, self.pull_title(remote), (*ahead, *behind)),
                 Some(SyncAction::Fetch { .. }) => (Icon::Fetch, "Fetch".to_string(), (0, 0)),
             };
             let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead) | None);

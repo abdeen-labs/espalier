@@ -64,6 +64,7 @@ icons! {
     ArrowRight => "arrow-right", "arrow.forward";
     ChangingNow => "pencil-line", "pencil.line";
     Waiting => "clock", "clock";
+    Server => "server", "server.rack";
     Stashes => "inbox", "tray.full";
     Remotes => "cloud", "cloud";
     Worktrees => "layers", "square.stack.3d.up";

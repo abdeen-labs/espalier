@@ -79,7 +79,7 @@ pub use branch_edits::{
 pub use names::{ref_name_conflict, sanitized_ref_name, RefNameConflict};
 pub use pull_requests::{branch_named, branch_upstreams, BranchUpstream, is_fork_remote_marked, pull_request_branch, pull_request_changes, remote_urls, PullRequestHead, RangeChanges, FORK_REMOTE_PREFIX};
 pub use stashing::{apply_stash, drop_stash, pop_stash};
-pub use sync::{fast_forward_other_branches, fetch, fetch_and_fast_forward, force_push, get_remotes, is_ancestor, pull, push, remotes_to_fetch, split_upstream, SyncAction};
+pub use sync::{pull_rebases, fast_forward_other_branches, fetch, fetch_and_fast_forward, force_push, get_remotes, is_ancestor, pull, push, remotes_to_fetch, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;

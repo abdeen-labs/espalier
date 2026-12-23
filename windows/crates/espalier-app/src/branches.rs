@@ -557,6 +557,12 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// "Pull origin", or with Rebase where the repository's set to.
+    pub(crate) fn pull_title(&self, remote: &str) -> String {
+        let rebases = self.snapshot.as_ref().is_ok_and(|s| s.pull_rebases);
+        if rebases { format!("Pull {remote} with Rebase") } else { format!("Pull {remote}") }
+    }
+
     /// What the sync button does now.
     pub(crate) fn sync_action(&self) -> Option<SyncAction> {
         let snapshot = self.snapshot.as_ref().ok()?;

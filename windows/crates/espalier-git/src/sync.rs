@@ -95,6 +95,22 @@ pub fn remotes_to_fetch(upstream: Option<&str>, remotes: &[String], including_ot
     unique
 }
 
+/// Points the remote's HEAD at what its default branch is now. Nothing the
+/// user asked for depends on it, so a failure is only logged.
+pub fn update_remote_head(runtime: &GitRuntime, path: &Path, remote: &str, base: &ExecOptions) {
+    let mut options = base.clone();
+    options.success_exit_codes = vec![0, 1, 128];
+    if runtime.git(&["remote", "set-head", "-a", "--", remote], path, "updateRemoteHEAD", &options).is_err() {
+        log::warn!("Updating the remote's HEAD failed");
+    }
+}
+
+/// Whether pulling rebases (`pull.rebase`).
+pub fn pull_rebases(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> bool {
+    let value = config_value(runtime, path, "pull.rebase", base).ok().flatten().unwrap_or_default().to_lowercase();
+    matches!(value.as_str(), "true" | "yes" | "on" | "1" | "merges" | "m" | "interactive" | "i")
+}
+
 /// Fetches `remotes`, then moves the other branches up to their upstreams.
 /// A remote that fails doesn't stop the rest; the first failure is
 /// returned.
@@ -102,6 +118,9 @@ pub fn fetch_and_fast_forward(runtime: &GitRuntime, path: &Path, remotes: &[Stri
     let mut result = Ok(());
     for remote in remotes {
         let fetched = fetch(runtime, path, remote, base);
+        if fetched.is_ok() {
+            update_remote_head(runtime, path, remote, base);
+        }
         if result.is_ok() {
             result = fetched;
         }
@@ -162,6 +181,7 @@ pub fn pull(runtime: &GitRuntime, path: &Path, remote: &str, base: &ExecOptions)
             stderr: format!("{}{}", output.stdout_text(), output.stderr_text()),
         });
     }
+    update_remote_head(runtime, path, remote, base);
     Ok(())
 }
 

@@ -491,7 +491,7 @@ impl MainWindow {
     }
 
     /// A small quiet capsule whose content is up to the caller.
-    fn quiet_small(&self, id: &'static str) -> gpui::Stateful<Div> {
+    pub(crate) fn quiet_small(&self, id: &'static str) -> gpui::Stateful<Div> {
         let t = &self.theme;
         let d = &t.definition;
         sans(div(), t, 12., d.quiet_button_weight)

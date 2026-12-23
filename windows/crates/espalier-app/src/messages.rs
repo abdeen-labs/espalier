@@ -345,7 +345,7 @@ impl MainWindow {
                     Icon::CloneRepository,
                     format!("Pull {} {commits} from the {remote} remote", count(behind as usize)),
                     format!("The current branch ({branch}) has {a_commit} on {place} that {verb} exist on this PC."),
-                    format!("Pull {remote}"),
+                    self.pull_title(&remote),
                     format!("Always available in the toolbar when there are remote changes, or {}", keys(Command::Pull)),
                     Command::Pull,
                 )
