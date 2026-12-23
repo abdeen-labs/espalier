@@ -109,7 +109,7 @@ impl Api<'_> {
     }
 
     /// Every page of a list.
-    fn pages<T: DeserializeOwned>(&self, path: &str, accept: Option<&str>) -> Result<Vec<T>, ApiError> {
+    pub(crate) fn pages<T: DeserializeOwned>(&self, path: &str, accept: Option<&str>) -> Result<Vec<T>, ApiError> {
         let mut pages = Vec::new();
         let mut next = Some(path.to_string());
         while let Some(path) = next {
@@ -136,11 +136,13 @@ impl Api<'_> {
             email: String,
             #[serde(default)]
             primary: bool,
+            #[serde(default)]
+            verified: Option<bool>,
         }
         let user: User = self.get("user", None)?;
         let emails = self.get::<Vec<Email>>("user/emails", None).map(|mut emails| {
             emails.sort_by_key(|e| !e.primary);
-            emails.into_iter().map(|e| e.email).collect()
+            emails.into_iter().filter(|e| e.verified != Some(false)).map(|e| e.email).collect()
         });
         Ok(Account {
             name: user.name.filter(|n| !n.is_empty()).unwrap_or_else(|| user.login.clone()),

@@ -473,12 +473,17 @@ impl MainWindow {
     /// A repository's right-click menu in the popover.
     pub(crate) fn repository_menu(&self, path: &Path) -> Vec<MenuEntry> {
         let is_missing = !path.join(".git").exists();
+        let has_alias = self.store.record(path).is_some_and(|r| r.alias.is_some());
         let item = |label: &str, action, enabled: bool| if enabled { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
         let path = path.to_path_buf();
         let web = self.store.repositories.iter().find(|r| crate::store::same_path(&r.path, &path)).and_then(|r| r.remote.as_deref());
         let web = web.and_then(espalier_git::parse_remote).filter(|r| r.hostname == "github.com");
         let url = web.as_ref().map(|r| format!("https://github.com/{}/{}", r.owner, r.name)).unwrap_or_default();
-        vec![
+        let alias = if has_alias { "Change Alias…" } else { "Create Alias…" };
+        let mut entries = vec![MenuEntry::item(alias, MenuAction::RepositoryAlias(path.clone()))];
+        entries.extend(has_alias.then(|| MenuEntry::item("Remove Alias", MenuAction::RemoveAlias(path.clone()))));
+        entries.push(MenuEntry::Separator);
+        entries.extend([
             item("Show Worktrees", MenuAction::ShowWorktrees(path.clone()), !is_missing),
             item("New Worktree…", MenuAction::NewWorktree { repository: Some(path.clone()), branch: None }, !is_missing),
             MenuEntry::item("Copy Repository Name", MenuAction::Copy(path.file_name().unwrap_or_default().to_string_lossy().into_owned())),
@@ -487,8 +492,10 @@ impl MainWindow {
             item("View on GitHub", MenuAction::OpenUrl(url), web.is_some()),
             item("Show in Explorer", MenuAction::ShowInExplorer(path.clone()), !is_missing),
             MenuEntry::Separator,
+            item("Repository Settings…", MenuAction::RepositorySettings(path.clone()), !is_missing),
             MenuEntry::item(if is_missing { "Remove" } else { "Remove…" }, MenuAction::RemoveRepository(path)),
-        ]
+        ]);
+        entries
     }
 
     pub(crate) fn request_remove_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -497,7 +504,7 @@ impl MainWindow {
             return;
         }
         self.popover = None;
-        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = self.store.display_name(&path);
         self.ask(crate::branches::Question {
             title: "Remove Repository?".into(),
             message: match self.watched_folder_of(&path) {

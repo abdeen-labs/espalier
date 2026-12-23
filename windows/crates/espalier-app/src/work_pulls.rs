@@ -86,6 +86,10 @@ pub struct PullsState {
 /// A repository's branches to ask about.
 struct Repository {
     path: PathBuf,
+    /// The account chosen for it, as its record has it.
+    account: Option<String>,
+    /// A fork worked on for itself: its pull requests go to it.
+    is_for_fork: bool,
     branches: Vec<Branch>,
 }
 
@@ -181,7 +185,8 @@ fn ask(
             answers.branches.extend(repository.branches.into_iter().map(|b| (b, None)));
             continue;
         };
-        let link = remotes.first().and_then(|(_, url)| link_of(url, accounts));
+        let accounts = crate::repository_settings::accounts_for(accounts, repository.account.as_deref());
+        let link = remotes.first().and_then(|(_, url)| link_of(url, &accounts));
         let Some((link, account)) = link.and_then(|l| l.account.clone().map(|a| (l, a))) else {
             answers.branches.extend(repository.branches.into_iter().map(|b| (b, Some((Loaded::Nothing, None)))));
             continue;
@@ -211,7 +216,7 @@ fn ask(
         if heads.is_empty() {
             continue;
         }
-        if !targets.contains_key(&link.web) {
+        if !repository.is_for_fork && !targets.contains_key(&link.web) {
             let api = Api { endpoint: &account.endpoint, token: &account.token, transport };
             match api.repository(&link.target.0, &link.target.1) {
                 Ok(full) => {
@@ -231,7 +236,7 @@ fn ask(
                 }
             }
         }
-        let target = targets[&link.web].clone();
+        let target = targets.get(&link.web).filter(|_| !repository.is_for_fork).cloned().unwrap_or(link.target);
         asks.extend(heads.into_iter().map(|(branch, head, is_gone)| Ask { branch, account: account.clone(), target: target.clone(), head, is_gone }));
     }
     let mut by_account: Vec<(AccountKey, Vec<Ask>)> = Vec::new();
@@ -413,7 +418,9 @@ impl MainWindow {
                 branches.push(Branch { worktree, name: entry.branch.clone(), known: entry.open_number() });
             }
             if !branches.is_empty() {
-                repositories.push(Repository { path, branches });
+                let record = self.store.record(&path);
+                let (account, is_for_fork) = (record.and_then(|r| r.account.clone()), record.is_some_and(|r| r.contributes_to_fork));
+                repositories.push(Repository { path, account, is_for_fork, branches });
             }
         }
         if repositories.is_empty() {

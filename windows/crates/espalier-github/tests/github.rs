@@ -357,3 +357,43 @@ fn a_rate_limit_says_how_long_to_wait() {
     assert_eq!([minutes(1, None), minutes(2, None), minutes(3, None), minutes(40, None)], [2, 4, 8, 60]);
     assert_eq!([minutes(1, Some(5)), minutes(1, Some(600)), minutes(1, Some(90_000))], [1, 10, 60]);
 }
+
+#[test]
+fn creates_a_repository_for_the_account_or_an_organization() {
+    let new = |organization: Option<&str>| NewRepository {
+        name: "harbor".into(),
+        description: "Tides \"now\"".into(),
+        is_private: true,
+        organization: organization.map(Into::into),
+    };
+    let create = |status, body: &str, organization| {
+        let mock = Mock::answering(&[(status, body)]);
+        let result = Api { endpoint: "https://api.github.com", token: "tok", transport: &mock }.create_repository(&new(organization));
+        let asked = mock.asked.lock().unwrap().remove(0);
+        (result, asked)
+    };
+    let made = r#"{"name":"harbor","owner":{"login":"octo"},"html_url":"https://github.com/octo/harbor","clone_url":"https://github.com/octo/harbor.git"}"#;
+    let (result, (url, _, sent, _)) = create(201, made, None);
+    assert_eq!(result.unwrap().clone_url, "https://github.com/octo/harbor.git");
+    assert_eq!(url, "https://api.github.com/user/repos");
+    let sent: serde_json::Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent, serde_json::json!({"name": "harbor", "description": "Tides \"now\"", "private": true}));
+    assert_eq!(create(201, made, Some("team")).1.0, "https://api.github.com/orgs/team/repos");
+
+    let taken = r#"{"message":"Repository creation failed.","errors":[{"message":"name already exists on this account"}]}"#;
+    assert_eq!(create(422, taken, None).0.unwrap_err(), "Repository creation failed. (name already exists on this account)");
+    assert!(create(422, taken, Some("team")).0.unwrap_err().starts_with("Couldn't create the repository in team. "));
+    // Something was made: saying it failed would invite another try.
+    assert!(create(201, "nonsense", None).0.unwrap_err().contains("may have been created"));
+}
+
+#[test]
+fn an_accounts_emails_are_told_from_others() {
+    let mut mine = account("Octo", "https://api.github.com", "tok");
+    mine.emails = vec!["octo@example.com".into()];
+    for email in ["OCTO@example.com", "1+octo@users.noreply.github.com", "octo@users.noreply.github.com"] {
+        assert!(espalier_github::is_email_of(&mine, email), "{email}");
+    }
+    assert!(!espalier_github::is_email_of(&mine, "2+octo@users.noreply.github.com"));
+    assert!(!espalier_github::is_email_of(&mine, ""));
+}

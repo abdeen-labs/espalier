@@ -247,7 +247,7 @@ impl MainWindow {
     // MARK: Drawing
 
     /// A label at the left of its control; without one, a note under them.
-    fn form_row(&self, label: &str, control: impl IntoElement) -> Div {
+    pub(crate) fn form_row(&self, label: &str, control: impl IntoElement) -> Div {
         let label = if label.is_empty() { String::new() } else { format!("{label}:") };
         div()
             .flex()
@@ -262,7 +262,7 @@ impl MainWindow {
         self.form_row("", sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(text.to_string()))
     }
 
-    fn capsule_field(&self, field: &Entity<TextField>) -> Div {
+    pub(crate) fn capsule_field(&self, field: &Entity<TextField>) -> Div {
         let t = &self.theme;
         div().h(px(28.)).px(px(12.)).flex().items_center().rounded_full().bg(t.col(t.definition.field)).child(div().flex_1().min_w_0().child(field.clone()))
     }

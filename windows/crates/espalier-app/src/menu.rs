@@ -17,7 +17,7 @@ const MENU_WIDTH: f32 = 240.;
 /// A menu whose choices say what they do.
 /// The app menu's list of menus, and a menu with shortcuts.
 const MENUS_WIDTH: f32 = 150.;
-const COMMANDS_WIDTH: f32 = 370.;
+const COMMANDS_WIDTH: f32 = 385.;
 const DESCRIBED_WIDTH: f32 = 320.;
 /// A choice with its description on two lines.
 const DESCRIBED_HEIGHT: f32 = 62.;
@@ -65,6 +65,13 @@ pub enum MenuAction {
     NewWorktree { repository: Option<PathBuf>, branch: Option<String> },
     /// Shows a repository's worktrees in the popover.
     ShowWorktrees(PathBuf),
+    RepositorySettings(PathBuf),
+    /// Opens the sheet that names a repository in the app.
+    RepositoryAlias(PathBuf),
+    RemoveAlias(PathBuf),
+    ChooseInRepositorySheet(crate::repository_settings::RepositoryChoice),
+    /// Adds rules to the root .gitignore.
+    Ignore(espalier_git::Ignore),
     /// Asks, then takes a repository off the list.
     RemoveRepository(PathBuf),
     DismissWork(Box<espalier_core::work::Piece>),
@@ -184,7 +191,14 @@ impl MainWindow {
             Some(MenuEntry::Command { .. }) if entries.iter().all(|e| matches!(e, MenuEntry::Command { shortcut: None, .. })) => MENU_WIDTH,
             Some(MenuEntry::Command { .. }) => COMMANDS_WIDTH,
             _ if is_described => DESCRIBED_WIDTH,
-            _ => MENU_WIDTH,
+            // About a letter's width each, for the longer items.
+            _ => {
+                let longest = entries.iter().map(|e| match e {
+                    MenuEntry::Item { label, .. } | MenuEntry::Submenu { label, .. } => label.chars().count(),
+                    _ => 0,
+                });
+                (longest.max().unwrap_or(0) as f32 * 7. + 32.).clamp(MENU_WIDTH, COMMANDS_WIDTH)
+            }
         };
         let mut list = div()
             .id(id)
@@ -399,6 +413,11 @@ impl MainWindow {
             }
             MenuAction::DiscardFiles(paths) => self.request_discard_files(paths, cx),
             MenuAction::DiscardAll => self.request_discard_all(cx),
+            MenuAction::RepositorySettings(path) => self.open_repository_settings(path, cx),
+            MenuAction::RepositoryAlias(path) => self.open_alias_sheet(path, cx),
+            MenuAction::RemoveAlias(path) => self.store.set_alias(&path, None),
+            MenuAction::ChooseInRepositorySheet(choice) => self.choose_in_repository_sheet(choice, cx),
+            MenuAction::Ignore(what) => self.ignore_changes(what, cx),
             MenuAction::ToggleFilter(option) => self.toggle_filter(option, cx),
             MenuAction::ClearFilters => self.clear_filters(cx),
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),

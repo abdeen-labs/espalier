@@ -49,6 +49,10 @@ pub enum Command {
     DiscardAll,
     SwitchRepository,
     RemoveRepository,
+    RepositorySettings,
+    Alias,
+    RemoveAlias,
+    PublishRepository,
     OpenInEditor,
     OpenInTerminal,
     ShowInExplorer,
@@ -169,6 +173,9 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::DiscardAll, "ctrl-shift-backspace"),
             LINE,
             keyed(C::SwitchRepository, "ctrl-t"),
+            keyed(C::RepositorySettings, "ctrl-alt-,"),
+            row(C::Alias),
+            row(C::RemoveAlias),
             row(C::RemoveRepository),
             LINE,
             keyed(C::OpenInEditor, "ctrl-shift-a"),
@@ -176,6 +183,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::ShowInExplorer, "ctrl-shift-f"),
             keyed(C::ViewOnGitHub, "ctrl-alt-shift-g"),
             keyed(C::CreateIssue, "ctrl-i"),
+            row(C::PublishRepository),
             LINE,
             keyed(C::NewWorktree, "ctrl-shift-w"),
             keyed(C::ShowWorktrees, "ctrl-alt-w"),
@@ -298,6 +306,10 @@ impl Command {
             C::DiscardAll => "Discard All Changes…",
             C::SwitchRepository => "Switch Repository…",
             C::RemoveRepository => "Remove…",
+            C::RepositorySettings => "Repository Settings…",
+            C::Alias => "Create Alias…",
+            C::RemoveAlias => "Remove Alias",
+            C::PublishRepository => "Publish Repository…",
             C::OpenInEditor => "Open in External Editor",
             C::OpenInTerminal => "Open in Terminal",
             C::ShowInExplorer => "Show in Explorer",
@@ -410,6 +422,9 @@ impl MainWindow {
                         entries.push(MenuEntry::Separator);
                         continue;
                     };
+                    if *command == C::RemoveAlias && !self.has_alias() {
+                        continue;
+                    }
                     let entry = MenuEntry::Command {
                         label: self.command_title(*command),
                         shortcut: key.map(shortcut_label),
@@ -442,11 +457,16 @@ impl MainWindow {
                 let name = if b.name.chars().count() > 25 { b.name.chars().take(24).chain(['…']).collect() } else { b.name.clone() };
                 format!("Update from {name}")
             }),
+            C::Alias if self.has_alias() => Some("Change Alias…".into()),
             C::OpenInEditor => named(self.editor()),
             C::OpenInTerminal => named(self.shell()),
             _ => None,
         }
         .unwrap_or_else(|| command.title().into())
+    }
+
+    fn has_alias(&self) -> bool {
+        self.store.record(&self.path).is_some_and(|r| r.alias.is_some())
     }
 
     fn is_on_default_branch(&self) -> bool {
@@ -547,6 +567,10 @@ impl MainWindow {
             C::ShowChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
+            C::RepositorySettings => done(snapshot.is_some() && self.busy.is_none()),
+            C::Alias => snapshot.map(|_| Some(MenuAction::RepositoryAlias(self.path.clone()))),
+            C::RemoveAlias => self.has_alias().then(|| Some(MenuAction::RemoveAlias(self.path.clone()))),
+            C::PublishRepository => done(self.can_publish_repository()),
             C::AllWork => done(self.can_show_all_work()),
             C::MarkViewed => done(self.selected_is_viewed().is_some()),
             C::CommandPalette => done(!self.store.repositories.is_empty()),
@@ -622,6 +646,9 @@ impl MainWindow {
             C::AddLocalRepository => self.add_repository(cx),
             C::CloneRepository => self.open_clone_sheet(None, window, cx),
             C::Settings => self.open_settings(None, cx),
+            C::RepositorySettings => self.open_repository_settings(self.path.clone(), cx),
+            C::PublishRepository => self.open_publish_sheet(cx),
+            C::Alias | C::RemoveAlias => {}
             C::Quit => {
                 if self.may_quit(cx) {
                     cx.quit();
@@ -753,7 +780,7 @@ impl MainWindow {
             messages.push("Quitting now can leave the repository in an unfinished state.".to_string());
         }
         if loses_message {
-            messages.push(format!("Your commit message in {} will be lost.", crate::home::repository_name(&self.path)));
+            messages.push(format!("Your commit message in {} will be lost.", self.store.display_name(&self.path)));
         }
         if messages.is_empty() {
             return true;

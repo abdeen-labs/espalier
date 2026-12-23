@@ -28,6 +28,18 @@ fn private_email_host(endpoint: &str) -> String {
     format!("users.noreply.{}", host.split(['/', ':']).next().unwrap_or_default())
 }
 
+/// The account's private email.
+pub fn private_email(account: &crate::Account) -> String {
+    format!("{}+{}@{}", account.id, account.login, private_email_host(&account.endpoint))
+}
+
+/// Whether commits with this email are the account's: one of its verified
+/// addresses, or its private one in the form of now or before.
+pub fn is_email_of(account: &crate::Account, email: &str) -> bool {
+    let older = format!("{}@{}", account.login, private_email_host(&account.endpoint));
+    account.emails.iter().chain([&private_email(account), &older]).any(|e| e.eq_ignore_ascii_case(email.trim()))
+}
+
 /// GitHub's coding agent, which can be credited on GitHub.com.
 fn copilot() -> Person {
     Person { login: "Copilot".into(), name: Some("Copilot".into()), email: "198982749+Copilot@users.noreply.github.com".into() }

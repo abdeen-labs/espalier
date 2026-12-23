@@ -476,7 +476,7 @@ impl MainWindow {
             if self.work.unreadable.contains(&repository) || is_missing(path) {
                 continue;
             }
-            let title = repository_name(path);
+            let title = self.store.display_name(path);
             let row = |worktree: String, is_current| Row { repository: repository.clone(), worktree, title: title.clone(), is_current };
             rows.push(row(repository.clone(), true));
             let others = self.work.known.get(&repository).into_iter().flat_map(|k| &k.worktrees).map(|p| key_of(p));
@@ -925,7 +925,10 @@ impl MainWindow {
             while let Ok((path, outcome)) = results.recv().await {
                 match outcome {
                     Some(Ok(())) => fetched += 1,
-                    Some(Err(why)) => failures.push(format!("{}: {why}", repository_name(&path))),
+                    Some(Err(why)) => {
+                        let name = this.read_with(cx, |this, _| this.store.display_name(&path)).unwrap_or_default();
+                        failures.push(format!("{name}: {why}"));
+                    }
                     None => stopped += 1,
                 }
                 let told = this.update(cx, |this, cx| {

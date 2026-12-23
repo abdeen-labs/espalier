@@ -32,6 +32,9 @@ pub struct Link {
     /// The parent of a fork, or the repository itself: its page and API path.
     pub target_web: String,
     pub target: (String, String),
+    /// The repository a fork was made from, once GitHub said: its owner and
+    /// name.
+    pub parent: Option<(String, String)>,
     /// Who reaches it; None when nobody signed in to its server.
     pub account: Option<Account>,
 }
@@ -166,7 +169,9 @@ impl MainWindow {
             return;
         };
         let path = self.path.clone();
-        let accounts = self.github.accounts.accounts().to_vec();
+        let record = self.store.record(&path);
+        let accounts = crate::repository_settings::accounts_for(self.github.accounts.accounts(), record.and_then(|r| r.account.as_deref()));
+        let is_for_fork = record.is_some_and(|r| r.contributes_to_fork);
         let transport = self.github.transport.clone();
         self.github.is_loading = true;
         self.github.upkeep = Some(cx.spawn(async move |this, cx| {
@@ -207,10 +212,12 @@ impl MainWindow {
                         .spawn(async move {
                             let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
                             let full = api.repository(&own.0, &own.1)?;
-                            // A fork contributes to its parent.
-                            let target = full.parent.unwrap_or(full.repository);
+                            // A fork contributes to its parent, unless it's
+                            // worked on for itself.
+                            let parent = full.parent.as_ref().map(|p| (p.owner.login.clone(), p.name.clone()));
+                            let target = full.parent.filter(|_| !is_for_fork).unwrap_or(full.repository);
                             let pulls = api.open_pull_requests(&target.owner.login, &target.name)?;
-                            Ok::<_, ApiError>((target, pulls))
+                            Ok::<_, ApiError>((target, parent, pulls))
                         })
                         .await
                 };
@@ -219,7 +226,8 @@ impl MainWindow {
                     this.github.is_loading = false;
                     cx.notify();
                     match read {
-                        Ok((target, pulls)) => {
+                        Ok((target, parent, pulls)) => {
+                            link.parent = parent;
                             link.target_web = target.html_url.clone();
                             link.target = (target.owner.login, target.name);
                             this.github.link = Some(link.clone());
@@ -541,7 +549,7 @@ pub(crate) fn link_of(url: &str, accounts: &[Account]) -> Option<Link> {
         return None;
     }
     let web = page_of(&host, &remote.owner, &remote.name);
-    Some(Link { target_web: web.clone(), web, target: (remote.owner.clone(), remote.name), owner: remote.owner, account })
+    Some(Link { target_web: web.clone(), web, target: (remote.owner.clone(), remote.name), owner: remote.owner, parent: None, account })
 }
 
 fn read_checks(transport: &dyn Transport, account: &Account, (owner, name): &(String, String), number: u64, details: bool) -> Result<Option<CombinedChecks>, ApiError> {

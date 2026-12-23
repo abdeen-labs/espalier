@@ -9,7 +9,6 @@ use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, Focusable, HighlightStyle, MouseButton, ScrollHandle, StyledText, Window};
 
 use crate::commands::Command;
-use crate::home::repository_name;
 use crate::icons::{icon, Icon};
 use crate::menu::MenuAction;
 use crate::store::same_path;
@@ -172,7 +171,7 @@ impl MainWindow {
             let remote = self.store.record(path).and_then(|r| r.remote.as_deref()).and_then(espalier_git::parse_remote);
             Item {
                 icon: Icon::Folder,
-                title: SearchText::new(repository_name(path)),
+                title: SearchText::new(self.store.display_name(path)),
                 context: remote.map(|r| SearchText::new(format!("{} {}", r.owner, r.name))),
                 detail: Some(self.owner_of(path)),
                 shortcut: None,

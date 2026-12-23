@@ -90,6 +90,8 @@ pub struct MainWindow {
     pub(crate) pending_focus: Option<FocusHandle>,
     /// A sheet without a field holds the keys here; what had them before.
     pub(crate) sheet_focus: gpui::FocusHandle,
+    /// The sheet that comes back when the one in front closes.
+    pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
@@ -271,6 +273,7 @@ impl MainWindow {
             simple: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
             trails: Default::default(),
+            sheet_behind: None,
             pending_message: None,
             store,
             work: crate::work::WorkState::load(),
@@ -814,7 +817,7 @@ impl MainWindow {
                     .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(title))
                     .when(can_switch, |b| b.child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))));
                 location
-                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(s.name.clone())))
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.record(&self.path).and_then(|r| r.alias.clone()).unwrap_or_else(|| s.name.clone()))))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
                     .child(branch)
             }
@@ -839,7 +842,8 @@ impl MainWindow {
             // The sync button (SyncAction): what it does now, or what's running.
             let action = self.sync_action();
             let (glyph, label, counts) = match &action {
-                Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead | SyncAction::NoRemote) | None => {
+                Some(SyncAction::NoRemote) => (Icon::ArrowUp, "Publish Repository".to_string(), (0, 0)),
+                Some(SyncAction::PublishBranch { .. } | SyncAction::DetachedHead) | None => {
                     (Icon::ArrowUp, "Publish Branch".to_string(), (0, 0))
                 }
                 Some(SyncAction::Push { remote, ahead }) => (Icon::ArrowUp, format!("Push {remote}"), (*ahead, 0)),
@@ -847,7 +851,7 @@ impl MainWindow {
                 Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, format!("Pull {remote}"), (*ahead, *behind)),
                 Some(SyncAction::Fetch { .. }) => (Icon::Fetch, "Fetch".to_string(), (0, 0)),
             };
-            let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead | SyncAction::NoRemote) | None);
+            let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead) | None);
             // The prominent capsule standing on its lip, quiet when there's
             // only fetching to do.
             let is_prominent = !matches!(action, Some(SyncAction::Fetch { .. } | SyncAction::DetachedHead) | None);

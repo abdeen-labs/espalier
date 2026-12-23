@@ -7,6 +7,7 @@ mod api;
 mod branch_pull_requests;
 mod checks;
 mod create_pull_request;
+mod create_repository;
 mod endpoints;
 mod http;
 mod oauth;
@@ -23,10 +24,11 @@ pub use checks::{
     WorkflowRun,
 };
 pub use create_pull_request::NewPullRequest;
+pub use create_repository::NewRepository;
 pub use endpoints::{
     enterprise_api_url, html_url, is_dot_com, is_dot_com_address, is_ghe, is_github_host, validate_address, AddressError, DOT_COM_API,
 };
 pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
 pub use remotes::encode_component;
-pub use users::{matching_people, Person};
+pub use users::{is_email_of, matching_people, private_email, Person};

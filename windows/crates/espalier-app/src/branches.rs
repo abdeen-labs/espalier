@@ -59,6 +59,11 @@ pub enum Sheet {
     GoToCommit(crate::navigation::GoToCommitSheet),
     /// "Compare to Branch".
     CompareBranch(crate::branch_popover::BranchPick),
+    RepositorySettings(Box<crate::repository_settings::RepositorySettingsSheet>),
+    /// "Create Repository Alias": the alias, and the repository.
+    Alias { name: Entity<TextField>, path: std::path::PathBuf },
+    /// "Publish Repository".
+    Publish(Box<crate::publishing::PublishSheet>),
     /// "Clone a Repository".
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
@@ -294,6 +299,12 @@ impl MainWindow {
                 self.cherry_pick_onto(shas, target, cx);
             }
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
+            Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
+            Some(Sheet::Alias { name, path }) => {
+                let alias = name.read(cx).text().to_string();
+                self.store.set_alias(&path, Some(&alias));
+            }
+            Some(Sheet::Publish(sheet)) => self.publish_repository_now(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => {
                 if let Some(reference) = pick.selected {
                     self.compare_branch(reference, Default::default(), cx);
@@ -356,6 +367,9 @@ impl MainWindow {
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
             Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
+            Some(Sheet::RepositorySettings(sheet)) => sheet.can_save(cx),
+            Some(Sheet::Alias { name, .. }) => !name.read(cx).text().trim().is_empty(),
+            Some(Sheet::Publish(sheet)) => sheet.can_publish(cx),
             Some(Sheet::RenameWorktree { name, path }) => {
                 let name = name.read(cx).text();
                 let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
@@ -373,6 +387,11 @@ impl MainWindow {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
+            None if self.sheet_behind.is_some() => {
+                self.sheet = self.sheet_behind.take();
+                self.settle_publish_account(cx);
+                cx.notify();
+            }
             None if self.ai_conflicts.is_shown() => self.focus_sheet(window, cx),
             None => {
                 if let Some(Some(handle)) = self.focus_before_sheet.take() {
@@ -394,6 +413,9 @@ impl MainWindow {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
             // GitHub may have created it already.
             Some(Sheet::PullRequest(sheet)) => sheet.close_picker() || sheet.is_creating(),
+            // What it writes is under way.
+            Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
+            Some(Sheet::Publish(sheet)) => sheet.is_publishing,
             _ => false,
         };
         if !stays {
@@ -456,7 +478,8 @@ impl MainWindow {
         let split = move || upstream.as_deref().map(|u| split_upstream(u, &remotes));
         let (label, job): (String, Box<dyn FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<(), GitError> + Send>) =
             match action {
-                SyncAction::NoRemote | SyncAction::DetachedHead => return,
+                SyncAction::NoRemote => return self.open_publish_sheet(cx),
+                SyncAction::DetachedHead => return,
                 SyncAction::ForcePush { .. } => {
                     self.request_force_push(cx);
                     return;
@@ -704,6 +727,12 @@ impl MainWindow {
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
             Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
+            Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
+            Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
+            Sheet::Alias { name, path } => {
+                let (title, message, button, content) = self.alias_parts(name, path);
+                (title, Some(message), SHEET_COMPACT_WIDTH, button, Some(content))
+            }
             Sheet::AiConsent(disclosure, feature) => return self.consent_layer(disclosure, *feature, cx),
             Sheet::Report { title, message } => (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, "OK".into(), None),
             Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
@@ -953,7 +982,12 @@ impl MainWindow {
             }
             _ => None,
         };
-        let is_working = matches!(&self.sheet, Some(Sheet::PullRequest(sheet)) if sheet.is_creating());
+        let is_working = match &self.sheet {
+            Some(Sheet::PullRequest(sheet)) => sheet.is_creating(),
+            Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
+            Some(Sheet::Publish(sheet)) => sheet.is_publishing,
+            _ => false,
+        };
         let buttons = div()
             .pt(px(4.))
             .flex()
@@ -1003,11 +1037,11 @@ impl MainWindow {
     }
 
     /// A ChoiceList row: the radio mark, the title, and its description.
-    fn choice_row(
+    pub(crate) fn choice_row(
         &self,
         id: &'static str,
         title: String,
-        description: &'static str,
+        description: impl Into<SharedString>,
         selected: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
@@ -1049,7 +1083,7 @@ impl MainWindow {
                     .flex_col()
                     .gap(px(2.))
                     .child(sans(div(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(title))
-                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description)),
+                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description.into())),
             )
     }
 

@@ -879,15 +879,24 @@ impl MainWindow {
                     this.open_menu(event.position, entries, cx);
                     return;
                 }
-                let entries = vec![
+                let mut entries = vec![
                     MenuEntry::item("Discard Changes…", MenuAction::DiscardFiles(vec![menu_path.clone()])),
                     MenuEntry::item("Discard All Changes…", MenuAction::DiscardAll),
                     MenuEntry::Separator,
+                ];
+                entries.extend(this.ignore_entries(&menu_path));
+                entries.extend([
                     MenuEntry::item("Copy File Path", MenuAction::Copy(full.display().to_string())),
                     MenuEntry::item("Copy Relative File Path", MenuAction::Copy(menu_path.replace('/', "\\"))),
                     MenuEntry::Separator,
-                    MenuEntry::item("Show in Explorer", MenuAction::ShowInExplorer(full)),
-                ];
+                ]);
+                let exists = full.exists();
+                let item = |label: String, action| if exists { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
+                entries.push(item("Show in Explorer".into(), MenuAction::ShowInExplorer(full.clone())));
+                if let Some(editor) = this.editor() {
+                    entries.push(item(format!("Open in {}", editor.name), MenuAction::OpenInEditor(full.clone())));
+                }
+                entries.push(item("Open with Default App".into(), MenuAction::OpenFile(full)));
                 this.open_menu(event.position, entries, cx);
             }),
         );

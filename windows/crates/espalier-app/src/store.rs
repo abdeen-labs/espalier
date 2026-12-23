@@ -23,6 +23,16 @@ pub struct RepositoryRecord {
     /// Commits with AI: the composer is in Assisted.
     #[serde(default)]
     pub commits_with_ai: bool,
+    /// What the user calls the repository in the app.
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// The account chosen for it, by its key: empty for none, and None
+    /// while the app picks the one that fits.
+    #[serde(default)]
+    pub account: Option<String>,
+    /// A fork worked on for its own sake, not its parent's.
+    #[serde(default)]
+    pub contributes_to_fork: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -118,6 +128,19 @@ impl Store {
 
     pub fn record(&self, path: &Path) -> Option<&RepositoryRecord> {
         self.repositories.iter().find(|r| same_path(&r.path, path))
+    }
+
+    /// A repository's alias, or its folder's name.
+    pub fn display_name(&self, path: &Path) -> String {
+        self.record(path).and_then(|r| r.alias.clone()).unwrap_or_else(|| crate::home::repository_name(path))
+    }
+
+    pub fn set_alias(&mut self, path: &Path, alias: Option<&str>) {
+        let alias = alias.map(str::trim).filter(|a| !a.is_empty()).map(String::from);
+        if let Some(record) = self.record_mut(path) {
+            record.alias = alias;
+            self.save();
+        }
     }
 
     pub fn record_mut(&mut self, path: &Path) -> Option<&mut RepositoryRecord> {

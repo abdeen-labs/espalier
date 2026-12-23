@@ -15,6 +15,7 @@ mod names;
 mod pull_requests;
 pub mod repository;
 pub mod resolutions;
+pub mod repository_settings;
 mod rewriting;
 pub mod runner;
 mod pull_request_form;
@@ -39,6 +40,10 @@ pub use merging::{
 };
 pub use resolutions::{
     apply_resolutions, commits_of_sides, deleted_side, merge_head_branch, read_conflicted, resolution_source, ConflictedText, FileChange, NotApplied,
+};
+pub use repository_settings::{
+    add_remote, escape_ignore_pattern, ignore, read_git_ignore, remove_remote, repository_author, repository_description, save_git_ignore,
+    set_remote_url, set_repository_author, Ignore, RepositoryAuthor, INVALID_AUTHOR_NAME,
 };
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{

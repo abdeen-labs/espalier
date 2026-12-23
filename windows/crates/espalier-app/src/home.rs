@@ -97,6 +97,7 @@ impl MainWindow {
         self.note_opened();
         self.popover = None;
         self.sheet = None;
+        self.sheet_behind = None;
         self.notice = None;
         self.selected_commit = None;
         self.changeset = None;
@@ -235,8 +236,13 @@ impl MainWindow {
         self.grouped_repositories()
             .into_iter()
             .flat_map(|(_, rows)| rows)
-            .filter(|p| filter.is_empty() || repository_name(p).to_lowercase().contains(&filter))
+            .filter(|p| filter.is_empty() || self.repository_matches(p, &filter))
             .collect()
+    }
+
+    /// Whether a repository's name or alias has `text`, in lowercase.
+    fn repository_matches(&self, path: &Path, text: &str) -> bool {
+        repository_name(path).to_lowercase().contains(text) || self.store.display_name(path).to_lowercase().contains(text)
     }
 
     /// The repositories in the popover's groups: each GitHub owner, each
@@ -261,15 +267,15 @@ impl MainWindow {
         }
         groups.sort_by_key(|(k, _)| k.to_lowercase());
         for (_, rows) in &mut groups {
-            rows.sort_by_key(|p| repository_name(p).to_lowercase());
+            rows.sort_by_key(|p| self.store.display_name(p).to_lowercase());
         }
-        other.sort_by_key(|p| repository_name(p).to_lowercase());
+        other.sort_by_key(|p| self.store.display_name(p).to_lowercase());
         if !other.is_empty() {
             groups.push(("Other".into(), other));
         }
         if !recent.is_empty() {
             groups.insert(0, ("Recent".into(), recent));
-            groups[0].1.sort_by_key(|p| repository_name(p).to_lowercase());
+            groups[0].1.sort_by_key(|p| self.store.display_name(p).to_lowercase());
         }
         groups
     }
@@ -356,7 +362,7 @@ impl MainWindow {
         let mut shown = usize::from(worktrees.is_some());
         list = list.children(worktrees);
         for (group, rows) in self.grouped_repositories() {
-            let rows: Vec<PathBuf> = rows.into_iter().filter(|p| text.is_empty() || repository_name(p).to_lowercase().contains(&text)).collect();
+            let rows: Vec<PathBuf> = rows.into_iter().filter(|p| text.is_empty() || self.repository_matches(p, &text)).collect();
             if rows.is_empty() {
                 continue;
             }
@@ -402,7 +408,7 @@ impl MainWindow {
                         .child(
                             sans(div().flex_1().truncate(), &t, text_style::BODY, if selected { 600 } else { 400 })
                                 .text_color(t.col(if missing { d.text3 } else { d.text }))
-                                .child(repository_name(&path)),
+                                .child(self.store.display_name(&path)),
                         ),
                 );
             }
