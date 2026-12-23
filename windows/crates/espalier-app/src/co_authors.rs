@@ -151,13 +151,13 @@ impl MainWindow {
         let count = self.changes.co_authors.matches.len();
         match event {
             FieldEvent::Changed => self.co_author_typed(cx),
-            FieldEvent::Next | FieldEvent::Key(ListKey::Accept) if count > 0 => self.accept_match(self.changes.co_authors.highlighted, cx),
+            FieldEvent::Next | FieldEvent::Key(ListKey::Accept | ListKey::Tab) if count > 0 => self.accept_match(self.changes.co_authors.highlighted, cx),
             FieldEvent::Next => self.finish_co_author(cx),
             FieldEvent::Submit => self.commit(cx),
             FieldEvent::Key(ListKey::Down) => self.changes.co_authors.highlighted = (self.changes.co_authors.highlighted + 1).min(count.saturating_sub(1)),
             FieldEvent::Key(ListKey::Up) => self.changes.co_authors.highlighted = self.changes.co_authors.highlighted.saturating_sub(1),
             FieldEvent::Key(ListKey::Close) => self.show_matches(Vec::new(), cx),
-            FieldEvent::Key(ListKey::Accept) => {}
+            FieldEvent::Key(ListKey::Accept | ListKey::Tab) => {}
             FieldEvent::DeleteBeforeStart => {
                 if self.changes.co_authors.field.read(cx).text().is_empty() {
                     self.changes.co_authors.authors.pop();

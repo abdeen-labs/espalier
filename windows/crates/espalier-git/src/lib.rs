@@ -24,6 +24,7 @@ pub mod repository;
 pub mod resolutions;
 pub mod repository_settings;
 mod rewriting;
+mod undoing;
 pub mod runner;
 mod pull_request_form;
 mod shared_identities;
@@ -61,6 +62,7 @@ pub use repository_settings::{
     add_remote, escape_ignore_pattern, ignore, read_git_ignore, remove_remote, repository_author, repository_description, save_git_ignore,
     set_remote_url, set_repository_author, Ignore, RepositoryAuthor, INVALID_AUTHOR_NAME,
 };
+pub use undoing::{cherry_pick_onto, commits_left_behind, continue_undoable, go_back, run_undoable, undo_operation, CherryPickTarget, OperationUndo, StartedOperation, UndoOffer, Undoable, UndoableKind};
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{
     clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, parse_repository_identifier, repository_root,

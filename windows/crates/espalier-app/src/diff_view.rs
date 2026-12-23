@@ -863,7 +863,8 @@ impl Table {
             .id(("hunk-checkbox", ix))
             .flex_shrink_0()
             .child(checkbox_sized(&self.theme, state, staging.is_enabled, HUNK_CHECKBOX))
-            .when(staging.is_enabled, |c| c.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_lines(lines.clone(), cx))));
+            .when(staging.is_enabled, |c| c.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.toggle_lines(lines.clone(), cx))))
+            .when(!staging.is_enabled, |c| c.on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| this.show_whitespace_hint(event.position(), cx))));
         row.child(div().w(px(TEXT_INSET)).flex_shrink_0())
             .child(checkbox)
             .child(div().w(px(TEXT_INSET * 2.)).flex_shrink_0())

@@ -280,12 +280,14 @@ impl MainWindow {
                 self.diff_drag = Some(DiffDrag::Text { place, after });
             }
             Hit::Numbers { line } => self.set_diff_cursor(place, line, false),
+            Hit::Gutter { .. } if self.hides_changes_whitespace(place) => self.show_whitespace_hint(event.position, cx),
             Hit::Gutter { after, line } => {
                 if let (Some(line), true) = (self.diff_pane(place).origin_of(line), self.can_choose_lines()) {
                     let include = !self.includes_line(line);
                     self.diff_drag = Some(DiffDrag::Gutter { after, from: line, to: line, include });
                 }
             }
+            Hit::Handle { .. } if self.hides_changes_whitespace(place) => self.show_whitespace_hint(event.position, cx),
             Hit::Handle { line } => self.toggle_block_of(place, line, cx),
             Hit::Hunk | Hit::None => self.diff_pane_mut(place).selection = None,
         }
@@ -406,8 +408,29 @@ impl MainWindow {
         self.cursor_pairs(place, rows).map(|pairs| pairs.map(|p| rows.primary(p)).collect()).unwrap_or_default()
     }
 
+    /// Whether lines can't be chosen because whitespace changes are hidden.
+    fn hides_changes_whitespace(&self, place: DiffPlace) -> bool {
+        place == DiffPlace::Changes && self.store.diff.hides_whitespace_in_changes
+    }
+
+    /// The hint beside the line cursor, for a key that would choose lines.
+    fn hint_at_cursor(&mut self, place: DiffPlace, cx: &mut Context<Self>) -> bool {
+        if !self.hides_changes_whitespace(place) {
+            return false;
+        }
+        let pane = self.diff_pane(place);
+        let (left, top) = pane.origin();
+        let row = pane.cursor.map_or(0, |(_, head)| head) as f32;
+        let y = top + (row + 0.5) * crate::detail::line_height(&self.theme) - pane.scroll_y();
+        self.show_whitespace_hint(gpui::point(px(left + 60.), px(y)), cx);
+        true
+    }
+
     fn toggle_cursor_rows(&mut self, place: DiffPlace, cx: &mut Context<Self>) {
         let Some((diff, rows, geometry)) = self.table_of(place) else { return };
+        if self.hint_at_cursor(place, cx) {
+            return;
+        }
         let Some(pairs) = self.cursor_pairs(place, &rows).filter(|_| geometry.is_staged) else { return };
         let covered: Vec<usize> = pairs.flat_map(|p| [rows.pairs[p].0, rows.pairs[p].1]).flatten().filter(|ix| diff.lines[*ix].is_change()).collect();
         let (Some(first), Some(last)) = (covered.iter().min(), covered.iter().max()) else { return };
@@ -416,6 +439,12 @@ impl MainWindow {
     }
 
     fn toggle_cursor_block(&mut self, place: DiffPlace, cx: &mut Context<Self>) {
+        if self.whitespace_hint.is_some() {
+            return self.show_whitespace(cx);
+        }
+        if self.hint_at_cursor(place, cx) {
+            return;
+        }
         let Some((diff, rows, geometry)) = self.table_of(place) else { return };
         let pane = self.diff_pane(place);
         let Some(pair) = pane.cursor.filter(|_| pane.shows_cursor && geometry.is_staged).and_then(|(_, head)| rows.pair_of(head)) else { return };

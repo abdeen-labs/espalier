@@ -75,13 +75,13 @@ impl MainWindow {
         let tracked: Vec<String> = s.status.files.iter().filter(|f| f.status.kind() != AppFileStatusKind::Untracked).map(|f| f.path.clone()).collect();
         self.run("Saving .gitignore".into(), cx, move |rt, path, opts| espalier_git::ignore(rt, path, &what, &tracked, opts), |this, result| {
             this.notice = match result {
-                Err(error) => Some(Notice { message: format!("Couldn't save .gitignore: {}", described(&error)), is_error: true }),
+                Err(error) => Some(Notice::error(format!("Couldn't save .gitignore: {}", described(&error)))),
                 Ok(still) => match still.as_slice() {
                     [] => None,
                     [one] => Some(format!("{} is still tracked, so its changes still show.", one.rsplit('/').next().unwrap_or(one))),
                     many => Some(format!("{} files are still tracked, so their changes still show.", many.len())),
                 }
-                .map(|message| Notice { message, is_error: false }),
+                .map(|message| Notice::done(message)),
             };
         });
     }

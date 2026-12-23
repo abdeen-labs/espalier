@@ -70,7 +70,7 @@ impl MainWindow {
         let root = match repository_root(&runtime, path, &ExecOptions::default()) {
             Ok(Some(root)) => root,
             _ => {
-                self.notice = Some(Notice { message: format!("{} isn't a Git repository.", path.display()), is_error: true });
+                self.notice = Some(Notice::error(format!("{} isn't a Git repository.", path.display())));
                 cx.notify();
                 return false;
             }
@@ -175,7 +175,7 @@ impl MainWindow {
             } else {
                 format!("These folders aren't Git repositories: {}.", refused.join(", "))
             };
-            self.notice = Some(Notice { message, is_error: true });
+            self.notice = Some(Notice::error(message));
         }
         cx.notify();
     }

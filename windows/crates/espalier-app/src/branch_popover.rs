@@ -50,15 +50,21 @@ pub struct BranchPick {
     pub selected: Option<String>,
     /// What a branch is picked for; None while the list switches branches.
     method: Option<MergeMethod>,
-    /// Compare to Branch's, in a sheet.
+    /// Compare to Branch's or Cherry-pick's, in a sheet.
     is_sheet: bool,
+    /// Cherry-pick's: any branch, the current one too, or a new one.
+    is_cherry_pick: bool,
     facts: HashMap<String, BranchFacts>,
     scroll: ScrollHandle,
 }
 
 impl BranchPick {
     fn leaves_out_current(&self) -> bool {
-        self.is_sheet || self.method.is_some()
+        (self.is_sheet && !self.is_cherry_pick) || self.method.is_some()
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
     }
 }
 
@@ -180,6 +186,16 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// The Cherry-pick sheet's branches.
+    pub(crate) fn cherry_pick_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) -> BranchPick {
+        BranchPick { is_cherry_pick: true, ..self.branch_pick(None, true, window, cx) }
+    }
+
+    /// Whether a filter leaves no branch, so its name is a new one's.
+    pub(crate) fn pick_matches_nothing(&self, pick: &BranchPick) -> bool {
+        self.pick_groups(pick, "").is_empty() || (!pick.query.trim().is_empty() && self.pick_groups(pick, &pick.query).is_empty())
+    }
+
     fn branch_pick(&mut self, method: Option<MergeMethod>, is_sheet: bool, window: &mut Window, cx: &mut Context<Self>) -> BranchPick {
         let look = FieldLook::body(&self.theme);
         let filter = cx.new(|cx| {
@@ -194,7 +210,7 @@ impl MainWindow {
                     let text = field.read(cx).text().to_string();
                     this.filter_picked(text);
                 }
-                FieldEvent::Next | FieldEvent::Submit => this.accept_picked(window, cx),
+                FieldEvent::Next | FieldEvent::Submit | FieldEvent::Key(ListKey::Accept) => this.accept_picked(window, cx),
                 FieldEvent::Key(key @ (ListKey::Up | ListKey::Down)) => this.step_picked(matches!(key, ListKey::Down)),
                 FieldEvent::Key(ListKey::Close) => return this.close_front(cx),
                 _ => return,
@@ -220,7 +236,7 @@ impl MainWindow {
             .detach();
         }
         let selected = if is_sheet { None } else { self.first_picked(method) };
-        BranchPick { filter, query: String::new(), selected, method, is_sheet, facts: HashMap::new(), scroll: ScrollHandle::new() }
+        BranchPick { filter, query: String::new(), selected, method, is_sheet, is_cherry_pick: false, facts: HashMap::new(), scroll: ScrollHandle::new() }
     }
 
     /// The branch highlighted at first: the current one, or for a pick the
@@ -233,14 +249,14 @@ impl MainWindow {
 
     fn shown_pick(&self) -> Option<&BranchPick> {
         match (&self.sheet, &self.popover) {
-            (Some(Sheet::CompareBranch(pick)), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
+            (Some(Sheet::CompareBranch(pick) | Sheet::CherryPick { pick, .. }), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
             _ => None,
         }
     }
 
     fn shown_pick_mut(&mut self) -> Option<&mut BranchPick> {
         match (&mut self.sheet, &mut self.popover) {
-            (Some(Sheet::CompareBranch(pick)), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
+            (Some(Sheet::CompareBranch(pick) | Sheet::CherryPick { pick, .. }), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
             _ => None,
         }
     }
@@ -335,6 +351,12 @@ impl MainWindow {
 
     /// Opens New Branch… named as the filter that matched nothing.
     fn create_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.sheet, Some(Sheet::CherryPick { .. })) {
+            if let Some(Sheet::CherryPick { shas, pick, .. }) = self.sheet.take() {
+                self.open_branch_for_picks(shas, pick.query.trim(), window, cx);
+            }
+            return;
+        }
         let Some(Popover::Branches(pick)) = self.popover.take() else { return };
         self.open_new_branch(window, cx);
         if let Some(Sheet::NewBranch { name, .. }) = &self.sheet {
@@ -538,7 +560,7 @@ impl MainWindow {
         };
         let facts = pick.facts.get(&entry.reference);
         let current = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_default();
-        let counts = facts.and_then(|f| f.behind_ahead).filter(|c| *c != (0, 0)).map(|(behind, ahead)| {
+        let counts = facts.and_then(|f| f.behind_ahead).filter(|c| *c != (0, 0) && !pick.is_cherry_pick).map(|(behind, ahead)| {
             let text = [(behind, '↓'), (ahead, '↑')].into_iter().filter(|(n, _)| *n > 0).map(|(n, arrow)| format!("{arrow}{}", count(n))).collect::<Vec<_>>().join(" ");
             let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", count(n)) };
             let tip = SharedString::from(format!("{current} is {} behind and {} ahead", commits(behind), commits(ahead)));
@@ -562,7 +584,10 @@ impl MainWindow {
             .cursor_pointer()
             .text_color(t.col(d.text))
             .when(selected, |r| r.bg(t.col(d.selection)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                if is_sheet && event.click_count() == 2 {
+                    return this.confirm_sheet(cx);
+                }
                 if !is_sheet {
                     return this.activate_picked(clicked.clone(), cx);
                 }

@@ -205,7 +205,7 @@ impl MainWindow {
             }
             Err(error) => {
                 self.branch.view = BranchView::History;
-                self.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                self.notice = Some(Notice::error(describe_branch_error(&error)));
             }
         }
     }
@@ -582,7 +582,7 @@ impl MainWindow {
                     }
                 }
             }
-            Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
     }
 
@@ -615,7 +615,7 @@ impl MainWindow {
 
     /// Where HEAD goes before the current branch is deleted: the default
     /// branch, or when that's the one, the branch checked out before it.
-    fn branch_after_deleting(s: &Rc<RepoSnapshot>, name: &str) -> Option<CheckoutTarget> {
+    pub(crate) fn branch_after_deleting(s: &Rc<RepoSnapshot>, name: &str) -> Option<CheckoutTarget> {
         let default = s.default_ref.as_deref().and_then(|r| s.checkout_target(r)).filter(|t| t.local_name() != name);
         default.or_else(|| {
             let recent = s.recent.iter().find(|r| *r != name && s.branches.iter().any(|b| b.name == **r))?;
@@ -629,7 +629,7 @@ impl MainWindow {
         if s.status.current_branch.as_deref() == Some(name.as_str()) {
             leave_for = Self::branch_after_deleting(&s, &name);
             if leave_for.is_none() {
-                self.notice = Some(Notice { message: "You can't delete a repository's only branch.".into(), is_error: true });
+                self.notice = Some(Notice::error("You can't delete a repository's only branch.".into()));
                 return;
             }
         }
@@ -659,7 +659,7 @@ impl MainWindow {
         match result {
             Ok(()) if self.place == place => self.place = Place::History,
             Ok(()) => {}
-            Err(error) => self.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => self.notice = Some(Notice::error(describe_branch_error(&error))),
         }
     }
 

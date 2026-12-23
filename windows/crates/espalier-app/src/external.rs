@@ -43,7 +43,7 @@ impl MainWindow {
 
     /// Opens the next request, once nothing is in front of it.
     pub(crate) fn open_next_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.requests.is_empty() && self.ready_link.is_none()) || self.sheet.is_some() || self.shows_prompt() || self.notice.as_ref().is_some_and(|n| n.is_error) || self.busy.is_some() || self.ai_conflicts.is_shown() {
+        if (self.requests.is_empty() && self.ready_link.is_none()) || self.sheet.is_some() || self.shows_prompt() || self.notice.as_ref().is_some_and(|n| n.is_error()) || self.busy.is_some() || self.ai_conflicts.is_shown() {
             return;
         }
         cx.notify();
@@ -55,7 +55,7 @@ impl MainWindow {
             Request::Show => {}
             Request::Folder(path) => self.add_paths(&[path], cx),
             Request::Unknown(link) if crate::integration::pass_on(&link, &self.store.preferences.previous_link_apps) => {}
-            Request::Unknown(link) => self.notice = Some(Notice { message: format!("Espalier can't open this link: {link}"), is_error: true }),
+            Request::Unknown(link) => self.notice = Some(Notice::error(format!("Espalier can't open this link: {link}"))),
             Request::Repository(link) if link.pull_request.is_some() => self.find_linked_pull_request(link, cx),
             Request::Repository(link) => self.open_link(PendingLink { link, pull: None }, window, cx),
         }
@@ -67,7 +67,7 @@ impl MainWindow {
         let host = parse_remote(&link.url).map_or_else(|| link.url.clone(), |r| r.hostname);
         let found = link_of(&link.url, self.github.accounts.accounts());
         let Some((account, target)) = found.and_then(|l| Some((l.account?, l.target))) else {
-            self.notice = Some(Notice { message: format!("Sign in to {host} to check out this pull request."), is_error: true });
+            self.notice = Some(Notice::error(format!("Sign in to {host} to check out this pull request.")));
             return;
         };
         let transport = self.github.transport.clone();
@@ -79,7 +79,7 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(pull) => this.ready_link = Some(PendingLink { link, pull: Some(pull) }),
-                    Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                    Err(error) => this.notice = Some(Notice::error(error.to_string())),
                 }
                 cx.notify();
             })
@@ -168,7 +168,7 @@ impl MainWindow {
         };
         match result {
             Ok(()) => self.store.preferences.opens_desktop_links = on,
-            Err(message) => self.notice = Some(Notice { message, is_error: true }),
+            Err(message) => self.notice = Some(Notice::error(message)),
         }
         self.store.save();
         cx.notify();
@@ -207,7 +207,7 @@ impl MainWindow {
                 Ok((espalier_git::branch_named(rt, path, &name, opts)?, fetched))
             },
             move |this, result| {
-                let failed = |message: String| Some(Notice { message, is_error: true });
+                let failed = |message: String| Some(Notice::error(message));
                 match result {
                     Ok((Some(reference), fetched)) => {
                         this.next_checkout = Some(reference);

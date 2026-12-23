@@ -434,7 +434,7 @@ impl MainWindow {
             if !changes.is_empty() {
                 self.run("Resolving".into(), cx, move |rt, path, opts| apply_resolutions(rt, path, &changes, opts), |this, result| {
                     if let Err(error) = result {
-                        this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true });
+                        this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
                     }
                 });
             }

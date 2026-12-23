@@ -264,7 +264,7 @@ impl MainWindow {
         match Line::load(&runtime, &self.path, s.line_request(shown, self.history_limit)) {
             Ok(line) => self.simple.line = Some(Arc::new(line)),
             Err(error) => {
-                self.notice = Some(Notice { message: error.to_string(), is_error: true });
+                self.notice = Some(Notice::error(error.to_string()));
                 return false;
             }
         }
@@ -389,7 +389,7 @@ impl MainWindow {
                             Ok(merged) => this.set_expansion(sha, Expansion::Open(Arc::new(merged))),
                             Err(error) => {
                                 this.simple.expansions.remove(&sha);
-                                this.notice = Some(Notice { message: error.to_string(), is_error: true });
+                                this.notice = Some(Notice::error(error.to_string()));
                             }
                         }
                         cx.notify();

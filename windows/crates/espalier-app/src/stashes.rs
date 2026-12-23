@@ -105,13 +105,13 @@ impl MainWindow {
         let Ok(snapshot) = &self.snapshot else { return };
         let Some(branch) = snapshot.status.current_branch.clone().filter(|_| !snapshot.status.files.is_empty()) else { return };
         if let Some(reason) = self.stash_refusal() {
-            self.notice = Some(Notice { message: reason.into(), is_error: true });
+            self.notice = Some(Notice::error(reason.into()));
             cx.notify();
             return;
         }
         self.run("Stashing changes".into(), cx, move |rt, path, opts| create_stash_entry(rt, path, &branch, opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                this.notice = Some(Notice::error(describe_branch_error(&error)));
             }
         });
     }
@@ -132,7 +132,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = self.stash_refusal() {
-            self.notice = Some(Notice { message: reason.into(), is_error: true });
+            self.notice = Some(Notice::error(reason.into()));
             cx.notify();
             return;
         }
@@ -144,7 +144,7 @@ impl MainWindow {
                     this.place = Place::Changes;
                 }
             }
-            Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
     }
 
@@ -168,7 +168,7 @@ impl MainWindow {
                     this.place = Place::Changes;
                 }
             }
-            Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
     }
 

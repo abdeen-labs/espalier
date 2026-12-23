@@ -74,6 +74,7 @@ mod style;
 mod text_field;
 mod tooltip;
 mod views;
+mod undo;
 mod work;
 mod work_pulls;
 mod work_view;

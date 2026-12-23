@@ -203,7 +203,7 @@ impl MainWindow {
                             record.account = Some(key);
                             this.store.save();
                         }
-                        this.notice = problem.map(|message| Notice { message, is_error: true });
+                        this.notice = problem.map(|message| Notice::error(message));
                         this.github.accounts_changed();
                     }
                 }

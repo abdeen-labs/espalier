@@ -30,6 +30,10 @@ pub enum Confirmed {
     /// changes and about commits that were pushed.
     Rewrite { rewrite: crate::rewriting::Rewrite, stashes: bool },
     StashAndRewrite(crate::rewriting::Rewrite),
+    /// Stashes the changes, then cherry-picks.
+    CherryPick { shas: Vec<String>, target: espalier_git::CherryPickTarget },
+    /// Leaves commits nothing else has.
+    Leave(crate::undo::Leave),
     /// Amends a commit that was pushed.
     Amend,
     /// `upstream` is its remote and branch there, deleted too when chosen.
@@ -184,7 +188,7 @@ impl MainWindow {
                         log::warn!("The Recycle Bin refused a discarded file: {why}");
                         files
                     }
-                    Err(error) => return this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                    Err(error) => return this.notice = Some(Notice::error(error.to_string())),
                 };
                 for p in paths.iter().filter(|p| !waiting.iter().any(|f| f.path == **p)) {
                     this.changes.inclusion.remove(p);
@@ -228,12 +232,15 @@ impl MainWindow {
                                 this.changes.inclusion.remove(&name);
                             }
                         }
-                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                        Err(error) => this.notice = Some(Notice::error(error.to_string())),
                     },
                 );
             }
             Confirmed::Rewrite { rewrite, stashes } => self.rewrite_now(rewrite, stashes, cx),
             Confirmed::StashAndRewrite(rewrite) => self.request_rewrite(rewrite, true, cx),
+            Confirmed::CherryPick { shas, target } => self.request_cherry_pick(shas, target, true, cx),
+            Confirmed::Leave(crate::undo::Leave::Branch(reference)) => self.switch_unless_leaving(&reference, false, cx),
+            Confirmed::Leave(crate::undo::Leave::Commit(sha)) => self.checkout_commit_now(sha, false, cx),
             Confirmed::Amend => self.start_amending(cx),
             Confirmed::DeleteBranch { name, upstream, include_upstream } => self.delete_branch_now(name, upstream.filter(|_| include_upstream), cx),
             Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
@@ -243,11 +250,11 @@ impl MainWindow {
             Confirmed::UpdateLfsFilters(paths) => self.update_lfs_filters(paths, cx),
             Confirmed::EditGlobalConfig => {
                 if let Some(Err(message)) = self.runtime.as_ref().map(crate::settings::open_global_config) {
-                    self.notice = Some(Notice { message, is_error: true });
+                    self.notice = Some(Notice::error(message));
                 }
             }
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
-            Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, cx),
+            Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, true, cx),
             Confirmed::CheckOutLinkedBranch(branch) => self.check_out_linked_branch(branch, cx),
             Confirmed::CheckOutLinkedPull(pull) => self.check_out_pull(&pull, false, cx),
             Confirmed::CommitUnknownCoAuthors => self.commit_after(CommitGate::CoAuthors, cx),
@@ -269,10 +276,7 @@ impl MainWindow {
                     .git(&["tag", "--points-at", &sha], &self.path, "getTags", &ExecOptions::default())
                     .map(|o| Some(o.stdout_text()).filter(|t| !t.trim().is_empty()))
                 {
-                    self.notice = Some(Notice {
-                        message: format!("This commit has the tag {}, so it can't be undone.", tags.trim().lines().next().unwrap_or_default()),
-                        is_error: true,
-                    });
+                    self.notice = Some(Notice::error(format!("This commit has the tag {}, so it can't be undone.", tags.trim().lines().next().unwrap_or_default())));
                     cx.notify();
                     return;
                 }
@@ -286,7 +290,7 @@ impl MainWindow {
                             this.pending_message = Some(message);
                             this.place = Place::Changes;
                         }
-                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                        Err(error) => this.notice = Some(Notice::error(error.to_string())),
                     },
                 );
             }

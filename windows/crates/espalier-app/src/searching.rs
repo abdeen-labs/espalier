@@ -211,7 +211,7 @@ impl MainWindow {
         let short: String = id.chars().take(7).collect();
         match sha {
             Some(sha) => self.reveal(&sha, &short),
-            None => self.notice = Some(Notice { message: format!("Commit {short} wasn\u{2019}t found."), is_error: true }),
+            None => self.notice = Some(Notice::error(format!("Commit {short} wasn\u{2019}t found."))),
         }
         cx.notify();
     }

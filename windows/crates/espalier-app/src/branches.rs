@@ -46,7 +46,8 @@ pub enum Sheet {
     SwitchBranch { target: CheckoutTarget, current: String, choice: ChangesStrategy },
     /// "Create a Branch": its name, and the commit it starts from (its SHA,
     /// short SHA and title) or whether it starts from the default branch.
-    NewBranch { name: Entity<TextField>, start: Option<(String, String, Option<String>)>, from_default: bool },
+    /// `picks` are commits to copy to it.
+    NewBranch { name: Entity<TextField>, start: Option<(String, String, Option<String>)>, from_default: bool, picks: Vec<String> },
     /// "Rename Branch": the new name, the old one, and its upstream.
     RenameBranch { name: Entity<TextField>, old: String, upstream: Option<String> },
     /// "Add Worktree".
@@ -56,7 +57,7 @@ pub enum Sheet {
     /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
-    CherryPick { shas: Vec<String>, label: String, target: Option<String> },
+    CherryPick { shas: Vec<String>, pick: crate::branch_popover::BranchPick, is_on_current: bool },
     Squash(Box<crate::rewriting::SquashSheet>),
     /// "Go to Commit".
     GoToCommit(crate::navigation::GoToCommitSheet),
@@ -116,7 +117,33 @@ pub struct Question {
 #[derive(Clone, Debug)]
 pub struct Notice {
     pub message: String,
-    pub is_error: bool,
+    pub tone: Tone,
+}
+
+/// Errors are alerts; the others are toasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Done,
+    Note,
+    Error,
+}
+
+impl Notice {
+    pub fn done(message: String) -> Self {
+        Self { message, tone: Tone::Done }
+    }
+
+    pub fn note(message: String) -> Self {
+        Self { message, tone: Tone::Note }
+    }
+
+    pub fn error(message: String) -> Self {
+        Self { message, tone: Tone::Error }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.tone == Tone::Error
+    }
 }
 
 impl MainWindow {
@@ -125,6 +152,11 @@ impl MainWindow {
     /// Checks out the branch `reference` names in full, asking first what
     /// to do with uncommitted changes.
     pub(crate) fn request_switch(&mut self, reference: &str, cx: &mut Context<Self>) {
+        self.switch_unless_leaving(reference, true, cx);
+    }
+
+    /// Switches, asking first about commits left behind if `asks`.
+    pub(crate) fn switch_unless_leaving(&mut self, reference: &str, asks: bool, cx: &mut Context<Self>) {
         let Ok(snapshot) = &self.snapshot else { return };
         let Some(target) = snapshot.checkout_target(reference) else { return };
         let is_current = matches!(&target, CheckoutTarget::Local(name) if snapshot.status.current_branch.as_ref() == Some(name));
@@ -132,7 +164,7 @@ impl MainWindow {
             return;
         }
         if let Some(operation) = &snapshot.in_progress {
-            self.notice = Some(Notice { message: format!("Finish or abort the {} first.", operation.name().to_lowercase()), is_error: true });
+            self.notice = Some(Notice::error(format!("Finish or abort the {} first.", operation.name().to_lowercase())));
             cx.notify();
             return;
         }
@@ -147,6 +179,10 @@ impl MainWindow {
                 return;
             }
         }
+        if asks && self.asks_to_leave(crate::undo::Leave::Branch(reference.to_string()), cx) {
+            return;
+        }
+        let Ok(snapshot) = &self.snapshot else { return };
         match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
             (Some(current), false) => {
                 use crate::preferences::ChangesStrategy as Preferred;
@@ -171,23 +207,30 @@ impl MainWindow {
                 this.changes.inclusion.clear();
             }
             Ok(SwitchOutcome::SwitchedWithConflicts) => {
-                this.notice = Some(Notice {
-                    message: format!(
+                this.notice = Some(Notice::error(format!(
                         "Your changes conflicted with {target_for_notice}. They're in the files with conflict markers, and still stashed."
-                    ),
-                    is_error: true,
-                });
+                    )));
             }
-            Err(error) => this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
     }
 
     /// Opens the New Branch sheet.
     pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("Branch name", window, cx) {
-            self.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some() });
+            self.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some(), picks: Vec::new() });
             cx.notify();
         }
+    }
+
+    /// The New Branch sheet for a branch to copy commits to.
+    pub(crate) fn open_branch_for_picks(&mut self, shas: Vec<String>, named: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_branch(window, cx);
+        if let Some(Sheet::NewBranch { name, picks, .. }) = &mut self.sheet {
+            *picks = shas;
+            name.update(cx, |field, cx| field.set_text(named, cx));
+        }
+        cx.notify();
     }
 
     /// The default branch as a start for a new one, by its full ref and
@@ -342,17 +385,15 @@ impl MainWindow {
                 }
                 self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts), |this, result| {
                     if let Err(error) = result {
-                        this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                        this.notice = Some(Notice::error(describe_branch_error(&error)));
                     }
                 });
             }
-            Some(Sheet::CherryPick { shas, label, target }) => {
-                let Some(target) = target else {
-                    self.sheet = Some(Sheet::CherryPick { shas, label, target });
-                    return;
-                };
-                self.cherry_pick_onto(shas, target, cx);
-            }
+            Some(Sheet::CherryPick { shas, pick, is_on_current }) => match &pick.selected {
+                Some(reference) if self.can_cherry_pick(Some(reference), is_on_current) => self.cherry_pick_to(shas, reference, cx),
+                None if self.pick_matches_nothing(&pick) => self.branch_for_picks = Some((pick.query().trim().to_string(), shas)),
+                _ => self.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current }),
+            },
             Some(Sheet::Squash(sheet)) => self.squash_with(&sheet, cx),
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
             Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
@@ -378,8 +419,12 @@ impl MainWindow {
                 let new = espalier_git::sanitized_ref_name(name.read(cx).text());
                 self.rename_branch_now(old, new, cx);
             }
-            Some(Sheet::NewBranch { name, start, from_default }) => {
+            Some(Sheet::NewBranch { name, start, from_default, picks }) => {
                 let text = espalier_git::sanitized_ref_name(name.read(cx).text());
+                if !picks.is_empty() {
+                    let start = self.default_start().filter(|_| from_default).map(|(reference, _)| reference);
+                    return self.request_cherry_pick(picks, espalier_git::CherryPickTarget::NewBranch { name: text, start }, false, cx);
+                }
                 if let Some((reference, _)) = self.default_start().filter(|_| from_default && start.is_none()) {
                     self.create_from_default(text, &reference, cx);
                     return;
@@ -390,7 +435,7 @@ impl MainWindow {
                     None => create_branch(rt, path, &text, opts),
                 }, |this, result| {
                     if let Err(error) = result {
-                        this.notice = Some(Notice { message: describe_branch_error(&error), is_error: true });
+                        this.notice = Some(Notice::error(describe_branch_error(&error)));
                     }
                 });
             }
@@ -408,7 +453,7 @@ impl MainWindow {
                 self.reload();
                 self.request_switch(&format!("refs/heads/{name}"), cx);
             }
-            Err(error) => self.notice = Some(Notice { message: describe_branch_error(&error), is_error: true }),
+            Err(error) => self.notice = Some(Notice::error(describe_branch_error(&error))),
         }
         cx.notify();
     }
@@ -427,6 +472,7 @@ impl MainWindow {
             Some(Sheet::CreateFork(step)) => *step != crate::protection::ForkStep::Forking,
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
+            Some(Sheet::CherryPick { pick, is_on_current, .. }) => self.pick_matches_nothing(pick) || self.can_cherry_pick(pick.selected.as_deref(), *is_on_current),
             Some(Sheet::Squash(sheet)) => sheet.can_squash(cx),
             Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
             Some(Sheet::RepositorySettings(sheet)) => sheet.can_save(cx),
@@ -447,9 +493,12 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.hold_prompt_focus(window, cx);
         }
+        if let Some((name, picks)) = self.branch_for_picks.take() {
+            self.open_branch_for_picks(picks, &name, window, cx);
+        }
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
-            Some(Sheet::Confirm { .. } | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
+            Some(Sheet::Confirm { .. } | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -529,7 +578,7 @@ impl MainWindow {
         let Some(remote) = remotes.first().cloned() else { return };
         self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
+                this.notice = Some(Notice::error(describe_error(&error)));
             }
         });
     }
@@ -542,7 +591,7 @@ impl MainWindow {
         let upstream = snapshot.status.current_upstream_branch.as_deref().filter(|_| snapshot.status.ahead_behind.is_some());
         let target = upstream.map(|u| split_upstream(u, &snapshot.remotes)).map(|(remote, name)| (remote, Some(name)));
         let Some((remote, name)) = target.or_else(|| Some((snapshot.remotes.first()?.clone(), None))) else {
-            self.notice = Some(Notice { message: "The commit wasn't pushed: this repository has no remote.".into(), is_error: true });
+            self.notice = Some(Notice::error("The commit wasn't pushed: this repository has no remote.".into()));
             return;
         };
         let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
@@ -551,7 +600,7 @@ impl MainWindow {
                 if this.offer_fork(&error) {
                     return;
                 }
-                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
+                this.notice = Some(Notice::error(describe_error(&error)));
             }
         });
     }
@@ -593,7 +642,7 @@ impl MainWindow {
                 if this.offer_fork(&error) {
                     return;
                 }
-                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
+                this.notice = Some(Notice::error(describe_error(&error)));
             }
         });
     }
@@ -623,7 +672,7 @@ impl MainWindow {
                 this.busy = None;
                 done(this, result);
                 if this.take_hook_abort() {
-                    this.notice.take_if(|n| n.is_error);
+                    this.notice.take_if(|n| n.is_error());
                 }
                 // The operation may have left for another worktree.
                 match this.next_worktree.take() {
@@ -706,106 +755,13 @@ impl MainWindow {
     }
 
     /// The notice under the toolbar, or the running operation's label.
-    /// A success or a notice as a toast: a pillow bottom-centred over the
-    /// content, its badge leaf for done (slate for a notice), its message,
-    /// and a round close button. It goes after 5 seconds (Toasts.swift).
-    pub(crate) fn toast_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let notice = self.notice.clone().filter(|n| !n.is_error)?;
-        if self.toast_shown.as_deref() != Some(notice.message.as_str()) {
-            self.toast_shown = Some(notice.message.clone());
-            let message = notice.message.clone();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
-                this.update(cx, |this, cx| {
-                    if this.notice.as_ref().is_some_and(|n| n.message == message) {
-                        this.notice = None;
-                        this.toast_shown = None;
-                        cx.notify();
-                    }
-                })
-                .ok();
-            })
-            .detach();
-        }
-        let t = self.theme;
-        let d = &t.definition;
-        let leaf = espalier_theme::Dynamic::fixed(0x3E9A57, 0x338448);
-        const HEIGHT: f32 = 50.;
-        const BADGE: f32 = 30.;
-        const CLOSE: f32 = 26.;
-        const LIP: f32 = 3.;
-        let pillow = div()
-            .relative()
-            .min_h(px(HEIGHT))
-            .max_w(px(560.))
-            .pl(px((HEIGHT - BADGE) / 2.))
-            .pr(px((HEIGHT - CLOSE) / 2.))
-            .py(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .rounded_full()
-            .bg(t.col(d.quiet_control))
-            .shadow(crate::style::card_shadow(&t))
-            .child(
-                div()
-                    .size(px(BADGE))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(hsla(t.c(leaf.at_alpha(0.16, 0.24))))
-                    .child(crate::icons::icon(crate::icons::Icon::Check, BADGE * 0.5, t.col(leaf))),
-            )
-            .child(sans(div().min_w_0(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(notice.message.clone()))
-            .child(
-                div()
-                    .id("close-toast")
-                    .size(px(CLOSE))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        this.toast_shown = None;
-                        cx.notify();
-                    }))
-                    .child(crate::icons::icon(crate::icons::Icon::Close, 12., t.col(d.text2))),
-            );
-        // The lip: the pillow's shape in line2, 3 below it.
-        let with_lip = div()
-            .relative()
-            .child(div().absolute().left_0().right_0().top(px(LIP)).bottom(px(-LIP)).rounded_full().bg(t.col(d.line2)))
-            .child(pillow);
-        Some(
-            div()
-                .absolute()
-                .left(px(if self.is_sidebar_hidden() || self.shows_rail() { 0. } else { espalier_theme::metrics::columns::SIDEBAR.ideal }))
-                .right_0()
-                .bottom(px(24. + LIP))
-                .flex()
-                .justify_center()
-                .child(with_lip.with_animation(
-                    SharedString::from(format!("toast-{}", notice.message)),
-                    gpui::Animation::new(std::time::Duration::from_millis(220)).with_easing(gpui::ease_out_quint()),
-                    |el, delta| el.opacity(delta).mt(px(12. * (1. - delta))),
-                ))
-                .into_any_element(),
-        )
-    }
-
     /// An error as Espalier's alert: a card titled "Error" with git's
     /// message and Close (AlertCard.swift).
     pub(crate) fn alert_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.sheet.is_some() {
             return None;
         }
-        let notice = self.notice.as_ref().filter(|n| n.is_error)?;
+        let notice = self.notice.as_ref().filter(|n| n.is_error())?;
         self.modal_card("Error".into(), Some(notice.message.clone()), SHEET_COMPACT_WIDTH, None, None, Some("Close".into()), true, cx.listener(|this, _, _, cx| {
             this.notice = None;
             cx.notify();
@@ -876,9 +832,9 @@ impl MainWindow {
                 let content = self.name_sheet_content(name, error.as_deref());
                 ("New Tag".into(), Some(format!("The tag goes on commit {label}.")), SHEET_COMPACT_WIDTH, "Create Tag".into(), Some(content))
             }
-            Sheet::CherryPick { label, target, .. } => {
-                let content = self.cherry_pick_targets(target.as_deref(), cx);
-                ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
+            Sheet::CherryPick { shas, pick, .. } => {
+                let button = self.cherry_pick_button(shas, pick.selected.as_deref(), self.pick_matches_nothing(pick));
+                (Self::cherry_pick_title(shas), None, SHEET_STANDARD_WIDTH, button, Some(self.compare_branch_content(pick, cx)))
             }
             Sheet::Squash(sheet) => (sheet.title(), None, SHEET_STANDARD_WIDTH, sheet.title(), Some(self.squash_content(sheet, cx))),
             Sheet::GoToCommit(sheet) => ("Go to Commit".into(), None, SHEET_COMPACT_WIDTH, "Go".into(), Some(self.go_to_commit_content(sheet))),
@@ -905,14 +861,15 @@ impl MainWindow {
                 let content = div().flex().flex_col().gap(px(SHEET_SPACING)).children(warning).child(self.branch_name_content(name, Some(old), cx));
                 ("Rename Branch".into(), None, SHEET_STANDARD_WIDTH, "Rename".into(), Some(content))
             }
-            Sheet::NewBranch { name, start, from_default } => {
+            Sheet::NewBranch { name, start, from_default, picks } => {
                 let content = div()
                     .flex()
                     .flex_col()
                     .gap(px(SHEET_SPACING))
                     .child(self.branch_name_content(name, None, cx))
                     .child(self.new_branch_base(start.as_ref(), *from_default, cx));
-                ("Create a Branch".into(), None, SHEET_STANDARD_WIDTH, "Create Branch".into(), Some(content))
+                let (title, button) = if picks.is_empty() { ("Create a Branch", "Create Branch") } else { ("Cherry-pick to New Branch", "Create Branch and Cherry-pick") };
+                (title.into(), None, SHEET_STANDARD_WIDTH, button.into(), Some(content))
             }
         };
         self.sheet_card(title, message, width, confirm, content, cx)

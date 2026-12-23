@@ -302,6 +302,7 @@ impl MainWindow {
                 ),
                 _ => {}
             }
+            rows.extend(self.new_branch_drop_row(cx));
             rows.extend(content.leading.iter().map(|row| self.branch_row(s, row, 0, cx)));
             if !rows.is_empty() && !(content.other.is_empty() && content.remotes.is_empty()) {
                 rows.push(if t.definition.is_frost() {
@@ -387,7 +388,7 @@ impl MainWindow {
             .rounded(px(self.theme.definition.radii.row))
     }
 
-    fn label_row(&self, depth: usize, glyph: Icon, title: String) -> Div {
+    pub(crate) fn label_row(&self, depth: usize, glyph: Icon, title: String) -> Div {
         let t = &self.theme;
         self.row_frame(depth)
             .child(div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(icon(glyph, SYMBOL_WIDTH, t.col(t.definition.text2))))
@@ -465,8 +466,8 @@ impl MainWindow {
             Tracking::NotPublished => Some(div().child(icon(Icon::NoUpstream, 12., count_color))),
             Tracking::UpstreamGone => Some(div().child(icon(Icon::UpstreamGone, 12., count_color))),
         };
-        self.row_frame(depth)
-            .id(SharedString::from(format!("branch:{}", row.reference)))
+        let framed = self.row_frame(depth).id(SharedString::from(format!("branch:{}", row.reference)));
+        self.commit_drop_target(framed, row.reference.clone(), row.is_current, cx)
             .when(selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
             .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| match event.click_count() {

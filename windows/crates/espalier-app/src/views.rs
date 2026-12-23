@@ -143,7 +143,13 @@ pub struct MainWindow {
     /// What the last operation needs to tell.
     pub(crate) notice: Option<crate::branches::Notice>,
     /// The toast showing: its message, once its timer is running.
-    pub(crate) toast_shown: Option<String>,
+    pub(crate) toast: crate::undo::ToastState,
+    pub(crate) undo: crate::undo::UndoState,
+    /// A commit to select once the repository is read again.
+    pub(crate) select_next: Option<String>,
+    /// The New Branch sheet to open: its name, and the commits to copy.
+    pub(crate) branch_for_picks: Option<(String, Vec<String>)>,
+    pub(crate) whitespace_hint: Option<gpui::Point<gpui::Pixels>>,
     pub(crate) conflicts: crate::conflicts::ConflictState,
     pub(crate) stash: crate::stashes::StashView,
     pub(crate) branch: crate::branch_place::BranchState,
@@ -211,12 +217,12 @@ impl MainWindow {
     /// Closes the menu, sheet, alert or popover in front, or stops writing
     /// the commit message.
     pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() || self.palette.take().is_some() || (self.sheet.is_none() && (self.reachability.take().is_some() || self.reorder.take().is_some())) {
+        if self.menu.take().is_some() || self.whitespace_hint.take().is_some() || self.palette.take().is_some() || (self.sheet.is_none() && (self.reachability.take().is_some() || self.reorder.take().is_some())) {
         } else if self.sheet.is_some() || self.shows_prompt() {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_composer_popover() {
+        } else if self.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_composer_popover() {
         } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
         } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
             self.diff_pane_mut(place).selection = None;
@@ -327,7 +333,11 @@ impl MainWindow {
             code_width: 7.,
             busy: None,
             notice: None,
-            toast_shown: None,
+            toast: Default::default(),
+            undo: Default::default(),
+            select_next: None,
+            branch_for_picks: None,
+            whitespace_hint: None,
             sheet: None,
             popover: None,
             palette: None,
@@ -387,7 +397,7 @@ impl MainWindow {
             shelf_scroll: gpui::ScrollHandle::new(),
         };
         if missing_git {
-            this.notice = Some(crate::branches::Notice { message: "Espalier couldn't find its copy of Git.".into(), is_error: true });
+            this.notice = Some(crate::branches::Notice::error("Espalier couldn't find its copy of Git.".into()));
         }
         // The folder it was started with, else the repository open last.
         let opens_home = path.is_none() && this.store.preferences.shows_home;
@@ -426,7 +436,7 @@ impl MainWindow {
     /// Shows what was read, keeping what's selected where it still exists.
     pub(crate) fn apply_snapshot(&mut self, fresh: Result<Rc<RepoSnapshot>, String>) {
         self.refresh.generation += 1;
-        let selected = self.selected_sha();
+        let selected = self.select_next.take().or_else(|| self.selected_sha());
         let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
         self.snapshot = fresh;
         self.take_line();
@@ -438,6 +448,7 @@ impl MainWindow {
         self.reconcile_conflicts();
         self.reconcile_changes();
         self.reconcile_stash();
+        self.reconcile_undo();
     }
 
     /// Selects a commit, loads its files, and selects its first.
@@ -537,6 +548,7 @@ impl Render for MainWindow {
 
         let root = root
             .id("main")
+            .on_action(cx.listener(|this, _: &crate::text_field::Undo, _, cx| this.undo_last_operation(cx)))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
                 let paths: Vec<PathBuf> = paths.paths().to_vec();
                 this.add_paths(&paths, cx);
@@ -593,6 +605,7 @@ impl Render for MainWindow {
         let popover = self.popover_layer(cx);
         let palette = self.palette_layer(cx);
         let rail_popover = self.rail_popover_layer(&snapshot, cx);
+        let whitespace_hint = self.whitespace_hint_layer(cx);
         let ai_conflicts = self.ai_conflicts_layer(cx);
         let sheet = self.sheet_layer(cx);
         let menu = self.menu_layer(window, cx);
@@ -620,6 +633,7 @@ impl Render for MainWindow {
             .children(toast)
             .children(popover)
             .children(rail_popover)
+            .children(whitespace_hint)
             .children(palette)
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))

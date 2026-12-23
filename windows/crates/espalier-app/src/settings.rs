@@ -1023,7 +1023,7 @@ impl SettingsWindow {
                     let Some(ix) = ix.checked_sub(offset) else { return };
                     this.main.update(cx, |main, cx| {
                         if let Err(message) = main.ai.settings.choose_model(feature, ix) {
-                            main.notice = Some(crate::branches::Notice { message, is_error: true });
+                            main.notice = Some(crate::branches::Notice::error(message));
                         }
                         cx.notify();
                     });
@@ -1049,7 +1049,7 @@ impl SettingsWindow {
             let revoke = self.button(t, SharedString::from(format!("revoke-{id}")), "Revoke").on_click(cx.listener(move |this, _, _, cx| {
                 this.main.update(cx, |main, cx| {
                     if let Err(message) = main.ai.settings.revoke(&id) {
-                        main.notice = Some(crate::branches::Notice { message, is_error: true });
+                        main.notice = Some(crate::branches::Notice::error(message));
                     }
                     cx.notify();
                 });

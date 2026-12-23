@@ -102,6 +102,8 @@ pub enum MenuAction {
     TagCommit(String),
     DeleteTag(String),
     CherryPick(Vec<String>),
+    /// Edits the text with the keys, or undoes the last operation.
+    Edit(crate::text_field::Edit),
     /// Opens the sheet that squashes commits into one of them, or into the
     /// oldest.
     Squash { shas: Vec<String>, onto: Option<String> },
@@ -419,6 +421,7 @@ impl MainWindow {
             self.popover = None;
         }
         match action {
+            MenuAction::Edit(edit) => edit.dispatch(window, cx),
             MenuAction::Copy(text) => cx.write_to_clipboard(gpui::ClipboardItem::new_string(text)),
             MenuAction::ShowInExplorer(path) => {
                 let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
@@ -478,7 +481,7 @@ impl MainWindow {
             MenuAction::BranchFromCommit(sha) => self.open_branch_from_commit(sha, window, cx),
             MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),
             MenuAction::DeleteTag(name) => self.request_delete_tag(name, cx),
-            MenuAction::CherryPick(shas) => self.open_cherry_pick(shas, cx),
+            MenuAction::CherryPick(shas) => self.open_cherry_pick(shas, window, cx),
             MenuAction::Squash { shas, onto } => self.request_squash(shas, onto, window, cx),
             MenuAction::Reorder(shas) => self.begin_reorder(shas, cx),
             MenuAction::Include { paths, include } => self.include_files(&paths, include, cx),

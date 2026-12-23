@@ -13,6 +13,7 @@ use crate::integrations;
 use crate::menu::{MenuAction, MenuEntry};
 use crate::repo::HistoryScope;
 use crate::style::{sans, ThemeExt};
+use crate::text_field::Edit;
 use crate::views::{MainWindow, Place};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +23,7 @@ pub enum Command {
     CloneRepository,
     Settings,
     Quit,
+    Edit(Edit),
     ShowChanges,
     ShowHistory,
     NextPlace,
@@ -142,7 +144,15 @@ const MENUS: [(&str, &[Row]); 8] = [
     (
         "Edit",
         &[
+            keyed(C::Edit(Edit::Undo), "ctrl-z"),
+            keyed(C::Edit(Edit::Redo), "ctrl-y"),
+            LINE,
+            keyed(C::Edit(Edit::Cut), "ctrl-x"),
+            keyed(C::Edit(Edit::Copy), "ctrl-c"),
+            keyed(C::Edit(Edit::Paste), "ctrl-v"),
             keyed(C::Delete, "delete"),
+            keyed(C::Edit(Edit::SelectAll), "ctrl-a"),
+            LINE,
             keyed(C::CopyPath, "ctrl-alt-c"),
             LINE,
             keyed(C::FindInDiff, "ctrl-f"),
@@ -305,6 +315,7 @@ impl Command {
             C::CloneRepository => "Clone Repository…",
             C::Settings => "Settings…",
             C::Quit => "Quit Espalier",
+            C::Edit(edit) => edit.title(),
             C::ShowChanges => "Changes",
             C::AllWork => "Show All Work",
             C::MarkViewed => "Mark Viewed",
@@ -401,7 +412,9 @@ impl MainWindow {
         let mut bindings = Vec::new();
         for (m, (_, rows)) in MENUS.iter().enumerate() {
             for (r, entry) in rows.iter().enumerate() {
-                if let Some((_, Some(key))) = entry {
+                // The text and the lists with focus take the other editing
+                // keys themselves.
+                if let Some((_, Some(key))) = entry.filter(|(c, _)| !matches!(c, C::Edit(edit) if *edit != Edit::Undo)) {
                     bindings.push(KeyBinding::new(key, RunCommand(m, r), None));
                 }
             }
@@ -450,7 +463,7 @@ impl MainWindow {
     pub(crate) fn listed_commands(&self) -> Vec<(&'static str, Command, String, Option<String>, bool)> {
         let commands = MENUS.iter().flat_map(|(menu, rows)| rows.iter().flatten().map(move |(command, key)| (*menu, *command, *key)));
         commands
-            .filter(|(_, command, _)| *command != C::CommandPalette && self.command_action(*command).is_some())
+            .filter(|(_, command, _)| !matches!(command, C::CommandPalette | C::Edit(_)) && self.command_action(*command).is_some())
             .map(|(menu, command, key)| (menu, command, self.command_title(command), key.map(shortcut_label), self.command_is_on(command)))
             .collect()
     }
@@ -490,6 +503,7 @@ impl MainWindow {
     fn command_title(&self, command: Command) -> String {
         let named = |tool: Option<integrations::Tool>| tool.map(|t| format!("Open in {}", t.name));
         match command {
+            C::Edit(Edit::Undo) => self.offered_undo().map(|u| format!("Undo {}", u.operation.kind.title())),
             C::ToggleInspector if self.shows_commit_info => Some("Hide Inspector".into()),
             C::ToggleSidebar if !self.is_sidebar_hidden() => Some("Hide Sidebar".into()),
             C::Amend if self.changes.amending.is_some() => Some("Stop Amending".into()),
@@ -589,7 +603,7 @@ impl MainWindow {
         // Home shows no repository for the others to act on.
         let is_general = matches!(
             command,
-            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::CommandPalette
+            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::Edit(_) | C::SwitchRepository | C::ReportIssue | C::CommandPalette
                 | C::InstallCommandLineTool | C::ShowLogs | C::About | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ImageDiff(_) | C::Bigger | C::Smaller | C::ActualSize
         );
         if self.is_on_home() && !is_general {
@@ -675,6 +689,7 @@ impl MainWindow {
             C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
             C::GoToMessage => done(snapshot.is_some()),
             C::Amend => done(idle && snapshot.is_some_and(|s| s.status.current_tip.is_some())),
+            C::Edit(edit) => Some(Some(MenuAction::Edit(edit))),
             C::UndoCommit => self.undoable_commit().filter(|_| idle).map(|c| Some(MenuAction::UndoCommit(c.sha.clone()))),
             C::ResetToCommit => from_commit(|a| matches!(a, MenuAction::ResetToCommit(_))),
             C::RevertCommit => from_commit(|a| matches!(a, MenuAction::RevertCommit(_))),
@@ -872,7 +887,7 @@ impl MainWindow {
 
     pub(crate) fn report_opening(&mut self, opened: Option<std::io::Result<()>>) {
         if let Some(Err(error)) = opened {
-            self.notice = Some(Notice { message: format!("Couldn't open the repository there: {error}"), is_error: true });
+            self.notice = Some(Notice::error(format!("Couldn't open the repository there: {error}")));
         }
     }
 

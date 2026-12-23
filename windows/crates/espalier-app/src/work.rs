@@ -715,7 +715,7 @@ impl MainWindow {
         let path = self.worktree_path(worktree).unwrap_or_else(|| listed.clone());
         if !same_path(&path, &self.path) {
             if self.busy.is_some() {
-                self.notice = Some(Notice { message: "Another operation is in progress.".into(), is_error: true });
+                self.notice = Some(Notice::note("Another operation is in progress".into()));
                 cx.notify();
                 return;
             }
@@ -774,7 +774,7 @@ impl MainWindow {
     fn push_work(&mut self, piece: &Piece, cx: &mut Context<Self>) {
         let (Some(runtime), Some(path)) = (self.runtime.clone(), self.worktree_path(&piece.worktree)) else { return };
         if self.is_busy_in(&piece.worktree) {
-            self.notice = Some(Notice { message: "Another operation is in progress.".into(), is_error: true });
+            self.notice = Some(Notice::note("Another operation is in progress".into()));
             return;
         }
         let key = piece.worktree.clone();
@@ -784,7 +784,7 @@ impl MainWindow {
             let pushed = job.await;
             this.update(cx, |this, cx| {
                 if let Err(error) = pushed {
-                    this.notice = Some(Notice { message: espalier_git::describe_error(&error), is_error: true });
+                    this.notice = Some(Notice::error(espalier_git::describe_error(&error)));
                 }
                 this.after_step(&key, cx);
             })
@@ -808,7 +808,7 @@ impl MainWindow {
                 this.work.running.remove(&key);
                 match plan {
                     Ok(plan) => this.ask_clean_up(request, &plan, cx),
-                    Err(error) => this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+                    Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
                 }
                 cx.notify();
             })
@@ -853,7 +853,7 @@ impl MainWindow {
         let Some(runtime) = self.runtime.clone() else { return };
         let key = key_of(&request.worktree);
         if self.is_busy_in(&key) {
-            self.notice = Some(Notice { message: "Another operation is in progress.".into(), is_error: true });
+            self.notice = Some(Notice::note("Another operation is in progress".into()));
             return;
         }
         self.work.running.insert(key.clone());
@@ -884,7 +884,7 @@ impl MainWindow {
                     Ok(CleanUpOutcome::CheckedOut(_)) => {}
                     // What it would do changed since it was asked about.
                     Ok(CleanUpOutcome::AskAgain(plan)) => this.ask_clean_up(request, &plan, cx),
-                    Err(error) => this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+                    Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
                 }
                 this.after_step(&key, cx);
             })
@@ -966,7 +966,7 @@ impl MainWindow {
         if failures.is_empty() {
             let repositories = counted(fetched, "repository", "repositories");
             let message = if stopped > 0 { format!("Fetch All stopped after {repositories}.") } else { format!("Fetched {repositories}.") };
-            self.notice = Some(Notice { message, is_error: false });
+            self.notice = Some(Notice::done(message));
             return;
         }
         failures.sort_by_key(|f| f.to_lowercase());
@@ -1054,7 +1054,7 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 this.work.is_pushing_all = false;
                 if problems.is_empty() {
-                    this.notice = Some(Notice { message: format!("Pushed {}.", counted(pushed, "branch", "branches")), is_error: false });
+                    this.notice = Some(Notice::done(format!("Pushed {}.", counted(pushed, "branch", "branches"))));
                 } else {
                     let count = crate::formatting::count;
                     let title = if pushed == 0 { "No Branches Were Pushed".into() } else { format!("Pushed {} of {} Branches", count(pushed), count(total)) };
@@ -1168,7 +1168,7 @@ impl MainWindow {
     /// Says what a look in a folder found: in a toast and in Settings.
     fn tell_scan(&mut self, is_success: bool, message: String) {
         if self.notice.is_none() {
-            self.notice = Some(Notice { message: message.clone(), is_error: false });
+            self.notice = Some(if is_success { Notice::done(message.clone()) } else { Notice::note(message.clone()) });
         }
         self.work.scan_report = Some((is_success, message));
     }

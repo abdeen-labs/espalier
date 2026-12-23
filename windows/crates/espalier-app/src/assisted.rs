@@ -331,7 +331,7 @@ impl MainWindow {
                     this.finish_assisted(result, cx);
                 } else if let Err(Stopped::RecoveryNeeded(message, _)) = result {
                     // Its card went with the repository.
-                    this.notice = Some(Notice { message, is_error: true });
+                    this.notice = Some(Notice::error(message));
                 }
                 cx.notify();
             })
@@ -352,7 +352,7 @@ impl MainWindow {
                     self.push_assisted(cx);
                 }
                 let message = if commits.len() == 1 { "Made 1 commit".to_string() } else { format!("Made {} commits", commits.len()) };
-                self.notice = Some(Notice { message, is_error: false });
+                self.notice = Some(Notice::done(message));
                 return;
             }
             Err(Stopped::Cancelled) => {}

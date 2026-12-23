@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use espalier_git::{create_stash_entry, get_changed_files_between, rebase, reorder, squash, Commit, OperationResult};
+use espalier_git::{create_stash_entry, get_changed_files_between, rebase, reorder, run_undoable, squash, Commit, OperationResult, UndoableKind};
 use espalier_theme::metrics;
 use gpui::{deferred, div, prelude::*, px, Context, Div, Entity, Focusable, KeyDownEvent, Window};
 
@@ -21,8 +21,6 @@ use crate::views::{MainWindow, Place};
 
 /// The tree of a commit without files, which the first commit is compared to.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
-/// At most this many files are listed in a message; the rest are counted.
-const MAXIMUM_ITEMS: usize = 10;
 
 /// What rewrites the current branch.
 #[derive(Clone, Debug)]
@@ -561,23 +559,9 @@ impl MainWindow {
         let in_the_way = |f: &&espalier_git::WorkingDirectoryFile| !is_rebase || f.status.kind() != espalier_git::AppFileStatusKind::Untracked;
         let files: Vec<String> = s.status.files.iter().filter(in_the_way).map(|f| f.path.clone()).collect();
         if !files.is_empty() && !stashes && !(is_rebase && self.git_says(&["config", "--type=bool", "rebase.autoStash"]).as_deref() == Some("true")) {
-            let mut message = format!("Can't {verb} while your branch has uncommitted changes.");
             // git names none of the files a rebase would overwrite.
-            if !is_rebase {
-                let mut lines: Vec<String> = files.iter().take(MAXIMUM_ITEMS).map(|f| format!("• {f}")).collect();
-                if files.len() > MAXIMUM_ITEMS {
-                    lines.push(format!("and {} more", count(files.len() - MAXIMUM_ITEMS)));
-                }
-                message.push_str(&format!(" These files would be overwritten:\n\n{}", lines.join("\n")));
-            }
-            self.sheet = Some(Sheet::Confirm {
-                title: "Error".into(),
-                message: format!("{message}\n\nYou can stash your changes now and restore them afterward."),
-                button: "Stash Changes and Continue".into(),
-                action: Confirmed::StashAndRewrite(rewrite),
-                alternative: None,
-            });
-            cx.notify();
+            let listed: &[String] = if is_rebase { &[] } else { &files };
+            self.ask_to_stash(&verb, listed, Confirmed::StashAndRewrite(rewrite), cx);
             return;
         }
         let pushed = match &rewrite {
@@ -608,7 +592,7 @@ impl MainWindow {
         let (label, done, up_to_date) = match &rewrite {
             Rewrite::Squash { shas, .. } => ("Squashing", format!("Squashed {} commits.", count(shas.len() + 1)), String::new()),
             Rewrite::Reorder { shas, .. } => ("Reordering", format!("Reordered {} commit{}.", count(shas.len()), if shas.len() == 1 { "" } else { "s" }), String::new()),
-            Rewrite::Rebase { name, .. } => ("Rebasing", format!("Rebased {branch} onto {name}."), format!("{branch} is already up to date with {name}.")),
+            Rewrite::Rebase { name, .. } => ("Rebasing", format!("Rebased {branch} onto {name}"), format!("{branch} is already up to date with {name}")),
         };
         self.begin_rewrite();
         self.run(
@@ -619,14 +603,19 @@ impl MainWindow {
                     create_stash_entry(rt, path, &branch, opts)?;
                 }
                 match &rewrite {
-                    Rewrite::Squash { shas, onto, message } => squash(rt, path, shas, onto, message, opts),
-                    Rewrite::Reorder { shas, below } => reorder(rt, path, shas, below.as_deref(), opts),
-                    Rewrite::Rebase { reference, .. } => rebase(rt, path, reference, opts),
+                    Rewrite::Squash { shas, onto, message } => {
+                        run_undoable(rt, path, UndoableKind::Squash, shas.len() + 1, opts, || squash(rt, path, shas, onto, message, opts))
+                    }
+                    Rewrite::Reorder { shas, below } => run_undoable(rt, path, UndoableKind::Reorder, shas.len(), opts, || reorder(rt, path, shas, below.as_deref(), opts)),
+                    Rewrite::Rebase { reference, .. } => rebase(rt, path, reference, opts).map(|result| (result, None)),
                 }
             },
-            move |this, result| match result {
+            move |this, result| match result.map(|(result, undoable)| {
+                this.note_undoable(undoable, &done);
+                result
+            }) {
                 Ok(OperationResult::AlreadyUpToDate) if up_to_date.is_empty() => {}
-                Err(error) => this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+                Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
                 result => this.finish_without_cx(result, done, up_to_date),
             },
         );

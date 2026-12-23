@@ -197,7 +197,7 @@ impl MainWindow {
             ListKey::Down => c.highlighted = (c.highlighted + 1).min(c.suggestions.len().saturating_sub(1)),
             ListKey::Up => c.highlighted = c.highlighted.saturating_sub(1),
             ListKey::Close => self.close_completions(cx),
-            ListKey::Accept => self.accept_completion(self.changes.completions.highlighted, cx),
+            ListKey::Accept | ListKey::Tab => self.accept_completion(self.changes.completions.highlighted, cx),
         }
         cx.notify();
     }

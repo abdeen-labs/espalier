@@ -195,8 +195,8 @@ impl MainWindow {
                 let conflicted = matches!(result, Ok(OperationResult::Conflicts));
                 this.finish_without_cx(
                     result,
-                    if squash { format!("Squashed {branch} into {current}.") } else { format!("Merged {branch} into {current}.") },
-                    format!("{current} is already up to date with {branch}."),
+                    if squash { format!("Merged {branch} into {current}") } else { format!("Merged {branch} into {current}") },
+                    format!("{current} is already up to date with {branch}"),
                 );
                 if conflicted {
                     // Git's message for the merge commit, or a squash's.
@@ -215,31 +215,39 @@ impl MainWindow {
         match result {
             Ok(OperationResult::Completed) => {
                 self.place = Place::History;
-                self.notice = Some(Notice { message: done, is_error: false });
+                self.notice = Some(Notice::done(done));
             }
-            Ok(OperationResult::AlreadyUpToDate) => self.notice = Some(Notice { message: up_to_date, is_error: false }),
+            Ok(OperationResult::AlreadyUpToDate) => self.notice = Some(Notice::done(up_to_date)),
             Ok(OperationResult::Conflicts) => {
                 self.place = Place::Changes;
                 self.notice = None;
             }
-            Err(error) => self.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+            Err(error) => self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
         }
     }
 
     pub(crate) fn abort_operation(&mut self, cx: &mut Context<Self>) {
         let Some(operation) = self.operation() else { return };
         let name = operation.name();
+        let stopped = self.stopped_operation();
         self.run(
             format!("Aborting {}", name.to_lowercase()),
             cx,
             move |rt, path, opts| match operation {
                 InProgress::Rebase { .. } => abort_rebase(rt, path, opts),
-                InProgress::CherryPick | InProgress::Revert => espalier_git::abort_sequencer(rt, path, opts),
+                InProgress::CherryPick | InProgress::Revert => {
+                    espalier_git::abort_sequencer(rt, path, opts)?;
+                    // A cherry-pick goes back to the branch it began on.
+                    if let Some(stopped) = &stopped {
+                        espalier_git::go_back(rt, path, &stopped.operation, opts);
+                    }
+                    Ok(())
+                }
                 InProgress::Merge { .. } => abort_merge(rt, path, opts),
             },
             move |this, result| {
                 if let Err(error) = result {
-                    this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true });
+                    this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
                 }
                 this.conflicts.seen.clear();
                 this.pending_message = Some(String::new());
@@ -255,6 +263,18 @@ impl MainWindow {
             cx.notify();
             return;
         }
+        if let Some(stopped) = self.stopped_operation().filter(|_| !matches!(operation, InProgress::Merge { .. })) {
+            let (started, message) = (stopped.operation, stopped.done);
+            let is_rebase = matches!(operation, InProgress::Rebase { .. });
+            return self.run(
+                format!("Continuing {}", started.kind.title().to_lowercase()),
+                cx,
+                move |rt, path, opts| {
+                    espalier_git::continue_undoable(rt, path, started, opts, || if is_rebase { continue_rebase(rt, path, opts) } else { espalier_git::continue_sequencer(rt, path, opts) })
+                },
+                move |this, result| this.finish_undoable(result, message),
+            );
+        }
         match operation {
             InProgress::CherryPick | InProgress::Revert => {
                 let name = operation.name();
@@ -262,7 +282,7 @@ impl MainWindow {
                     format!("Continuing {}", name.to_lowercase()),
                     cx,
                     move |rt, path, opts| espalier_git::continue_sequencer(rt, path, opts),
-                    move |this, result| this.finish_without_cx(result, format!("{name} finished."), String::new()),
+                    move |this, result| this.finish_without_cx(result, if name == "Revert" { "Finished reverting.".into() } else { format!("{name} finished.") }, String::new()),
                 );
             }
             InProgress::Rebase { branch, onto, .. } => {
@@ -273,7 +293,7 @@ impl MainWindow {
                     move |this, result| {
                         let branch = branch.unwrap_or_else(|| "The branch".into());
                         let onto = onto.unwrap_or_default();
-                        this.finish_without_cx(result, format!("Rebased {branch} onto {onto}."), String::new());
+                        this.finish_without_cx(result, format!("Rebased {branch} onto {onto}"), String::new());
                     },
                 );
             }
@@ -295,7 +315,7 @@ impl MainWindow {
                             this.conflicts.seen.clear();
                             this.pending_message = Some(String::new());
                         }
-                        Err(error) => this.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+                        Err(error) => this.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
                     },
                 );
             }
@@ -344,7 +364,7 @@ impl MainWindow {
 
     fn report<T>(&mut self, result: Result<T, espalier_git::GitError>) {
         if let Err(error) = result {
-            self.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true });
+            self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error)));
         }
     }
 

@@ -5,13 +5,13 @@
 // move it. Ported in part from the Mac's CommitContextMenu, HistoryActions
 // and CommitDragging.
 
-use espalier_git::{checkout_commit, cherry_pick, reset_to, revert, switch_branch, ChangesStrategy, OperationResult};
+use espalier_git::{checkout_commit, reset_to, revert, OperationResult, UndoableKind};
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
 
 use crate::branches::{Notice, Sheet};
 use crate::discarding::Confirmed;
 use crate::menu::{MenuAction, MenuEntry};
-use crate::style::{hsla, sans, ThemeExt};
+use crate::style::{hsla, ThemeExt};
 use crate::views::MainWindow;
 
 /// The commits being dragged in History, newest first.
@@ -157,13 +157,13 @@ impl MainWindow {
 
     fn report_operation(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String) {
         match result {
-            Ok(OperationResult::Completed) => self.notice = Some(Notice { message: done, is_error: false }),
+            Ok(OperationResult::Completed) => self.notice = Some(Notice::done(done)),
             Ok(OperationResult::AlreadyUpToDate) => {}
             Ok(OperationResult::Conflicts) => {
                 self.place = crate::views::Place::Changes;
                 self.notice = None;
             }
-            Err(error) => self.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
+            Err(error) => self.notice = Some(Notice::error(crate::branches::describe_branch_error(&error))),
         }
     }
 
@@ -207,28 +207,38 @@ impl MainWindow {
         );
     }
 
-    pub(crate) fn checkout_commit_now(&mut self, sha: String, cx: &mut Context<Self>) {
+    pub(crate) fn checkout_commit_now(&mut self, sha: String, asks: bool, cx: &mut Context<Self>) {
         if self.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) {
-            self.notice = Some(Notice { message: "Commit or stash your changes before checking out a commit.".into(), is_error: true });
+            self.notice = Some(Notice::error("Commit or stash your changes before checking out a commit.".into()));
             cx.notify();
             return;
         }
-        let short = Self::short(&sha);
+        if asks && self.asks_to_leave(crate::undo::Leave::Commit(sha.clone()), cx) {
+            return;
+        }
         self.run(
             "Checking out".into(),
             cx,
             move |rt, path, opts| checkout_commit(rt, path, &sha, opts),
-            move |this, result| this.report_operation(result.map(|_| OperationResult::Completed), format!("Checked out commit {short}")),
+            move |this, result| this.report_operation(result.map(|_| OperationResult::AlreadyUpToDate), String::new()),
         );
     }
 
     pub(crate) fn revert_now(&mut self, sha: String, cx: &mut Context<Self>) {
-        let short = Self::short(&sha);
+        let summary = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
+        let message = summary.map_or_else(|| "Finished reverting.".to_string(), |s| format!("Reverted “{s}”."));
         self.run(
             "Reverting".into(),
             cx,
-            move |rt, path, opts| revert(rt, path, &sha, opts),
-            move |this, result| this.report_operation(result, format!("Reverted {short}")),
+            move |rt, path, opts| espalier_git::run_undoable(rt, path, UndoableKind::Revert, 1, opts, || revert(rt, path, &sha, opts)),
+            move |this, result| {
+                let result = result.map(|(result, done)| {
+                    this.select_next = done.as_ref().and_then(|d| d.undo.as_ref()).map(|u| u.result_tip.clone());
+                    this.note_undoable(done, &message);
+                    result
+                });
+                this.report_operation(result, message);
+            },
         );
     }
 
@@ -236,7 +246,7 @@ impl MainWindow {
         if let Some(name) = self.name_field("Branch name", window, cx) {
             let label = Self::short(&sha);
             let title = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
-            self.sheet = Some(Sheet::NewBranch { name, start: Some((sha, label, title)), from_default: false });
+            self.sheet = Some(Sheet::NewBranch { name, start: Some((sha, label, title)), from_default: false, picks: Vec::new() });
             cx.notify();
         }
     }
@@ -251,9 +261,9 @@ impl MainWindow {
 
     pub(crate) fn request_delete_tag(&mut self, name: String, cx: &mut Context<Self>) {
         self.ask(crate::branches::Question {
-            title: format!("Delete Tag {name}?"),
-            message: "The tag is deleted from this repository. A copy you've pushed stays on its remote.".into(),
-            button: "Delete Tag".into(),
+            title: "Delete Tag?".into(),
+            message: format!("Are you sure you want to delete the tag {name}?"),
+            button: "Delete".into(),
             action: Confirmed::DeleteTag { name },
         }, cx);
     }
@@ -265,83 +275,6 @@ impl MainWindow {
             move |rt, path, opts| espalier_git::delete_tag(rt, path, &name, opts),
             |this, result| this.report_operation(result.map(|_| OperationResult::AlreadyUpToDate), String::new()),
         );
-    }
-
-    pub(crate) fn open_cherry_pick(&mut self, shas: Vec<String>, cx: &mut Context<Self>) {
-        let label = match shas.as_slice() {
-            [sha] => format!("commit {}", Self::short(sha)),
-            shas => format!("{} commits", crate::formatting::count(shas.len())),
-        };
-        self.sheet = Some(Sheet::CherryPick { shas, label, target: None });
-        cx.notify();
-    }
-
-    /// Switches to `target` (changes must be committed or stashed first)
-    /// and copies the commits onto it, oldest first.
-    pub(crate) fn cherry_pick_onto(&mut self, mut shas: Vec<String>, target: String, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
-        let current = s.status.current_branch.clone();
-        if current.as_deref() != Some(target.as_str()) && !s.status.files.is_empty() {
-            self.notice = Some(Notice { message: format!("Commit or stash your changes before cherry-picking onto {target}."), is_error: true });
-            cx.notify();
-            return;
-        }
-        // Oldest first: History lists newest first.
-        let order = |sha: &String| s.commits.iter().position(|c| &c.sha == sha).unwrap_or(0);
-        shas.sort_by_key(|sha| std::cmp::Reverse(order(sha)));
-        let count = shas.len();
-        let switch_to = (current.as_deref() != Some(target.as_str())).then(|| target.clone());
-        self.run(
-            "Cherry-picking".into(),
-            cx,
-            move |rt, path, opts| {
-                if let Some(branch) = &switch_to {
-                    switch_branch(rt, path, branch, ChangesStrategy::Bring, opts)?;
-                }
-                cherry_pick(rt, path, &shas, opts)
-            },
-            move |this, result| {
-                let what = if count == 1 { "1 commit".to_string() } else { format!("{count} commits") };
-                this.report_operation(result, format!("Cherry-picked {what} onto {target}"));
-            },
-        );
-    }
-
-    /// The Cherry-pick sheet's branches: every local branch, the one
-    /// chosen highlighted.
-    pub(crate) fn cherry_pick_targets(&self, chosen: Option<&str>, cx: &mut Context<Self>) -> Div {
-        let t = self.theme;
-        let d = &t.definition;
-        let mut list = div().flex().flex_col().gap(px(2.)).max_h(px(280.));
-        let Ok(s) = &self.snapshot else { return list };
-        for branch in &s.branches {
-            let name = branch.name.clone();
-            let selected = chosen == Some(name.as_str());
-            let color = s.branch_color(&name).unwrap_or(d.trunk());
-            list = list.child(
-                div()
-                    .id(SharedString::from(format!("pick-target-{name}")))
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(d.radii.row))
-                    .cursor_pointer()
-                    .when(selected, |r| r.bg(t.col(d.selection)))
-                    .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(Sheet::CherryPick { target, .. }) = &mut this.sheet {
-                            *target = Some(name.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(div().size(px(8.)).rounded_full().bg(t.col(color)))
-                    .child(sans(div().flex_1().truncate(), &t, 13.0, if branch.is_current { 600 } else { 500 }).text_color(t.col(d.text)).child(branch.name.clone()))
-                    .when(branch.is_current, |r| r.child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child("Current"))),
-            );
-        }
-        list
     }
 
     // MARK: Dragging

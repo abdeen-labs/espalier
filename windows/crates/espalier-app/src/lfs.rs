@@ -92,7 +92,7 @@ impl MainWindow {
         let this = cx.weak_entity();
         let app = cx.to_async();
         self.run("Updating Git LFS Filters".into(), cx, |rt, _, opts| install_lfs_filters(rt, true, opts), move |window, result| match result {
-            Err(error) => window.notice = Some(Notice { message: describe_error(&error), is_error: true }),
+            Err(error) => window.notice = Some(Notice::error(describe_error(&error))),
             Ok(()) if paths.is_empty() => {}
             Ok(()) => app
                 .spawn(async move |cx| {
@@ -213,7 +213,7 @@ impl MainWindow {
             move |rt, _, opts| initialize_lfs(rt, &paths, answer.as_ref(), &espalier_git::RecycleBin, opts),
             move |window, result| match result {
                 Ok(LfsOutcome::Done(failures)) if failures.is_empty() => {}
-                Ok(LfsOutcome::Done(failures)) => window.notice = Some(Notice { message: failures.join("\n"), is_error: true }),
+                Ok(LfsOutcome::Done(failures)) => window.notice = Some(Notice::error(failures.join("\n"))),
                 Ok(LfsOutcome::AskAboutHooks(asked)) => {
                     let message = format!("Git LFS replaces these hooks:\n\n{}\n\nThe old hooks are moved to the Recycle Bin.", bulleted(&hook_names(&asked)));
                     let answer = Some(LfsAnswer { asked, replaces: true });
@@ -222,7 +222,7 @@ impl MainWindow {
                 Err(error) if is_lfs_filter_mismatch(&error) => {
                     window.waiting_sheets.push(filters_question(asked_for));
                 }
-                Err(error) => window.notice = Some(Notice { message: describe_error(&error), is_error: true }),
+                Err(error) => window.notice = Some(Notice::error(describe_error(&error))),
             },
         );
     }

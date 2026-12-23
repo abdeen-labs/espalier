@@ -273,7 +273,7 @@ impl MainWindow {
 
     pub(crate) fn remove_ai_provider(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(message) = self.ai.settings.remove(id) {
-            self.notice = Some(crate::branches::Notice { message, is_error: true });
+            self.notice = Some(crate::branches::Notice::error(message));
         }
         cx.notify();
     }

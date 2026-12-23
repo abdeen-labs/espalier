@@ -379,7 +379,7 @@ impl MainWindow {
             move |rt, _, opts| espalier_git::update_upstream_remote(rt, &repository, &url, opts),
             |this, result| {
                 if let Err(error) = result {
-                    this.notice = Some(Notice { message: describe_error(&error), is_error: true });
+                    this.notice = Some(Notice::error(describe_error(&error)));
                 }
             },
         );
@@ -497,7 +497,7 @@ impl MainWindow {
                         this.reload();
                     }
                     Err(message) if is_open => this.sheet = Some(Sheet::CreateFork(ForkStep::Failed(message))),
-                    Err(message) => this.notice = Some(Notice { message, is_error: true }),
+                    Err(message) => this.notice = Some(Notice::error(message)),
                 }
                 cx.notify();
             });
@@ -800,7 +800,7 @@ impl MainWindow {
         } else if let Some(runtime) = &self.runtime {
             match espalier_git::set_global_value(runtime, &self.path, "user.email", email, &ExecOptions::default()) {
                 Ok(()) => self.refresh(cx),
-                Err(error) => self.notice = Some(Notice { message: describe_error(&error), is_error: true }),
+                Err(error) => self.notice = Some(Notice::error(describe_error(&error))),
             }
         }
         cx.notify();

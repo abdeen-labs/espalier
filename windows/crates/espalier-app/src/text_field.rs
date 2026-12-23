@@ -15,8 +15,46 @@ use unicode_segmentation::UnicodeSegmentation;
 
 actions!(
     text_field,
-    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit, Clear, FocusNext, FocusPrevious]
+    [Backspace, Delete, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, SelectAll, Home, End, Paste, Cut, Copy, Enter, WordLeft, WordRight, Submit, Clear, FocusNext, FocusPrevious, Undo, Redo, DeleteWord, DeleteWordAfter, SelectWordLeft, SelectWordRight, SelectHome, SelectEnd, Start, Finish]
 );
+
+/// The Edit menu's commands for whatever has the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl Edit {
+    pub fn title(self) -> &'static str {
+        match self {
+            Edit::Undo => "Undo",
+            Edit::Redo => "Redo",
+            Edit::Cut => "Cut",
+            Edit::Copy => "Copy",
+            Edit::Paste => "Paste",
+            Edit::SelectAll => "Select All",
+        }
+    }
+
+    pub fn dispatch(self, window: &mut Window, cx: &mut App) {
+        let actions: [Option<Box<dyn gpui::Action>>; 2] = match self {
+            Edit::Undo => [Some(Box::new(Undo)), None],
+            Edit::Redo => [Some(Box::new(Redo)), None],
+            Edit::Cut => [Some(Box::new(Cut)), None],
+            Edit::Copy => [Some(Box::new(Copy)), Some(Box::new(crate::diff_select::CopyText))],
+            Edit::Paste => [Some(Box::new(Paste)), None],
+            Edit::SelectAll => [Some(Box::new(SelectAll)), Some(Box::new(crate::diff_select::SelectAllText))],
+        };
+        if let Some(action) = actions.into_iter().flatten().find(|a| window.is_action_available(a.as_ref(), cx)) {
+            window.dispatch_action(action, cx);
+        }
+    }
+}
 
 /// The keys a text field takes (the platform's: Ctrl on Windows).
 pub fn bind_keys(cx: &mut App) {
@@ -45,7 +83,61 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Clear, context),
         KeyBinding::new("tab", FocusNext, context),
         KeyBinding::new("shift-tab", FocusPrevious, context),
+        KeyBinding::new("ctrl-z", Undo, context),
+        KeyBinding::new("ctrl-y", Redo, context),
+        KeyBinding::new("ctrl-shift-z", Redo, context),
+        KeyBinding::new("ctrl-backspace", DeleteWord, context),
+        KeyBinding::new("ctrl-delete", DeleteWordAfter, context),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, context),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, context),
+        KeyBinding::new("shift-home", SelectHome, context),
+        KeyBinding::new("shift-end", SelectEnd, context),
+        KeyBinding::new("ctrl-home", Start, context),
+        KeyBinding::new("ctrl-end", Finish, context),
     ]);
+}
+
+/// A field's text before each edit, and after those undone.
+#[derive(Default)]
+struct Edits {
+    undo: Vec<(String, Range<usize>)>,
+    redo: Vec<(String, Range<usize>)>,
+    /// Where the next letter goes on with the word being typed, or the next
+    /// deletion with the one before.
+    typing: Option<usize>,
+    deleting: Option<usize>,
+}
+
+const MAXIMUM_EDITS: usize = 200;
+
+impl Edits {
+    /// Keeps the text as it is before `text` replaces `range`, unless that
+    /// goes on with the last edit: a word typed, or letters deleted, is
+    /// undone at once.
+    fn remember(&mut self, content: &str, selected: &Range<usize>, range: &Range<usize>, text: &str) {
+        let types = range.is_empty() && text.graphemes(true).count() == 1;
+        let deletes = text.is_empty() && content[range.clone()].graphemes(true).count() == 1;
+        let goes_on = (types && self.typing == Some(range.start) && !text.starts_with(char::is_whitespace))
+            || (deletes && (self.deleting == Some(range.end) || self.deleting == Some(range.start)));
+        if !goes_on {
+            self.undo.push((content.to_string(), selected.clone()));
+            if self.undo.len() > MAXIMUM_EDITS {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.typing = types.then_some(range.start + text.len());
+        self.deleting = deletes.then_some(range.start);
+    }
+
+    /// The text to go back to, or forward to, from `now`.
+    fn step(&mut self, now: (String, Range<usize>), forward: bool) -> Option<(String, Range<usize>)> {
+        let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
+        let next = from.pop()?;
+        to.push(now);
+        (self.typing, self.deleting) = (None, None);
+        Some(next)
+    }
 }
 
 /// What a field tells its owner.
@@ -67,6 +159,7 @@ pub enum ListKey {
     Up,
     Down,
     Accept,
+    Tab,
     Close,
 }
 
@@ -132,6 +225,7 @@ pub struct TextField {
     is_completing: bool,
     /// How far a one-line field is scrolled sideways.
     scroll_x: Pixels,
+    edits: Edits,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -158,6 +252,7 @@ impl TextField {
             is_secret: false,
             is_completing: false,
             scroll_x: px(0.),
+            edits: Edits::default(),
         }
     }
 
@@ -240,6 +335,7 @@ impl TextField {
     /// Puts `text` in place of `range`, with the caret after it.
     pub fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
         let at = range.start + text.len();
+        self.edits.remember(&self.content, &self.selected_range, &range, text);
         self.content.replace_range(range, text);
         self.selected_range = at..at;
         self.selection_reversed = false;
@@ -253,6 +349,7 @@ impl TextField {
     }
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.edits = Edits::default();
         self.content = text.to_string();
         self.selected_range = self.content.len()..self.content.len();
         self.marked_range = None;
@@ -287,21 +384,73 @@ impl TextField {
         self.move_to(to, window, cx);
     }
 
-    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+    fn word_before(&self) -> usize {
         let cursor = self.cursor_offset();
-        let to = self.content.unicode_word_indices().rev().map(|(i, _)| i).find(|i| *i < cursor).unwrap_or(0);
-        self.move_to(to, window, cx);
+        self.content.unicode_word_indices().rev().map(|(i, _)| i).find(|i| *i < cursor).unwrap_or(0)
+    }
+
+    fn word_after(&self) -> usize {
+        let cursor = self.cursor_offset();
+        self.content.unicode_word_indices().map(|(i, w)| i + w.len()).find(|end| *end > cursor).unwrap_or(self.content.len())
+    }
+
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.word_before(), window, cx);
     }
 
     fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let to = self
-            .content
-            .unicode_word_indices()
-            .map(|(i, w)| i + w.len())
-            .find(|end| *end > cursor)
-            .unwrap_or(self.content.len());
-        self.move_to(to, window, cx);
+        self.move_to(self.word_after(), window, cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_before(), window, cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.word_after(), window, cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_start(), window, cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_end(), window, cx);
+    }
+
+    fn start(&mut self, _: &Start, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+    }
+
+    fn finish(&mut self, _: &Finish, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.content.len(), window, cx);
+    }
+
+    fn delete_word(&mut self, _: &DeleteWord, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.read_only && self.selected_range.is_empty() {
+            self.select_to(self.word_before(), window, cx);
+        }
+        self.backspace(&Backspace, window, cx);
+    }
+
+    fn delete_word_after(&mut self, _: &DeleteWordAfter, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.read_only && self.selected_range.is_empty() {
+            self.select_to(self.word_after(), window, cx);
+        }
+        self.delete(&Delete, window, cx);
+    }
+
+    /// Goes back an edit or forward again. A field with none leaves the key
+    /// to the window, whose last operation it may undo.
+    fn step_edits(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let now = (self.content.clone(), self.selected_range.clone());
+        let Some((content, selected)) = (if self.read_only { None } else { self.edits.step(now, forward) }) else { return cx.propagate() };
+        self.content = content;
+        self.selected_range = selected;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(FieldEvent::Changed);
+        cx.notify();
     }
 
     fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
@@ -349,15 +498,20 @@ impl TextField {
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.line_start(), window, cx);
+    }
+
+    fn line_start(&self) -> usize {
+        if self.multiline { self.content[..self.cursor_offset()].rfind('\n').map_or(0, |i| i + 1) } else { 0 }
+    }
+
+    fn line_end(&self) -> usize {
         let cursor = self.cursor_offset();
-        let to = if self.multiline { self.content[..cursor].rfind('\n').map_or(0, |i| i + 1) } else { 0 };
-        self.move_to(to, window, cx);
+        if self.multiline { self.content[cursor..].find('\n').map_or(self.content.len(), |i| cursor + i) } else { self.content.len() }
     }
 
     fn end(&mut self, _: &End, window: &mut Window, cx: &mut Context<Self>) {
-        let cursor = self.cursor_offset();
-        let to = if self.multiline { self.content[cursor..].find('\n').map_or(self.content.len(), |i| cursor + i) } else { self.content.len() };
-        self.move_to(to, window, cx);
+        self.move_to(self.line_end(), window, cx);
     }
 
     // MARK: Editing
@@ -659,6 +813,10 @@ impl EntityInputHandler for TextField {
         }
         let range = range.as_ref().map(|r| self.range_from_utf16(r)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone());
         let text = if self.multiline { text.to_string() } else { text.replace('\n', " ") };
+        // What an input method composed was kept as it began.
+        if self.marked_range.is_none() {
+            self.edits.remember(&self.content, &self.selected_range, &range, &text);
+        }
         self.content = format!("{}{}{}", &self.content[..range.start], text, &self.content[range.end..]);
         let at = range.start + text.len();
         self.selected_range = at..at;
@@ -680,6 +838,10 @@ impl EntityInputHandler for TextField {
             return;
         }
         let range = range.as_ref().map(|r| self.range_from_utf16(r)).or(self.marked_range.clone()).unwrap_or(self.selected_range.clone());
+        if self.marked_range.is_none() {
+            self.edits.remember(&self.content, &self.selected_range, &range, text);
+            (self.edits.typing, self.edits.deleting) = (None, None);
+        }
         self.content = format!("{}{}{}", &self.content[..range.start], text, &self.content[range.end..]);
         self.marked_range = (!text.is_empty()).then(|| range.start..range.start + text.len());
         let start16 = self.offset_to_utf16(range.start);
@@ -738,9 +900,19 @@ impl Render for TextField {
             .on_action(cx.listener(Self::enter))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(|this, _: &Undo, _, cx| this.step_edits(false, cx)))
+            .on_action(cx.listener(|this, _: &Redo, _, cx| this.step_edits(true, cx)))
+            .on_action(cx.listener(Self::delete_word))
+            .on_action(cx.listener(Self::delete_word_after))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::start))
+            .on_action(cx.listener(Self::finish))
             .on_action(cx.listener(|this, _: &FocusNext, window, cx| {
                 if this.is_completing {
-                    cx.emit(FieldEvent::Key(ListKey::Accept));
+                    cx.emit(FieldEvent::Key(ListKey::Tab));
                 } else {
                     window.focus_next(cx);
                 }
@@ -933,5 +1105,47 @@ impl Element for TextElement {
         let lines = std::mem::take(&mut prepaint.lines);
         let is_placeholder = prepaint.is_placeholder;
         self.field.update(cx, |field, _| field.layout = if is_placeholder { Vec::new() } else { lines });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(edits: &mut Edits, content: &mut String, range: Range<usize>, text: &str) {
+        let at = content.len()..content.len();
+        edits.remember(content, &at, &range, text);
+        content.replace_range(range, text);
+    }
+
+    #[test]
+    fn a_word_or_a_run_of_deletions_is_undone_at_once() {
+        let (mut edits, mut content) = (Edits::default(), String::new());
+        for letter in "tide é".graphemes(true) {
+            let end = content.len();
+            typed(&mut edits, &mut content, end..end, letter);
+        }
+        typed(&mut edits, &mut content, 5..7, "");
+        typed(&mut edits, &mut content, 4..5, "");
+        let mut back = Vec::new();
+        while let Some((text, _)) = edits.step((content.clone(), 0..0), false) {
+            content = text.clone();
+            back.push(text);
+        }
+        assert_eq!(back, ["tide é", "tide", ""]);
+        while let Some((text, _)) = edits.step((content.clone(), 0..0), true) {
+            content = text;
+        }
+        assert_eq!(content, "tide");
+    }
+
+    #[test]
+    fn an_edit_after_undoing_drops_what_was_undone() {
+        let (mut edits, mut content) = (Edits::default(), String::new());
+        typed(&mut edits, &mut content, 0..0, "pasted text");
+        content = edits.step((content.clone(), 0..0), false).unwrap().0;
+        assert_eq!(content, "");
+        typed(&mut edits, &mut content, 0..0, "a");
+        assert_eq!(edits.step((content, 0..0), true), None);
     }
 }

@@ -409,7 +409,7 @@ impl MainWindow {
         let number = pull.number;
         let Some(repo) = pull.head.repo.clone() else {
             let message = format!("Couldn't find the branch {}. The pull request's author may have deleted the branch or the fork.", pull.head.name);
-            self.notice = Some(Notice { message, is_error: true });
+            self.notice = Some(Notice::error(message));
             cx.notify();
             return;
         };
@@ -422,7 +422,7 @@ impl MainWindow {
             move |this, result| match result {
                 Ok(reference) if in_worktree => this.github.next_worktree = Some(reference),
                 Ok(reference) => this.next_checkout = Some(reference),
-                Err(error) => this.notice = Some(Notice { message: espalier_git::describe_error(&error), is_error: true }),
+                Err(error) => this.notice = Some(Notice::error(espalier_git::describe_error(&error))),
             },
         );
     }
@@ -538,7 +538,7 @@ impl MainWindow {
             let failure = task.await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(error) = failure {
-                    this.notice = Some(Notice { message: format!("Couldn't re-run some checks. {error}"), is_error: true });
+                    this.notice = Some(Notice::error(format!("Couldn't re-run some checks. {error}")));
                 }
                 this.load_checks(number, cx);
                 cx.notify();
