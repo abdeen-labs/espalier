@@ -436,10 +436,12 @@ impl MainWindow {
                 .py(px(8.))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(if d.is_frost() { 8. } else { 10. }))
                 .rounded(px(d.radii.card))
-                .bg(hsla(t.c(accent.at_alpha(0.12, 0.2))))
-                .child(div().w(px(18.)).flex().justify_center().child(icon(Icon::Pencil, 14., t.col(accent))))
+                // A banner in the accent, or Frost's quiet card.
+                .bg(if d.is_frost() { t.col(d.quiet) } else { hsla(t.c(accent.at_alpha(0.12, 0.2))) })
+                .when(d.is_frost(), |b| b.items_start().px(px(12.)).min_h(px(0.)))
+                .child(div().w(px(18.)).when(d.is_frost(), |i| i.pt(px(2.))).flex().justify_center().child(icon(Icon::Pencil, 14., t.col(accent))))
                 .child({
                     // One run of text, so it wraps as a sentence: the
                     // commit in bold, Stop amending a link.
@@ -455,7 +457,7 @@ impl MainWindow {
                         (link_range.clone(), gpui::HighlightStyle { color: Some(t.col(accent)), font_weight: Some(gpui::FontWeight(500.)), ..Default::default() }),
                     ]);
                     let this = cx.entity().downgrade();
-                    sans(div().flex_1().min_w_0(), &t, 12.0, 400).text_color(t.col(d.text)).child(
+                    sans(div().flex_1().min_w_0(), &t, 12.0, 400).text_color(t.col(if d.is_frost() { d.text2 } else { d.text })).child(
                         gpui::InteractiveText::new("amend-note", styled).on_click(vec![link_range], move |_, _, cx| {
                             this.update(cx, |this, cx| this.stop_amending(cx)).ok();
                         }),

@@ -955,7 +955,7 @@ impl MainWindow {
     ) -> Option<gpui::AnyElement> {
         let t = self.theme;
         let d = &t.definition;
-        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, 17.0, 600).text_color(t.col(d.text)).child(title.clone()));
+        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(sans(div(), &t, if d.is_frost() { 15. } else { 17. }, 600).text_color(t.col(d.text)).child(title.clone()));
         if let Some(message) = message {
             for paragraph in message.split("\n\n") {
                 header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
