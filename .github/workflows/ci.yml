@@ -72,13 +72,15 @@ jobs:
         run: scripts/fetch-git.sh
 
       # Main's latest build, or this commit's on a re-run. The dependencies'
-      # clones are left out: SwiftPM builds from the checkouts.
+      # clones, 1.9 GB, are left out: SwiftPM builds from the checkouts. The
+      # cache packs a folder it's given whole, so what's in the folder is
+      # listed (`/*`) for the exclusion to count.
       - name: Restore build
         id: restore-build
         uses: actions/cache/restore@v6
         with:
           path: &spm-paths |
-            Packages/EspalierKit/.build
+            Packages/EspalierKit/.build/*
             !Packages/EspalierKit/.build/repositories
           key: spm-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ github.sha }}
           restore-keys: spm-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-
@@ -90,7 +92,7 @@ jobs:
 
       - name: Test
         working-directory: Packages/EspalierKit
-        run: swift test --skip-build
+        run: swift test --skip-build --disable-xctest
 
       # Only main saves, so pull requests can't evict main's caches.
       - name: Save build
@@ -116,7 +118,9 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: &xcode-paths |
-            DerivedData
+            DerivedData/*
+            !DerivedData/SourcePackages
+            DerivedData/SourcePackages/*
             !DerivedData/SourcePackages/repositories
           key: xcode-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-${{ github.sha }}
           restore-keys: xcode-${{ runner.arch }}-${{ steps.toolchain.outputs.xcode }}-

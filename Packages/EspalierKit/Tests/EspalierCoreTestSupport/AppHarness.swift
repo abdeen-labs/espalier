@@ -75,6 +75,9 @@ public final class AppHarness {
     ///     comparisons write git's commit-graph file for repositories
     ///     without one (off, so tests don't change their repositories'
     ///     object databases unless they check it).
+    ///   - checksGitLFS: Whether launching installs Git LFS's global filters
+    ///     and adding a repository checks whether it uses Git LFS (off, as
+    ///     git-lfs takes ten times as long as git).
     ///   - backgroundServices: The background services that start on their
     ///     own. None by default, so no fetch, prune, or poll lands in a test
     ///     that didn't ask for it (their first runs start at once).
@@ -89,6 +92,7 @@ public final class AppHarness {
         repositoryIndicators: Bool = false,
         showsHome: Bool = false,
         writesCommitGraphs: Bool = false,
+        checksGitLFS: Bool = false,
         backgroundServices: BackgroundServices = [],
         historyStyle: HistoryStyle? = .graph
     ) throws {
@@ -139,6 +143,7 @@ public final class AppHarness {
             skew: { skew },
             homeDirectory: root,
             writesCommitGraphs: writesCommitGraphs,
+            checksGitLFS: checksGitLFS,
             backgroundServices: backgroundServices
         )
     }

@@ -593,8 +593,8 @@ struct IntegrationsModelTests {
     func editsGlobalConfig() async throws {
         try await withIsolatedGitConfig { configPath in
             let fixture = try await makeIntegrationsFixture(editors: [vsCode])
-            // (The launch's Git LFS step may have written it.)
-            try? FileManager.default.removeItem(atPath: configPath)
+            // (`withIsolatedGitConfig` made it, empty.)
+            try FileManager.default.removeItem(atPath: configPath)
 
             try await fixture.integrations.editGlobalGitConfig()
 
@@ -607,7 +607,7 @@ struct IntegrationsModelTests {
     func editGlobalConfigRecovery() async throws {
         try await withIsolatedGitConfig { configPath in
             try await setGlobalConfigValue("filter.lfs.clean", "git-lfs clean --other -- %f")
-            let fixture = try await makeIntegrationsFixture(editors: [vsCode])
+            let fixture = try await makeIntegrationsFixture(editors: [vsCode], checksGitLFS: true)
             let error = try #require(fixture.integrations.lfsFiltersError)
             #expect(error.recoveries.map(\.kind) == [.updateLFSFilters, .editGlobalGitConfig])
             let recovery = error.recoveries[1]

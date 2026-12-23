@@ -309,6 +309,9 @@ extension IntegrationsModel {
     /// filters configured with other values are `.lfsAttributeMismatch`,
     /// whose recovery is `updateGlobalLFSFilters()`.
     func installGlobalLFSFiltersAtLaunch() async {
+        guard environment.checksGitLFS else {
+            return
+        }
         do {
             try await installGlobalFilters(force: false)
             if lfsFiltersError != nil {

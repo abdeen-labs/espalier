@@ -261,7 +261,7 @@ struct GlobalGitSettingsTests {
     @Test("installs the global Git LFS filters at launch")
     func installsLFSFilters() async throws {
         try await withIsolatedGitConfig { _ in
-            let app = try await AppHarness().loadedApp()
+            let app = try await AppHarness(checksGitLFS: true).loadedApp()
             await app.integrations.launchIdle()
 
             #expect(app.integrations.lfsFiltersError == nil)
@@ -274,7 +274,7 @@ struct GlobalGitSettingsTests {
     func updatesLFSFilters() async throws {
         try await withIsolatedGitConfig { _ in
             try await setGlobalConfigValue("filter.lfs.clean", "git-lfs clean --other -- %f")
-            let app = try await AppHarness().loadedApp()
+            let app = try await AppHarness(checksGitLFS: true).loadedApp()
             await app.integrations.launchIdle()
 
             let error = try #require(app.integrations.lfsFiltersError)
@@ -295,7 +295,7 @@ struct GlobalGitSettingsTests {
     func dismissesLFSFiltersError() async throws {
         try await withIsolatedGitConfig { _ in
             try await setGlobalConfigValue("filter.lfs.smudge", "something else")
-            let app = try await AppHarness().loadedApp()
+            let app = try await AppHarness(checksGitLFS: true).loadedApp()
             await app.integrations.launchIdle()
             #expect(app.integrations.lfsFiltersError?.reason == .lfsAttributeMismatch)
 

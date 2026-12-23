@@ -60,7 +60,7 @@ struct RepositoryListTests {
         let plain = try setupEmptyRepository()
         _ = try await Dugite.exec(["lfs", "track", "*.psd"], repository.path)
 
-        let harness = try AppHarness()
+        let harness = try AppHarness(checksGitLFS: true)
         let app = await harness.loadedApp()
         try await harness.signIn([testAccount], to: app)
         harness.gitHub.on("GET", "/repos/octocat/app", respond: .json(encoding: APIFullRepository(

@@ -42,6 +42,10 @@ public struct AppEnvironment: Sendable {
     /// commit-graph file for a repository that has none (tests turn it on
     /// only where they check it).
     public var writesCommitGraphs: Bool
+    /// Whether launching installs Git LFS's global filters, and adding a
+    /// repository checks whether it uses Git LFS (tests turn it on only
+    /// where they check it: git-lfs takes ten times as long as git).
+    public var checksGitLFS: Bool
     /// The background services that start on their own: all of them in the
     /// app; tests start only the ones they check.
     public var backgroundServices: BackgroundServices
@@ -68,6 +72,7 @@ public struct AppEnvironment: Sendable {
         skew: @escaping @Sendable () -> Duration,
         homeDirectory: String = NSHomeDirectory(),
         writesCommitGraphs: Bool = true,
+        checksGitLFS: Bool = true,
         backgroundServices: BackgroundServices = .all
     ) {
         // The runtime's own resolver (the app's, which the configured
@@ -97,6 +102,7 @@ public struct AppEnvironment: Sendable {
         self.skew = skew
         self.homeDirectory = homeDirectory
         self.writesCommitGraphs = writesCommitGraphs
+        self.checksGitLFS = checksGitLFS
         self.backgroundServices = backgroundServices
     }
 

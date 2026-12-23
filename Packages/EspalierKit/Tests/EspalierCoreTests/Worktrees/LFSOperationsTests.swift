@@ -119,7 +119,7 @@ struct LFSOperationsTests {
     func initializes() async throws {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
 
             let result = try await app.addRepositories([repository.path])
@@ -150,7 +150,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let gone = try await repositoryUsingLFS()
             let kept = try await repositoryUsingLFS()
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let result = try await app.addRepositories([gone.path, kept.path])
             #expect(result.usingLFS.count == 2)
@@ -169,7 +169,7 @@ struct LFSOperationsTests {
 
     @Test("the question lists up to ten repositories' paths, and none for more")
     func promptPaths() async throws {
-        let harness = try AppHarness()
+        let harness = try AppHarness(checksGitLFS: true)
         let app = await harness.loadedApp()
         let records = (0..<11).map { RepositoryRecord(path: "/Users/me/Developer/repository-\($0)", addedAt: Date()) }
         for record in records {
@@ -199,7 +199,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
 
@@ -220,7 +220,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
             let error = await initializeError(app, [id])
@@ -244,7 +244,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
             let error = await initializeError(app, [id])
@@ -274,7 +274,7 @@ struct LFSOperationsTests {
             case .prePush(let contents):
                 try writeHook("pre-push", contents, in: repository)
             }
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
 
@@ -298,7 +298,7 @@ struct LFSOperationsTests {
             try FileManager.default.createDirectory(atPath: githooks, withIntermediateDirectories: true)
             let prePush = POSIXPath.join(githooks, "pre-push")
             try Data(customHook.utf8).write(to: URL(filePath: prePush))
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
 
@@ -322,7 +322,7 @@ struct LFSOperationsTests {
     @Test("with several repositories, the question names each one's hooks before anything changes, and keeping them initializes the others")
     func severalRepositoriesKeepingHooks() async throws {
         try await withIsolatedGitConfig { _ in
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let (repositories, ids) = try await threeRepositories(in: app)
 
@@ -357,7 +357,7 @@ struct LFSOperationsTests {
     @Test("with several repositories, replacing moves each one's hooks to the Trash and initializes them all")
     func severalRepositoriesReplacingHooks() async throws {
         try await withIsolatedGitConfig { _ in
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let (repositories, ids) = try await threeRepositories(in: app)
             let error = await initializeError(app, ids)
@@ -385,7 +385,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
             let firstError = await initializeError(app, [id])
@@ -412,7 +412,7 @@ struct LFSOperationsTests {
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
             try writeHook("post-merge", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let model = try await harness.addAndSelect(repository, to: app)
 
@@ -442,7 +442,7 @@ struct LFSOperationsTests {
             try fileManager.createDirectory(atPath: hooksPath(repository), withIntermediateDirectories: true)
             let prePush = hookPath("pre-push", in: repository)
             try fileManager.createSymbolicLink(atPath: prePush, withDestinationPath: "../../scripts/pre-push")
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
             let error = await initializeError(app, [id])
@@ -465,7 +465,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
             let error = await initializeError(app, [id])
@@ -491,7 +491,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             try await setGlobalConfigValue("filter.lfs.clean", "git-lfs clean --other -- %f")
             let repository = try await repositoryUsingLFS()
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             await app.integrations.launchIdle()
             let id = try #require(try await app.addRepositories([repository.path]).added.first)
@@ -516,7 +516,7 @@ struct LFSOperationsTests {
         try await withIsolatedGitConfig { _ in
             let repository = try await repositoryUsingLFS()
             try writeHook("pre-push", customHook, in: repository)
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = await harness.loadedApp()
             await app.integrations.launchIdle()
             let model = try await harness.addAndSelect(repository, to: app)

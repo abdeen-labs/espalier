@@ -182,7 +182,10 @@ extension AppModel {
             let environment = environment
             let gitRepository = record.gitRepository
             async let usingLFS = environment.withRuntimes {
-                (try? await isUsingLFS(gitRepository)) ?? false
+                guard environment.checksGitLFS else {
+                    return false
+                }
+                return (try? await isUsingLFS(gitRepository)) ?? false
             }
             await accounts.track {
                 await self.associateAddedRepository(record.id, account: account)

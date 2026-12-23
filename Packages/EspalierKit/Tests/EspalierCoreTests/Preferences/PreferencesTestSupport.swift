@@ -39,10 +39,11 @@ func makeIntegrationsFixture(
     editors: [(name: String, bundleID: String)] = [],
     shells: [(name: String, bundleID: String, executable: String?)] = [],
     launcherFailure: SpawnError? = nil,
+    checksGitLFS: Bool = false,
     load: Bool = true,
     prepare: (Preferences) -> Void = { _ in }
 ) async throws -> IntegrationsFixture {
-    let harness = try AppHarness()
+    let harness = try AppHarness(checksGitLFS: checksGitLFS)
     let applications = try createTempDirectory(prefix: "espalier-apps-")
     var paths: [String: String] = [:]
     for editor in editors {

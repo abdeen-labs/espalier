@@ -54,7 +54,11 @@ public enum TestEnvironment {
 
     /// The process environment for git in tests.
     public static let environment: [String: String] = {
-        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        // `swift test` sets `DYLD_LIBRARY_PATH` and `DYLD_FRAMEWORK_PATH` for
+        // the test process. In git's environment they make the loader search
+        // each of their directories on every launch, which costs several
+        // times what git itself does.
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") && !$0.key.hasPrefix("DYLD_") }
         env.removeValue(forKey: "XDG_CONFIG_HOME")
         // Setting commit information so that tests don't need to rely on
         // global config.

@@ -21,7 +21,7 @@ struct CloneCoordinatorTests {
     func clonesAndAdds() async throws {
         let source = try await makeCloneSource()
         let ssh = try SSHCloneGate()
-        let harness = try AppHarness(git: gitRuntime(adding: ssh.environment))
+        let harness = try AppHarness(git: gitRuntime(adding: ssh.environment), checksGitLFS: true)
         let app = await harness.loadedApp()
         let destination = try cloneDestination("hello")
 
@@ -378,7 +378,7 @@ struct CloneCoordinatorTests {
             ".gitattributes": "*.psd filter=lfs diff=lfs merge=lfs -text\n",
             "README.md": "hello\n",
         ])
-        let harness = try AppHarness()
+        let harness = try AppHarness(checksGitLFS: true)
         let app = await harness.loadedApp()
 
         let result = try await app.clones.clone(CloneRequest(url: source.path, path: try cloneDestination()))

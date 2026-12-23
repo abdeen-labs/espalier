@@ -203,7 +203,7 @@ struct ExternalCommitIdentitiesTests {
     func turnsOff() async throws {
         try await withIsolatedGitConfig { configPath in
             try Data(globalUser.utf8).write(to: URL(exactFilePath: configPath))
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = try await app(harness)
             let local = try await repository()
             try await add(local, to: app)
@@ -413,7 +413,7 @@ struct ExternalCommitIdentitiesTests {
         }
         let environment: [String: String?] = ["HOME": home, "XDG_CONFIG_HOME": nil, "GIT_CONFIG_GLOBAL": nil, "GIT_CONFIG_NOSYSTEM": "1"]
         try await withGitEnvironment(environment) {
-            let harness = try AppHarness()
+            let harness = try AppHarness(checksGitLFS: true)
             let app = try await app(harness)
             let local = try await repository()
             let unassigned = try await repository(origin: nil)
