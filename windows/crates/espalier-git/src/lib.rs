@@ -84,7 +84,7 @@ pub use pull_requests::{branch_named, branch_upstreams, BranchUpstream, is_fork_
 pub use pruning::{branches_to_prune, prune_branch, restore_branch, PrunedBranch};
 pub use pushing::{push_all, push_remotes, set_push_destination, PushRequest, Pushed};
 pub use stopping::Stop;
-pub use stashing::{apply_stash, drop_stash, pop_stash};
+pub use stashing::{apply_stash, conflicted_restore, drop_stash, pop_stash, settle_restore, ConflictedRestore, Settled};
 pub use sync::{pull_rebases, fast_forward_other_branches, fetch, fetch_and_fast_forward, force_push, get_remotes, is_ancestor, pull, push, remotes_to_fetch, split_upstream, SyncAction};
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]

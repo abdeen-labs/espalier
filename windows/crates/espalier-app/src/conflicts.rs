@@ -436,6 +436,7 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let is_resolved = resolved == total;
+        let restore = self.conflicted_restore().filter(|_| operation.is_none());
         let title = match &operation {
             _ if total == 0 => "No conflicts to resolve".to_string(),
             _ if is_resolved => "All conflicts resolved".to_string(),
@@ -450,6 +451,14 @@ impl MainWindow {
         }
         match (resolved, total) {
             _ if is_resolved => {}
+            _ if restore.is_some() => {
+                let stash = restore.and_then(|r| r.entry.branch.as_ref()).map_or("the stash".into(), |branch| format!("the stash on {branch}"));
+                parts.push(if restore.is_some_and(|r| r.drops) {
+                    format!("Restoring {stash} caused conflicts. Resolve them to finish; the stash is kept until you do.")
+                } else {
+                    format!("Applying {stash} caused conflicts. Resolve them to finish.")
+                });
+            }
             (0, 1) => parts.push("1 conflicted file".into()),
             (0, n) => parts.push(format!("{n} conflicted files")),
             (r, n) => parts.push(format!("{r} of {n} files resolved")),

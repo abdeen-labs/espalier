@@ -104,6 +104,7 @@ pub struct MainWindow {
     /// The keyboard is on the shown diff.
     pub(crate) diff_focus: gpui::FocusHandle,
     pub(crate) is_diff_focused: bool,
+    pub(crate) is_search_focused: bool,
     /// The hook git runs for the commit.
     pub(crate) hook: crate::hooks::HookLine,
     pub(crate) diff_drag: Option<crate::diff_select::DiffDrag>,
@@ -148,6 +149,8 @@ pub struct MainWindow {
     pub(crate) syncing: crate::syncing::Syncing,
     /// Whether Stop shows beside the sync button.
     pub(crate) offers_stop: bool,
+    /// A stash whose changes conflicted when put back, and its repository.
+    pub(crate) conflicted_restore: Option<(PathBuf, espalier_git::ConflictedRestore)>,
     pub(crate) pruned: Vec<crate::pruning::Pruned>,
     /// History shows the uncommitted changes, not a commit.
     pub(crate) is_working_copy_selected: bool,
@@ -259,7 +262,7 @@ impl MainWindow {
 
     /// The operation the toolbar shows. The composer shows a commit.
     fn toolbar_operation(&self) -> Option<&String> {
-        self.busy.as_ref().filter(|_| !self.changes.committing)
+        self.busy.as_ref().filter(|label| !self.changes.committing && *label != crate::stashes::SETTLING)
     }
 
     pub fn new(runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -360,6 +363,7 @@ impl MainWindow {
             undo: Default::default(),
             syncing: Default::default(),
             offers_stop: false,
+            conflicted_restore: None,
             pruned: Vec::new(),
             is_working_copy_selected: false,
             unavailable: None,
@@ -410,6 +414,7 @@ impl MainWindow {
             preview_diff: Default::default(),
             diff_focus: cx.focus_handle(),
             is_diff_focused: false,
+            is_search_focused: false,
             hook: Default::default(),
             diff_drag: None,
             diff_find: Default::default(),
@@ -562,6 +567,7 @@ impl Render for MainWindow {
         self.read_diffs(cx);
         self.settle_hook_line();
         self.shown_diff.set(None);
+        self.is_search_focused = gpui::Focusable::focus_handle(self.search_field.read(cx), cx).is_focused(window);
         self.is_diff_focused = self.diff_focus.is_focused(window) && window.is_window_active();
         self.focus_list(window, cx);
         self.is_changes_list_focused = self.lists.changes.is_focused(window);

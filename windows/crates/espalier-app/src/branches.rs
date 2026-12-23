@@ -200,17 +200,16 @@ impl MainWindow {
     }
 
     fn run_switch(&mut self, target: CheckoutTarget, strategy: ChangesStrategy, cx: &mut Context<Self>) {
-        let target_for_notice = target.local_name().to_string();
-        let label = format!("Switching to {target_for_notice}");
-        self.run(label, cx, move |rt, path, opts| switch_to(rt, path, &target, strategy, opts), move |this, result| match result {
-            Ok(SwitchOutcome::Switched) => {
+        let label = format!("Switching to {}", target.local_name());
+        self.run(label, cx, move |rt, path, opts| Ok(match switch_to(rt, path, &target, strategy, opts)? {
+            SwitchOutcome::Switched => None,
+            // The switch is done, whatever reading its conflicts says.
+            SwitchOutcome::SwitchedWithConflicts(sha) => espalier_git::conflicted_restore(rt, path, &sha, true, opts).unwrap_or_default(),
+        }), move |this, result| match result {
+            Ok(None) => {
                 this.changes.inclusion.clear();
             }
-            Ok(SwitchOutcome::SwitchedWithConflicts) => {
-                this.notice = Some(Notice::error(format!(
-                        "Your changes conflicted with {target_for_notice}. They're in the files with conflict markers, and still stashed."
-                    )));
-            }
+            Ok(Some(restore)) => this.note_conflicted_restore(restore),
             Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
     }
@@ -579,6 +578,7 @@ impl MainWindow {
                     None => this.reload(),
                 }
                 this.finish_rewrite();
+                this.settle_stash_restore(cx);
                 if let Some(reference) = this.next_checkout.take() {
                     this.request_switch(&reference, cx);
                 }

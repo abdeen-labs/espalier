@@ -278,6 +278,8 @@ impl MainWindow {
         let t = &self.theme;
         let d = &t.definition;
         let handle = self.search_field.read(cx).focus_handle(cx);
+        // The shortcut, while there's no text and the field isn't focused.
+        let key_cap = (self.search.text.is_empty() && !self.is_search_focused).then(|| crate::commands::place_of(crate::commands::Command::Search).1).flatten();
         div()
             .flex_shrink_0()
             .w(px(espalier_theme::metrics::toolbar::SEARCH_WIDTH))
@@ -301,6 +303,7 @@ impl MainWindow {
                     .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
                     .child(icon(Icon::Close, 12., t.col(d.text3)))
             }))
+            .children(key_cap.map(|keys| self.key_cap(&keys)))
     }
 
     // MARK: Changed files

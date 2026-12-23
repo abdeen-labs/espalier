@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use crate::branching::{get_stashes, StashEntry};
-use crate::{ExecOptions, GitError, GitRuntime};
+use crate::changes::literal_pathspec;
+use crate::{get_status, is_conflicted, ExecOptions, GitError, GitRuntime};
 
 impl StashEntry {
     /// What the sidebar calls the entry: the branch the app stashed it for,
@@ -110,6 +111,69 @@ pub fn pop_stash(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOption
 pub fn drop_stash(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOptions) -> Result<(), GitError> {
     let entry = require_entry(runtime, path, sha, base)?;
     runtime.git(&["stash", "drop", "--quiet", &entry.name], path, "dropStashEntry", base).map(|_| ())
+}
+
+/// A stash entry whose changes conflicted when they were put back, until
+/// the conflicts are resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConflictedRestore {
+    pub entry: StashEntry,
+    /// Whether the entry goes once they are; an applied one stays.
+    pub drops: bool,
+    /// The files that conflicted.
+    pub paths: Vec<String>,
+    /// HEAD at the time.
+    base_tip: Option<String>,
+}
+
+/// What came of settling a conflicted restore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    StillConflicted,
+    Dropped,
+    /// Some of the entry's changes were discarded or resolved away, so it's
+    /// kept.
+    Kept,
+    /// The entry was gone already.
+    Gone,
+}
+
+fn conflicted_paths(runtime: &GitRuntime, path: &Path) -> Result<(Vec<String>, Option<String>), GitError> {
+    let status = get_status(runtime, path, true)?.ok_or_else(|| GitError::Parse("Not a repository.".into()))?;
+    Ok((status.files.iter().filter(|f| is_conflicted(f)).map(|f| f.path.clone()).collect(), status.current_tip.filter(|t| !t.is_empty())))
+}
+
+/// Which files the entry `sha` left conflicted, right after it was put
+/// back. None when none reads as conflicted.
+pub fn conflicted_restore(runtime: &GitRuntime, path: &Path, sha: &str, drops: bool, base: &ExecOptions) -> Result<Option<ConflictedRestore>, GitError> {
+    let (paths, base_tip) = conflicted_paths(runtime, path)?;
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(ConflictedRestore { entry: require_entry(runtime, path, sha, base)?, drops, paths, base_tip }))
+}
+
+/// Once none of a restore's files is conflicted any more, drops its entry
+/// when each still differs from what HEAD had at the restore: the stash's
+/// changes were kept, uncommitted or committed since.
+pub fn settle_restore(runtime: &GitRuntime, path: &Path, restore: &ConflictedRestore, base: &ExecOptions) -> Result<Settled, GitError> {
+    let (conflicted, _) = conflicted_paths(runtime, path)?;
+    if restore.paths.iter().any(|p| conflicted.contains(p)) {
+        return Ok(Settled::StillConflicted);
+    }
+    let Some(tip) = restore.base_tip.as_deref().filter(|_| restore.drops && !restore.paths.is_empty()) else { return Ok(Settled::Kept) };
+    let paths: Vec<String> = restore.paths.iter().map(|p| literal_pathspec(p)).collect();
+    let mut args = vec!["diff", "--no-ext-diff", "--no-renames", "--name-only", "-z", "--end-of-options", tip, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    let changed = runtime.git(&args, path, "settleConflictedRestore", base)?.stdout_text();
+    let changed: Vec<&str> = changed.split('\0').collect();
+    if !restore.paths.iter().all(|p| changed.contains(&p.as_str())) {
+        return Ok(Settled::Kept);
+    }
+    if !get_stashes(runtime, path, base)?.iter().any(|e| e.sha == restore.entry.sha) {
+        return Ok(Settled::Gone);
+    }
+    drop_stash(runtime, path, &restore.entry.sha, base).map(|()| Settled::Dropped)
 }
 
 #[cfg(test)]

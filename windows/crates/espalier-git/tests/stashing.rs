@@ -5,7 +5,8 @@ use std::fs;
 use std::path::Path;
 
 use espalier_git::{
-    apply_stash, create_stash_entry, drop_stash, get_changed_files, get_stashes, pop_stash, ExecOptions, GitRuntime, StashEntry,
+    apply_stash, conflicted_restore, create_stash_entry, drop_stash, get_changed_files, get_stashes, pop_stash, settle_restore, ExecOptions, GitRuntime, Settled,
+    StashEntry,
 };
 
 /// A hermetic environment: no inherited global config, a fixed author.
@@ -117,6 +118,47 @@ fn a_conflicted_restore_keeps_the_entry() {
     let text = repo.read("a.txt");
     assert!(text.contains("<<<<<<<") && text.contains("stashed") && text.contains("committed"));
     assert_eq!(repo.stashes().len(), 1);
+}
+
+/// Resolved with the stash's changes kept, committed or not, a restored
+/// entry goes; resolved without them, or only applied, it stays. The file's
+/// name reads as a pattern, which would match another.
+#[test]
+fn a_conflicted_restore_is_settled_once_resolved() {
+    for (drops, resolution, commits, expected) in [
+        (true, "one\nstashed\nthree\n", false, Settled::Dropped),
+        (true, "one\nstashed\nthree\n", true, Settled::Dropped),
+        (true, "one\ncommitted\nthree\n", false, Settled::Kept),
+        (false, "one\nstashed\nthree\n", false, Settled::Kept),
+    ] {
+        let env = Env::new();
+        let repo = Repo::new(&env);
+        repo.write("[a].txt", "one\ntwo\nthree\n");
+        repo.commit_all("Second");
+        repo.write("[a].txt", "one\nstashed\nthree\n");
+        repo.git(&["stash", "push", "-q"]);
+        repo.write("[a].txt", "one\ncommitted\nthree\n");
+        repo.commit_all("Third");
+        let sha = repo.stashes()[0].sha.clone();
+        assert!(!pop_stash(&env.rt, repo.path(), &sha, &env.opts).unwrap());
+
+        let restore = conflicted_restore(&env.rt, repo.path(), &sha, drops, &env.opts).unwrap().unwrap();
+        assert_eq!(restore.paths, ["[a].txt"]);
+        assert_eq!(settle_restore(&env.rt, repo.path(), &restore, &env.opts).unwrap(), Settled::StillConflicted);
+        assert_eq!(repo.stashes().len(), 1);
+
+        repo.write("[a].txt", resolution);
+        repo.git(&["add", "-A"]);
+        if commits {
+            repo.git(&["commit", "-q", "-m", "Resolve"]);
+        }
+        // Another change is stashed meanwhile, which moves the entry.
+        repo.write("a.txt", "other\n");
+        repo.git(&["stash", "push", "-q", "--", "a.txt"]);
+        assert_eq!(settle_restore(&env.rt, repo.path(), &restore, &env.opts).unwrap(), expected);
+        assert_eq!(repo.stashes().iter().any(|e| e.sha == sha), expected == Settled::Kept);
+        assert_eq!(repo.stashes().len(), if expected == Settled::Kept { 2 } else { 1 });
+    }
 }
 
 /// An entry with untracked files restores nothing when one is in the way,

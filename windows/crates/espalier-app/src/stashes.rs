@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use espalier_git::{apply_stash, create_stash_entry, drop_stash, get_changed_files, pop_stash, Changeset, DiffSource, GitError};
+use espalier_git::{apply_stash, conflicted_restore, create_stash_entry, drop_stash, get_changed_files, pop_stash, Changeset, ConflictedRestore, DiffSource};
 use espalier_theme::Dynamic;
 use gpui::{div, prelude::*, px, uniform_list, AnyElement, Context, Div};
 
@@ -23,6 +23,10 @@ use crate::views::{MainWindow, Place};
 const EXPLANATION: &str = "Restore moves these files to the Changes list. Apply copies them there and keeps the stash.";
 /// The Branches place's blueberry.
 const BRANCHES: Dynamic = Dynamic::fixed(0x4767E0, 0x4A63D6);
+
+/// The label of dropping a restored entry once its conflicts are resolved,
+/// which the toolbar doesn't show.
+pub(crate) const SETTLING: &str = "Finishing the restore";
 
 #[derive(Default)]
 pub struct StashView {
@@ -117,18 +121,18 @@ impl MainWindow {
     }
 
     pub(crate) fn restore_stash(&mut self, sha: String, cx: &mut Context<Self>) {
-        self.put_back_stash("Restoring stashed changes", sha, pop_stash, cx);
+        self.put_back_stash("Restoring stashed changes", sha, true, cx);
     }
 
     pub(crate) fn apply_stash_now(&mut self, sha: String, cx: &mut Context<Self>) {
-        self.put_back_stash("Applying stashed changes", sha, apply_stash, cx);
+        self.put_back_stash("Applying stashed changes", sha, false, cx);
     }
 
     fn put_back_stash(
         &mut self,
         label: &str,
         sha: String,
-        job: fn(&espalier_git::GitRuntime, &std::path::Path, &str, &espalier_git::ExecOptions) -> Result<bool, GitError>,
+        drops: bool,
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = self.stash_refusal() {
@@ -137,15 +141,55 @@ impl MainWindow {
             return;
         }
         let place = Place::Stash(sha.clone());
-        self.run(label.into(), cx, move |rt, path, opts| job(rt, path, &sha, opts), move |this, result| match result {
+        self.run(label.into(), cx, move |rt, path, opts| {
+            let is_clean = if drops { pop_stash(rt, path, &sha, opts)? } else { apply_stash(rt, path, &sha, opts)? };
+            Ok(if is_clean { None } else { conflicted_restore(rt, path, &sha, drops, opts).unwrap_or_default() })
+        }, move |this, result| match result {
             // The files are in the Changes list now, or conflicted there.
-            Ok(_) => {
+            Ok(restore) => {
+                if let Some(restore) = restore {
+                    this.note_conflicted_restore(restore);
+                }
                 if this.place == place {
                     this.place = Place::Changes;
                 }
             }
             Err(error) => this.notice = Some(Notice::error(describe_branch_error(&error))),
         });
+    }
+
+    pub(crate) fn note_conflicted_restore(&mut self, restore: ConflictedRestore) {
+        self.conflicted_restore = Some((self.path.clone(), restore));
+    }
+
+    /// The restore whose conflicts are being resolved here.
+    pub(crate) fn conflicted_restore(&self) -> Option<&ConflictedRestore> {
+        self.conflicted_restore.as_ref().filter(|(path, _)| crate::store::same_path(path, &self.path)).map(|(_, restore)| restore)
+    }
+
+    /// Once the restore's files are resolved, drops its entry if the
+    /// stash's changes were kept.
+    pub(crate) fn settle_stash_restore(&mut self, cx: &mut Context<Self>) {
+        let (Some(restore), Ok(s)) = (self.conflicted_restore().cloned(), &self.snapshot) else { return };
+        let is_conflicted = |path: &String| s.status.files.iter().any(|f| f.path == *path && espalier_git::is_conflicted(f));
+        if self.busy.is_some() || restore.paths.iter().any(is_conflicted) {
+            return;
+        }
+        if !restore.drops {
+            self.conflicted_restore = None;
+            return;
+        }
+        // What was being said stays said.
+        let notice = self.notice.take();
+        self.run(SETTLING.into(), cx, move |rt, path, opts| espalier_git::settle_restore(rt, path, &restore, opts), |this, result| match result {
+            Ok(espalier_git::Settled::StillConflicted) => {}
+            Ok(_) => this.conflicted_restore = None,
+            Err(_) => {
+                log::error!("Settling a conflicted stash restore failed; its entry is kept");
+                this.conflicted_restore = None;
+            }
+        });
+        self.notice = notice;
     }
 
     pub(crate) fn request_discard_stash(&mut self, sha: String, cx: &mut Context<Self>) {
@@ -164,6 +208,7 @@ impl MainWindow {
         let place = Place::Stash(sha.clone());
         self.run("Discarding stashed changes".into(), cx, move |rt, path, opts| drop_stash(rt, path, &sha, opts), move |this, result| match result {
             Ok(()) => {
+                this.conflicted_restore.take_if(|(_, restore)| place == Place::Stash(restore.entry.sha.clone()));
                 if this.place == place {
                     this.place = Place::Changes;
                 }

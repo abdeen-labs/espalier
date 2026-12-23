@@ -29,8 +29,8 @@ pub enum SwitchOutcome {
     Switched,
     /// Switched, but the changes brought along conflicted with the other
     /// branch: they're applied with conflict markers, and the stash entry
-    /// holding them is kept, so nothing is lost.
-    SwitchedWithConflicts,
+    /// holding them (its SHA here) is kept, so nothing is lost.
+    SwitchedWithConflicts(String),
 }
 
 /// One entry of `git stash list`.
@@ -268,7 +268,7 @@ pub fn switch_to(
             Ok(if pop_stash(runtime, path, &stash.sha, base)? {
                 SwitchOutcome::Switched
             } else {
-                SwitchOutcome::SwitchedWithConflicts
+                SwitchOutcome::SwitchedWithConflicts(stash.sha)
             })
         }
     }

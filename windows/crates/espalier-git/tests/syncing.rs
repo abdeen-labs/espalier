@@ -186,7 +186,7 @@ fn keeps_the_stash_when_brought_changes_conflict() {
     repo.git(&["checkout", "-q", "main"]);
     repo.write("a.txt", "one\nMINE\nthree\n");
 
-    assert_eq!(repo.switch("other", ChangesStrategy::Bring), SwitchOutcome::SwitchedWithConflicts);
+    assert!(matches!(repo.switch("other", ChangesStrategy::Bring), SwitchOutcome::SwitchedWithConflicts(_)));
     assert_eq!(repo.branch().as_deref(), Some("other"));
     assert!(repo.read("a.txt").contains("MINE"), "the change is in the file, with conflict markers");
     let entry = last_stash_for_branch(&env.rt, repo.path(), "other", &env.opts).unwrap();
