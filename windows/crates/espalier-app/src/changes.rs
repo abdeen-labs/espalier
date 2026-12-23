@@ -60,7 +60,6 @@ const SUMMARY_BOTTOM: f32 = 2.0;
 const DESCRIPTION_PADDING: f32 = 4.0;
 const FOOTER_HEIGHT: f32 = 34.0;
 const FOOTER_PADDING: f32 = 4.0;
-const COMPOSER_AVATAR: f32 = 20.0;
 const INSET_SMALL: f32 = 8.0;
 /// The pillow (Metrics.PillowButtons, Metrics.CommitButton).
 const PILLOW_HEIGHT: f32 = 44.0;
@@ -111,6 +110,13 @@ pub(crate) enum CommitGate {
     Filter,
 }
 
+/// A part of the composer's card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComposerField {
+    Summary,
+    Description,
+}
+
 /// A message set aside while amending.
 #[derive(Clone, Default)]
 pub(crate) struct Draft {
@@ -127,6 +133,8 @@ pub(crate) struct ChangesState {
     /// commit.
     pub options: CommitOptions,
     pub co_authors: crate::co_authors::CoAuthors,
+    /// The field being typed in, while the window is active.
+    pub focused: Option<ComposerField>,
     /// The filter's options that are on.
     pub filter: Vec<crate::searching::FilterOption>,
     /// Each file's inclusion, by path; a file not here is included whole.
@@ -147,6 +155,18 @@ pub(crate) struct ChangesState {
 }
 
 impl ChangesState {
+    pub(crate) fn focused_field(&self, window: &Window, cx: &gpui::App) -> Option<ComposerField> {
+        if self.committing {
+            return None;
+        }
+        let has = |field: &Entity<TextField>| field.focus_handle(cx).is_focused(window);
+        if has(&self.summary) {
+            Some(ComposerField::Summary)
+        } else {
+            has(&self.description).then_some(ComposerField::Description)
+        }
+    }
+
     /// Starts afresh for another repository.
     pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
         self.filter.clear();
@@ -230,7 +250,7 @@ impl ChangesState {
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
         let co_authors = crate::co_authors::CoAuthors::new(theme, cx);
-        Self { options: CommitOptions::default(), co_authors, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
+        Self { options: CommitOptions::default(), co_authors, focused: None, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -466,7 +486,7 @@ impl MainWindow {
 
     /// The files the commit includes and the summary it would take when
     /// none is typed.
-    fn composer_facts(&self, cx: &Context<Self>) -> (Vec<WorkingDirectoryFile>, Option<String>, String) {
+    pub(crate) fn composer_facts(&self, cx: &Context<Self>) -> (Vec<WorkingDirectoryFile>, Option<String>, String) {
         let included: Vec<WorkingDirectoryFile> =
             self.changed_files().into_iter().filter(|f| self.changes.check(&f.path) != Check::Off).collect();
         let placeholder = (included.len() == 1).then(|| placeholder_summary(&included[0]));
@@ -505,6 +525,11 @@ impl MainWindow {
             }
         } else if !self.can_commit(cx) {
             return self.commit_now(cx);
+        }
+        if let Some(refusal) = self.rule_refusal(cx) {
+            self.changes.error = Some(refusal);
+            cx.notify();
+            return;
         }
         let question = |title: &str, message: String, action| crate::branches::Question {
             title: title.into(),
@@ -1013,15 +1038,9 @@ impl MainWindow {
         self.changes
             .summary
             .update(cx, |f, cx| f.set_placeholder(placeholder.clone().unwrap_or_else(|| DEFAULT_PLACEHOLDER.into()), cx));
-        let (author_name, author_email) = self
-            .snapshot
-            .as_ref()
-            .ok()
-            .and_then(|s| s.author.clone())
-            .unwrap_or_default();
         let is_split = t.definition.is_frost();
         // The author sits in the footer, or by the summary without one.
-        let author = self.avatar(&author_name, &author_email, COMPOSER_AVATAR);
+        let author = self.author_button(cx);
         // In Assisted the model writes every message.
         let assisted = self.is_assisted();
         let sparkle = if assisted { None } else { self.sparkle(cx) };
@@ -1032,9 +1051,12 @@ impl MainWindow {
         let message = if assisted {
             self.assisted_card_content(cx)
         } else {
+            let focused = self.changes.focused;
             let fields = div()
                 .child(
                     div()
+                        .relative()
+                        .children((focused == Some(ComposerField::Summary)).then(|| crate::protection::focus_wash(&t, true)))
                         .flex()
                         .items_center()
                         .gap(px(INSET_SMALL))
@@ -1042,6 +1064,7 @@ impl MainWindow {
                         .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
                         .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
                         .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
+                        .children(self.message_rules_hint(cx))
                         .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
                             row.child(
                                 div()
@@ -1054,7 +1077,15 @@ impl MainWindow {
                         .children(beside),
                 )
                 .children(is_split.then(|| div().mx(px(NOTE_CARD_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
-                .child(div().px(px(NOTE_CARD_PADDING)).py(px(DESCRIPTION_PADDING)).when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING))).child(self.changes.description.clone()));
+                .child(
+                    div()
+                        .relative()
+                        .px(px(NOTE_CARD_PADDING))
+                        .py(px(DESCRIPTION_PADDING))
+                        .when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING)))
+                        .children((focused == Some(ComposerField::Description)).then(|| crate::protection::focus_wash(&t, false)))
+                        .child(self.changes.description.clone()),
+                );
             self.sized_message_fields(fields, cx)
         };
         let card = div()
@@ -1062,9 +1093,19 @@ impl MainWindow {
             .bg(t.col(t.definition.background))
             .border_1()
             .border_color(t.col(t.definition.raised_ring))
+            .relative()
             .flex()
             .flex_col()
             .child(message)
+            // The field's ring, on the card's edge.
+            .children(self.changes.focused.map(|_| {
+                div()
+                    .absolute()
+                    .inset(px(-1.))
+                    .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
+                    .border_2()
+                    .border_color(hsla(t.c(t.definition.palette.accent.at_alpha(0.55, 0.55))))
+            }))
             .children(self.co_authors_row(cx).map(|row| {
                 div()
                     .px(px(NOTE_CARD_PADDING))
@@ -1139,6 +1180,7 @@ impl MainWindow {
             .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
             .children(if assisted { None } else { self.generation_failure(cx) })
+            .children(self.commit_warning_banner(cx))
             .children(self.hook_line(cx))
             // The panel over the place has a merge's Commit Merge.
             .children((!merging).then(|| {

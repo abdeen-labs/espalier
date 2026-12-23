@@ -35,6 +35,11 @@ pub fn set_global_value(runtime: &GitRuntime, cwd: &Path, key: &str, value: &str
     runtime.git(&["config", "--global", "--replace-all", key, value], cwd, "setGlobalConfigValue", base).map(|_| ())
 }
 
+/// Whether git signs commits here.
+pub fn signs_commits(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> bool {
+    runtime.git(&["config", "--type=bool", "--get", "commit.gpgsign"], path, "getConfigValue", base).is_ok_and(|o| o.stdout_text().trim() == "true")
+}
+
 /// The file git edits for `--global`: the one that exists, or would be made.
 pub fn global_config_path(runtime: &GitRuntime, cwd: &Path, base: &ExecOptions) -> Result<PathBuf, GitError> {
     let mut options = base.clone();

@@ -27,6 +27,17 @@ pub struct Repository {
     pub owner: Owner,
     pub html_url: String,
     pub clone_url: String,
+    #[serde(default, rename = "private")]
+    pub is_private: bool,
+}
+
+/// What the account can do with a repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub struct Permissions {
+    #[serde(default)]
+    pub admin: bool,
+    #[serde(default)]
+    pub push: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -35,6 +46,16 @@ pub struct FullRepository {
     pub repository: Repository,
     /// The repository a fork was made from.
     pub parent: Option<Repository>,
+    /// None when GitHub doesn't say.
+    #[serde(default)]
+    pub permissions: Option<Permissions>,
+}
+
+impl FullRepository {
+    /// Whether the account can push. It can as far as is known.
+    pub fn is_writable(&self) -> bool {
+        self.permissions.is_none_or(|p| p.admin || p.push)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -104,7 +125,7 @@ impl Api<'_> {
         Ok(self.transport.send(Request { method, url: absolute(self.endpoint, path), headers, body, follows_redirects: true })?)
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str, accept: Option<&str>) -> Result<T, ApiError> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str, accept: Option<&str>) -> Result<T, ApiError> {
         parsed(&self.request(Method::Get, path, accept)?)
     }
 
@@ -130,6 +151,11 @@ impl Api<'_> {
             name: Option<String>,
             #[serde(default)]
             avatar_url: String,
+            plan: Option<Plan>,
+        }
+        #[derive(Deserialize)]
+        struct Plan {
+            name: String,
         }
         #[derive(Deserialize)]
         struct Email {
@@ -158,6 +184,7 @@ impl Api<'_> {
             shows_email,
             avatar_url: user.avatar_url,
             id: user.id,
+            plan: user.plan.map(|p| p.name),
             client_id: None,
             token_expires_at: None,
         })

@@ -15,6 +15,7 @@ pub mod discard;
 pub mod hooks;
 mod identities;
 mod lfs;
+mod forks;
 mod log;
 pub mod merging;
 mod names;
@@ -44,7 +45,7 @@ pub use shared_identities::{
 pub use pull_request_form::{branches_on_remote, pull_request_seed, PullRequestSeed};
 pub use all_work::{all_work, AllWork, AllWorkComparison, AllWorkFile};
 pub use assisted::{AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, AssistedUnit, PlannedCommit, ValidPlan};
-pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, GlobalSettings};
+pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, signs_commits, GlobalSettings};
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
 pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, get_commits_with_file_counts, Commit, CommitIdentity};
@@ -78,6 +79,7 @@ pub use sync::{fast_forward_other_branches, fetch, fetch_and_fast_forward, force
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;
+pub use forks::{add_upstream_remote, check_can_fork, convert_to_fork, update_upstream_remote, UpstreamRemote};
 pub use lfs::{initialize_lfs, install_lfs_filters, is_lfs_filter_mismatch, is_using_lfs, LfsAnswer, LfsHooks, LfsOutcome};
 pub use work::{
     clean_up, plan_clean_up, push_target, push_worktree, snapshot_worktree, CleanUpKind, CleanUpOutcome, CleanUpPlan, CleanUpRequest, PushRefusal,

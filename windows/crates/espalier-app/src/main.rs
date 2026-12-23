@@ -51,6 +51,7 @@ mod new_pull_request;
 mod notifying;
 mod preferences;
 mod rail;
+mod protection;
 mod provider_sheet;
 mod publishing;
 mod pull_request_preview;

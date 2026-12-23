@@ -13,10 +13,11 @@ mod http;
 mod notifications;
 mod oauth;
 mod remotes;
+mod rules;
 mod users;
 
 pub use accounts::{Account, AccountsStore, CredentialManager, MemorySecrets, SecretStore};
-pub use api::{Api, FullRepository, Owner, PullRequest, PullRequestRef, Repository};
+pub use api::{Api, FullRepository, Owner, Permissions, PullRequest, PullRequestRef, Repository};
 pub use branch_pull_requests::{
     backoff, BranchesAnswer, BranchesQuery, CheckState, HeadBranch, MergedPullRequest, OpenPullRequest, PullRequestState, Review,
 };
@@ -33,4 +34,5 @@ pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, Tr
 pub use notifications::{Notification, PullRequestEvent, Verdict, Watcher};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
 pub use remotes::encode_component;
+pub use rules::{branch_name_message, BranchRules, CommitWarning, Enforcement, Protection, RawRule, RuleFailures};
 pub use users::{is_email_of, matching_people, preferred_email, private_email, Person};

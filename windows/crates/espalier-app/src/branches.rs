@@ -77,6 +77,7 @@ pub enum Sheet {
     CreateRepository(crate::home::CreateSheet),
     /// "How are you planning to use this fork?", with its parent and own
     /// names.
+    CreateFork(crate::protection::ForkStep),
     ForkUse { path: std::path::PathBuf, parent: String, fork: String, is_for_fork: bool },
     KeyboardShortcuts,
     /// What became of something, closed with OK.
@@ -317,6 +318,8 @@ impl MainWindow {
             }
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
             Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
+            Some(Sheet::CreateFork(crate::protection::ForkStep::Question)) => self.fork_now(cx),
+            Some(Sheet::CreateFork(_)) => {}
             Some(Sheet::ForkUse { path, is_for_fork, .. }) => self.save_fork_use(path, is_for_fork, cx),
             Some(Sheet::Alias { name, path }) => {
                 let alias = name.read(cx).text().to_string();
@@ -377,11 +380,13 @@ impl MainWindow {
         let Ok(s) = &self.snapshot else { return true };
         let valid = |name: &Entity<TextField>, renaming: Option<&str>| {
             let (sanitized, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
-            !sanitized.is_empty() && Some(sanitized.as_str()) != renaming && !messages.iter().any(|(is_error, _)| *is_error)
+            let is_allowed = self.branch_name_rule(&sanitized).is_none_or(|(_, is_warning)| is_warning);
+            !sanitized.is_empty() && Some(sanitized.as_str()) != renaming && is_allowed && !messages.iter().any(|(is_error, _)| *is_error)
         };
         match &self.sheet {
             Some(Sheet::NewBranch { name, .. }) => valid(name, None),
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
+            Some(Sheet::CreateFork(step)) => *step != crate::protection::ForkStep::Forking,
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
             Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
@@ -405,7 +410,7 @@ impl MainWindow {
         }
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
-            Some(Sheet::Confirm { .. } | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
+            Some(Sheet::Confirm { .. } | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -434,6 +439,13 @@ impl MainWindow {
         use crate::discarding::Confirmed;
         if self.shows_prompt() {
             return self.cancel_prompt(cx);
+        }
+        if let Some(Sheet::CreateFork(crate::protection::ForkStep::Forking)) = &self.sheet {
+            return;
+        }
+        if let Some(Sheet::Confirm { action: Confirmed::UpdateUpstream(path, _), .. }) = &self.sheet {
+            let path = path.clone();
+            self.ignore_upstream(&path);
         }
         // Hooks that stay don't keep Git LFS from the other repositories.
         if let Some(Sheet::Confirm { action: Confirmed::InitializeLfs { paths, answer: Some(answer) }, .. }) = &self.sheet {
@@ -497,6 +509,9 @@ impl MainWindow {
         let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
         self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), |this, result| {
             if let Err(error) = result {
+                if this.offer_fork(&error) {
+                    return;
+                }
                 this.notice = Some(Notice { message: describe_error(&error), is_error: true });
             }
         });
@@ -536,6 +551,9 @@ impl MainWindow {
         self.run(label, cx, job, |this, result| {
             if let Err(error) = result {
                 this.github.creates_after_push = false;
+                if this.offer_fork(&error) {
+                    return;
+                }
                 this.notice = Some(Notice { message: describe_error(&error), is_error: true });
             }
         });
@@ -773,6 +791,7 @@ impl MainWindow {
             Sheet::OpenWith(sheet) => return self.open_with_layer(sheet, cx),
             Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
             Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
+            Sheet::CreateFork(step) => return self.fork_sheet(step, cx),
             Sheet::ForkUse { parent, fork, is_for_fork, .. } => (
                 "How are you planning to use this fork?".into(),
                 Some("This repository is a fork. How do you plan to use it?".into()),
@@ -889,7 +908,8 @@ impl MainWindow {
     fn branch_name_content(&self, name: &Entity<TextField>, renaming: Option<&str>, cx: &gpui::App) -> Div {
         let content = self.name_sheet_content(name, None);
         let Ok(s) = &self.snapshot else { return content };
-        let (_, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+        let (sanitized, mut messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+        messages.extend(self.branch_name_rule(&sanitized).map(|(text, is_warning)| (!is_warning, text)));
         content.children(messages.into_iter().map(|(is_error, text)| {
             let (glyph, color) = if is_error {
                 (crate::icons::Icon::StatusInvalid, self.theme.definition.delete)
@@ -995,6 +1015,7 @@ impl MainWindow {
             Some(Sheet::Confirm { action, .. }) => match action {
                 Confirmed::SignIn(_) | Confirmed::InitializeLfs { answer: None, .. } | Confirmed::UpdateLfsFilters(_) => "Not Now".into(),
                 Confirmed::InitializeLfs { .. } => "Don't Replace".into(),
+                Confirmed::UpdateUpstream(..) => "Ignore".into(),
                 _ => "Cancel".into(),
             },
             _ => "Cancel".into(),

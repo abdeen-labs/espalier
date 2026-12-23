@@ -317,6 +317,22 @@ impl MainWindow {
         }
     }
 
+    /// The account's name and email for the open repository's commits, or
+    /// why it has none, and "From @octo on GitHub.com".
+    pub(crate) fn commit_identity(&self) -> Option<(&IdentitySource, String)> {
+        let (_, source) = self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
+        let key = self.identity_key()?;
+        let (endpoint, login) = key.split_once("/users/")?;
+        let login = self.store.preferences.identities.iter().find(|i| i.key == key).map_or(login, |i| &i.login);
+        Some((source, format!("From @{login} on {}", host_of(endpoint))))
+    }
+
+    /// The key of the account the open repository commits as.
+    pub(crate) fn identity_key(&self) -> Option<String> {
+        self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
+        account_of(self.store.record(&self.path)?, self.github.accounts.accounts())
+    }
+
     /// The login whose name and email the open repository commits with.
     pub(crate) fn commits_as(&self) -> Option<String> {
         self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
@@ -341,7 +357,7 @@ impl MainWindow {
 }
 
 /// The addresses to offer, and how each is listed.
-fn email_choices(accounts: &[Account]) -> Vec<(String, String)> {
+pub(crate) fn email_choices(accounts: &[Account]) -> Vec<(String, String)> {
     let names_kind = accounts.iter().any(|a| is_dot_com(&a.endpoint)) && accounts.iter().any(|a| !is_dot_com(&a.endpoint));
     let mut choices: Vec<(String, String)> = Vec::new();
     for account in accounts {

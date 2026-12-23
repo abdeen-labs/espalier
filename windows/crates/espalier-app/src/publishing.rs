@@ -331,6 +331,7 @@ mod tests {
             name: String::new(),
             client_id: None,
             token_expires_at: None,
+            plan: None,
         }
     }
 

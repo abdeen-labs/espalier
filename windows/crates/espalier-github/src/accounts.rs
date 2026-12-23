@@ -29,6 +29,9 @@ pub struct Account {
     pub name: String,
     #[serde(default)]
     pub client_id: Option<String>,
+    /// "free" or a paid plan, once GitHub said.
+    #[serde(default)]
+    pub plan: Option<String>,
     /// When the token stops working, in seconds since 1970.
     #[serde(default)]
     pub token_expires_at: Option<u64>,

@@ -80,6 +80,8 @@ pub enum RepositoryChoice {
     Account(Option<String>),
     Email(String),
     OtherEmail,
+    /// In the composer's author popover.
+    AuthorEmail(String),
     PublishAccount(Option<String>),
     Organization(Option<String>),
 }
@@ -343,6 +345,7 @@ impl MainWindow {
                     sheet.author_email.update(cx, |f, cx| f.set_text(&email, cx));
                 }
             }
+            RepositoryChoice::AuthorEmail(email) => self.choose_author_email(email),
             RepositoryChoice::OtherEmail => {
                 if let Some(sheet) = self.settings_sheet() {
                     sheet.chose_other_email = true;
@@ -469,8 +472,9 @@ impl MainWindow {
                         this.open_menu(event.position(), entries.clone(), cx);
                     }))
                 })
-                .child(title)
-                .child(icon(Icon::ChevronUpDown, 11., t.col(d.text2))),
+                .min_w_0()
+                .child(div().min_w_0().truncate().child(title))
+                .child(div().flex_shrink_0().child(icon(Icon::ChevronUpDown, 11., t.col(d.text2)))),
         )
     }
 

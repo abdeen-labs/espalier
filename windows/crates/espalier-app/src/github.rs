@@ -37,6 +37,12 @@ pub struct Link {
     pub parent: Option<(String, String)>,
     /// Who reaches it; None when nobody signed in to its server.
     pub account: Option<Account>,
+    /// The remote's own repository: its owner and name.
+    pub own: (String, String),
+    pub parent_url: Option<String>,
+    /// What GitHub said of the account's access; it can write until then.
+    pub is_writable: bool,
+    pub is_private: bool,
 }
 
 impl Link {
@@ -61,6 +67,8 @@ pub struct GitHubState {
     pub link: Option<Link>,
     pub remotes: Vec<(String, String)>,
     pub pulls: Option<Vec<PullRequest>>,
+    /// How often the repository was read since it was opened.
+    pub round: u64,
     pub is_loading: bool,
     /// Each pull request's checks, once read; None when it has none.
     pub checks: HashMap<u64, Option<CombinedChecks>>,
@@ -107,6 +115,7 @@ impl GitHubState {
             remotes: Vec::new(),
             pulls: None,
             is_loading: false,
+            round: 0,
             checks: HashMap::new(),
             detailed: Default::default(),
             upkeep: None,
@@ -162,6 +171,7 @@ impl MainWindow {
         self.github.shown = shown;
         if !is_same {
             self.github.link = None;
+            self.github.round = 0;
             self.github.pulls = None;
             self.github.checks.clear();
             self.github.detailed.clear();
@@ -226,10 +236,11 @@ impl MainWindow {
                             let full = api.repository(&own.0, &own.1)?;
                             // A fork contributes to its parent, unless it's
                             // worked on for itself.
-                            let parent = full.parent.as_ref().map(|p| (p.owner.login.clone(), p.name.clone()));
+                            let access = (full.is_writable(), full.repository.is_private);
+                            let parent = full.parent.as_ref().map(|p| (p.owner.login.clone(), p.name.clone(), p.clone_url.clone()));
                             let target = full.parent.filter(|_| !is_for_fork).unwrap_or(full.repository);
                             let pulls = api.open_pull_requests(&target.owner.login, &target.name)?;
-                            Ok::<_, ApiError>((target, parent, pulls))
+                            Ok::<_, ApiError>((target, parent, access, pulls))
                         })
                         .await
                 };
@@ -238,8 +249,11 @@ impl MainWindow {
                     this.github.is_loading = false;
                     cx.notify();
                     match read {
-                        Ok((target, parent, pulls)) => {
-                            link.parent = parent;
+                        Ok((target, parent, access, pulls)) => {
+                            (link.is_writable, link.is_private) = access;
+                            link.parent_url = parent.as_ref().map(|(.., url)| url.clone());
+                            link.parent = parent.map(|(owner, name, _)| (owner, name));
+                            this.github.round += 1;
                             link.target_web = target.html_url.clone();
                             link.target = (target.owner.login, target.name);
                             this.github.link = Some(link.clone());
@@ -568,7 +582,19 @@ pub(crate) fn link_of(url: &str, accounts: &[Account]) -> Option<Link> {
         return None;
     }
     let web = page_of(&host, &remote.owner, &remote.name);
-    Some(Link { target_web: web.clone(), web, target: (remote.owner.clone(), remote.name), owner: remote.owner, parent: None, account })
+    let own = (remote.owner.clone(), remote.name);
+    Some(Link {
+        target_web: web.clone(),
+        web,
+        target: own.clone(),
+        own,
+        owner: remote.owner,
+        parent: None,
+        parent_url: None,
+        is_writable: true,
+        is_private: false,
+        account,
+    })
 }
 
 fn read_checks(transport: &dyn Transport, account: &Account, (owner, name): &(String, String), number: u64, details: bool) -> Result<Option<CombinedChecks>, ApiError> {
@@ -623,6 +649,7 @@ mod tests {
             name: String::new(),
             client_id: None,
             token_expires_at: None,
+            plan: None,
         }
     }
 

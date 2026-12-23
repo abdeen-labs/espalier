@@ -41,6 +41,7 @@ fn account(login: &str, endpoint: &str, token: &str) -> Account {
         name: String::new(),
         client_id: None,
         token_expires_at: None,
+        plan: None,
     }
 }
 
@@ -533,4 +534,82 @@ fn failed_checks_notify_when_a_suite_of_the_users_commit_finishes() {
         set(&[run(2, 2, "failure")]);
         assert_eq!(look(&mut watcher, &pages, author), []);
     }
+}
+
+fn rule(kind: &str, ruleset: u64, operator: &str, pattern: &str, negate: bool) -> RawRule {
+    let parameters = serde_json::json!({ "operator": operator, "pattern": pattern, "negate": negate });
+    serde_json::from_value(serde_json::json!({ "type": kind, "ruleset_id": ruleset, "parameters": parameters })).unwrap()
+}
+
+fn protection(rules: &[RawRule]) -> Protection {
+    // Ruleset 1 is enforced, 2 can be bypassed, and others aren't known.
+    Protection { is_protected: false, rules: Some(BranchRules::new(rules, &[(1, false), (2, true)].into(), false)) }
+}
+
+#[test]
+fn text_rules_match_as_github_does() {
+    let breaks = |operator: &str, pattern: &str, negate: bool, text: &str| {
+        BranchRules::new(&[rule("commit_message_pattern", 1, operator, pattern, negate)], &[(1, false)].into(), false).message_failures(text).count() == 1
+    };
+    assert!(!breaks("starts_with", "a.b", false, "a.b c"));
+    assert!(breaks("starts_with", "a.b", false, "axb"));
+    assert!(breaks("starts_with", "fix", false, "one\nfix"));
+    assert!(breaks("ends_with", "x", false, "x\n"));
+    assert!(breaks("contains", "WIP", true, "still WIP"));
+    assert!(!breaks("regex", r"^\d+$", false, "12"));
+    // RE2's classes are ASCII, and have no set operators.
+    assert!(breaks("regex", r"^\d+$", false, "١٢"));
+    assert!(!breaks("regex", r"^[\w&&]+$", false, "a&b"));
+    assert!(!breaks("regex", r"^[][:digit:]]+$", false, "1]2"));
+    assert!(!breaks("regex", r"\Qa.b\E$", false, "a.b"));
+    // One that can't be read, or isn't known, stops nothing.
+    assert!(!breaks("regex", "(", false, "x"));
+    assert!(!breaks("sounds_like", "x", false, "y"));
+}
+
+#[test]
+fn enforced_rules_come_before_ones_to_bypass() {
+    let plain = |kind: &str, ruleset| rule(kind, ruleset, "", "", false);
+    let p = protection(&[plain("creation", 2), plain("pull_request", 1), plain("pull_request", 2)]);
+    assert_eq!(p.warning("topic", false, false), Some(CommitWarning::Pushing { can_bypass: false }));
+    let p = protection(&[plain("creation", 2), plain("update", 2), plain("required_signatures", 9)]);
+    assert_eq!(p.warning("topic", false, false), Some(CommitWarning::Publishing { can_bypass: true }));
+    assert_eq!(p.warning("topic", true, false), Some(CommitWarning::Pushing { can_bypass: true }));
+    assert_eq!(p.refusal("topic", false, "m", None), None);
+    let protected = Protection { is_protected: true, ..p };
+    assert_eq!(protected.warning("main", true, true), Some(CommitWarning::Protected));
+}
+
+#[test]
+fn a_commit_the_rules_forbid_is_refused() {
+    let p = protection(&[
+        rule("commit_message_pattern", 1, "starts_with", "HAR-", false),
+        rule("commit_author_email_pattern", 1, "ends_with", "@harbor.example", false),
+        rule("branch_name_pattern", 1, "contains", "/", false),
+        rule("commit_message_pattern", 2, "contains", "!", false),
+    ]);
+    let refusal = |published, message, email| p.refusal("topic", published, message, Some(email));
+    assert_eq!(refusal(true, "tide", "a@harbor.example").unwrap(), "This commit message fails 2 rules.");
+    assert_eq!(refusal(true, "HAR-1", "a@x.com").unwrap(), "Your commit email, a@x.com, fails 1 rule.");
+    assert!(refusal(false, "HAR-1", "a@harbor.example").unwrap().contains("publishing topic"));
+    assert_eq!(refusal(true, "HAR-1", "a@harbor.example"), None);
+}
+
+#[test]
+fn push_control_and_rulesets_are_read() {
+    let mock = Mock::answering(&[
+        (200, r#"{"allow_actor":true,"required_status_checks":[],"required_approving_review_count":1}"#),
+        (404, "{}"),
+        (200, r#"[{"type":"creation","ruleset_id":5},{"type":"creation","ruleset_id":5},{"type":"update","ruleset_id":6}]"#),
+        (200, r#"{"id":5,"current_user_can_bypass":"always"}"#),
+        (500, "{}"),
+    ]);
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
+    assert!(api.is_branch_protected("o", "r", "a/b"));
+    assert!(!api.is_branch_protected("o", "r", "a/b"));
+    let rules = api.branch_rules("o", "r", "a/b");
+    let mut known = std::collections::HashMap::new();
+    api.read_rulesets("o", "r", &rules, &mut known);
+    assert_eq!(known, [(5, true)].into());
+    assert!(mock.asked.lock().unwrap()[0].0.ends_with("repos/o/r/branches/a%2Fb/push_control"));
 }

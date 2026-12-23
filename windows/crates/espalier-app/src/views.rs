@@ -133,6 +133,7 @@ pub struct MainWindow {
     pub(crate) stash: crate::stashes::StashView,
     pub(crate) branch: crate::branch_place::BranchState,
     pub(crate) github: crate::github::GitHubState,
+    pub(crate) protection: crate::protection::ProtectionState,
     pub(crate) pull: crate::pull_requests::PullRequestView,
     pub(crate) ai: crate::ai::AiState,
     pub(crate) ai_conflicts: crate::ai_conflicts::AiConflicts,
@@ -197,7 +198,7 @@ impl MainWindow {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() {
+        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_composer_popover() {
         } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
         } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
             self.diff_pane_mut(place).selection = None;
@@ -308,6 +309,7 @@ impl MainWindow {
             stash: Default::default(),
             branch: Default::default(),
             github: crate::github::GitHubState::load(),
+            protection: Default::default(),
             pull: Default::default(),
             ai: crate::ai::AiState::load(),
             ai_conflicts: Default::default(),
@@ -453,6 +455,9 @@ impl Render for MainWindow {
         }
         self.follow_place(cx);
         self.follow_github(cx);
+        self.follow_protection(cx);
+        self.follow_branch_name(cx);
+        self.changes.focused = if window.is_window_active() { self.changes.focused_field(window, cx) } else { None };
         self.follow_notifications(cx);
         self.follow_identities(cx);
         self.window_width = window.viewport_size().width.into();
@@ -574,6 +579,7 @@ impl Render for MainWindow {
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
             .children(self.hook_output(window, cx))
+            .children(self.composer_popover(window, cx))
             .children(ai_conflicts)
             .children(sheet)
             .children(alert)

@@ -33,6 +33,9 @@ pub struct RepositoryRecord {
     /// A fork worked on for its own sake, not its parent's.
     #[serde(default)]
     pub contributes_to_fork: bool,
+    /// The fork's upstream remote points elsewhere, and stays so.
+    #[serde(default)]
+    pub ignores_upstream: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

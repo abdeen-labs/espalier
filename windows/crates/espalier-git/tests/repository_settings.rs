@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    add_remote, ignore, read_git_ignore, remote_urls, remove_remote, repository_author, repository_description, save_git_ignore, set_remote_url,
-    set_repository_author, ExecOptions, GitRuntime, Ignore,
+    add_remote, add_upstream_remote, check_can_fork, convert_to_fork, ignore, read_git_ignore, remote_urls, remove_remote, repository_author, repository_description, save_git_ignore, set_remote_url,
+    set_repository_author, update_upstream_remote, ExecOptions, GitRuntime, Ignore, UpstreamRemote,
 };
 
 struct Repo {
@@ -230,4 +230,61 @@ fn the_placeholder_description_is_empty() {
     assert_eq!(read(&r.path), "");
     r.write(".git/description", "Tides and winds\n");
     assert_eq!(read(&r.path), "Tides and winds");
+}
+
+const OURS: &str = "https://github.com/me/harbor.git";
+const THEIRS: &str = "https://github.com/harbor-labs/harbor.git";
+
+fn remotes(r: &Repo) -> Vec<(String, String)> {
+    let mut remotes = remote_urls(&r.rt, &r.path, &r.opts).unwrap();
+    remotes.sort();
+    remotes
+}
+
+fn both() -> Vec<(String, String)> {
+    vec![("origin".into(), OURS.into()), ("upstream".into(), THEIRS.into())]
+}
+
+#[test]
+fn forking_points_origin_at_the_fork_and_keeps_the_original() {
+    let r = Repo::new();
+    assert_eq!(convert_to_fork(&r.rt, &r.path, OURS, &r.opts).unwrap(), None);
+    assert!(remotes(&r).is_empty());
+    r.git(&["remote", "add", "origin", THEIRS]);
+    assert_eq!(convert_to_fork(&r.rt, &r.path, OURS, &r.opts).unwrap(), None);
+    assert_eq!(remotes(&r), both());
+}
+
+#[test]
+fn forking_with_only_an_upstream_makes_it_origin() {
+    let r = Repo::new();
+    r.git(&["remote", "add", "upstream", THEIRS]);
+    assert_eq!(convert_to_fork(&r.rt, &r.path, OURS, &r.opts).unwrap(), None);
+    assert_eq!(remotes(&r), both());
+
+    // An origin without a URL would be in the way.
+    let r = Repo::new();
+    r.git(&["remote", "add", "upstream", THEIRS]);
+    r.git(&["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]);
+    assert!(check_can_fork(&r.rt, &r.path, &r.opts).is_err());
+    assert!(convert_to_fork(&r.rt, &r.path, OURS, &r.opts).is_err());
+    assert_eq!(remotes(&r), vec![("upstream".to_string(), THEIRS.to_string())]);
+}
+
+#[test]
+fn an_upstream_elsewhere_is_left_for_the_user() {
+    let other = "https://github.com/other/harbor.git";
+    let r = Repo::new();
+    r.git(&["remote", "add", "origin", THEIRS]);
+    r.git(&["remote", "add", "upstream", other]);
+    assert_eq!(convert_to_fork(&r.rt, &r.path, OURS, &r.opts).unwrap().as_deref(), Some(other));
+    assert_eq!(add_upstream_remote(&r.rt, &r.path, THEIRS, &r.opts).unwrap(), UpstreamRemote::Elsewhere(other.into()));
+    update_upstream_remote(&r.rt, &r.path, THEIRS, &r.opts).unwrap();
+    assert_eq!(remotes(&r), both());
+    // The same repository in ssh's form is its parent too.
+    r.git(&["remote", "set-url", "upstream", "git@github.com:harbor-labs/harbor.git"]);
+    assert_eq!(add_upstream_remote(&r.rt, &r.path, THEIRS, &r.opts).unwrap(), UpstreamRemote::Matches);
+    r.git(&["remote", "remove", "upstream"]);
+    assert_eq!(add_upstream_remote(&r.rt, &r.path, THEIRS, &r.opts).unwrap(), UpstreamRemote::Added);
+    assert_eq!(remotes(&r), both());
 }

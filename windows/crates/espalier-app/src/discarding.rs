@@ -59,6 +59,8 @@ pub enum Confirmed {
     /// Replaces the global Git LFS filters, then sets it up in these.
     UpdateLfsFilters(Vec<std::path::PathBuf>),
     EditGlobalConfig,
+    /// Gives a fork's upstream remote its parent's URL.
+    UpdateUpstream(std::path::PathBuf, String),
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -221,6 +223,7 @@ impl MainWindow {
             Confirmed::CommitUnknownCoAuthors => self.commit_after(CommitGate::CoAuthors, cx),
             Confirmed::CommitFiltered => self.commit_after(CommitGate::Filter, cx),
             Confirmed::CommitLargeFiles => self.commit_now(cx),
+            Confirmed::UpdateUpstream(path, url) => self.update_upstream(path, url, cx),
             Confirmed::Quit => cx.quit(),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
