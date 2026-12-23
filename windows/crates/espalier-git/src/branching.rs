@@ -184,13 +184,24 @@ impl CheckoutTarget {
 pub fn checkout_target(runtime: &GitRuntime, path: &Path, target: &CheckoutTarget, base: &ExecOptions) -> Result<GitOutput, GitError> {
     // --end-of-options has git read the name as a branch even when it looks
     // like an option, and the trailing -- keeps it from being read as a path.
-    match target {
+    let output = match target {
         CheckoutTarget::Local(name) => runtime.git(&["checkout", "--end-of-options", name, "--"], path, "checkoutBranch", base),
         CheckoutTarget::Remote { remote_name, name } => {
             let reference = format!("refs/remotes/{remote_name}");
             runtime.git(&["checkout", "-b", name, "--end-of-options", &reference, "--"], path, "checkoutBranch", base)
         }
+    }?;
+    update_submodules(runtime, path, base)?;
+    Ok(output)
+}
+
+/// Checks out the commits of the submodules that HEAD records, cloning the
+/// ones not here yet.
+pub(crate) fn update_submodules(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
+    if !path.join(".gitmodules").exists() {
+        return Ok(());
     }
+    runtime.git(&["submodule", "update", "--init", "--recursive"], path, "updateSubmodules", base).map(|_| ())
 }
 
 /// Whether git refused a checkout because changes would be overwritten.

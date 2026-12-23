@@ -39,6 +39,15 @@ pub struct Link {
     pub account: Option<Account>,
 }
 
+impl Link {
+    /// A fork's parent and itself, as owner/name.
+    pub fn fork_names(&self) -> Option<(String, String)> {
+        let (owner, name) = self.parent.as_ref()?;
+        let own = self.web.rsplit('/').next().unwrap_or_default();
+        Some((format!("{owner}/{name}"), format!("{}/{own}", self.owner)))
+    }
+}
+
 pub struct GitHubState {
     pub accounts: AccountsStore,
     pub transport: Arc<dyn Transport>,

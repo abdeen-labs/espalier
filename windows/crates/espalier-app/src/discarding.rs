@@ -54,6 +54,11 @@ pub enum Confirmed {
     CleanUp { request: espalier_git::CleanUpRequest, kind: espalier_git::CleanUpKind },
     /// Pushes the branches of these worktrees.
     PushAll(Vec<String>),
+    /// Sets Git LFS up in these repositories.
+    InitializeLfs { paths: Vec<std::path::PathBuf>, answer: Option<espalier_git::LfsAnswer> },
+    /// Replaces the global Git LFS filters, then sets it up in these.
+    UpdateLfsFilters(Vec<std::path::PathBuf>),
+    EditGlobalConfig,
 }
 
 /// The Recycle Bin, or nothing off Windows (where discards delete).
@@ -202,6 +207,13 @@ impl MainWindow {
             Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
             Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
             Confirmed::ForcePush => self.force_push_now(cx),
+            Confirmed::InitializeLfs { paths, answer } => self.initialize_lfs_now(paths, answer, cx),
+            Confirmed::UpdateLfsFilters(paths) => self.update_lfs_filters(paths, cx),
+            Confirmed::EditGlobalConfig => {
+                if let Some(Err(message)) = self.runtime.as_ref().map(crate::settings::open_global_config) {
+                    self.notice = Some(Notice { message, is_error: true });
+                }
+            }
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
             Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, cx),
             Confirmed::CheckOutLinkedBranch(branch) => self.check_out_linked_branch(branch, cx),

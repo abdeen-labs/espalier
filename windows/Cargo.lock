@@ -1111,6 +1111,7 @@ dependencies = [
  "getrandom 0.4.4",
  "log",
  "regex",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

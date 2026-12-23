@@ -14,6 +14,7 @@ pub mod diffs;
 pub mod discard;
 pub mod hooks;
 mod identities;
+mod lfs;
 mod log;
 pub mod merging;
 mod names;
@@ -77,6 +78,7 @@ pub use sync::{fast_forward_other_branches, fetch, fetch_and_fast_forward, force
 pub use discard::{discard_changes, discard_lines, format_patch_to_discard, undo_commit, Trash};
 #[cfg(windows)]
 pub use discard::RecycleBin;
+pub use lfs::{initialize_lfs, install_lfs_filters, is_lfs_filter_mismatch, is_using_lfs, LfsAnswer, LfsHooks, LfsOutcome};
 pub use work::{
     clean_up, plan_clean_up, push_target, push_worktree, snapshot_worktree, CleanUpKind, CleanUpOutcome, CleanUpPlan, CleanUpRequest, PushRefusal,
     PushTarget, WorktreeSnapshot,

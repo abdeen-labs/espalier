@@ -93,6 +93,10 @@ pub struct MainWindow {
     /// The sheet that comes back when the one in front closes.
     pub(crate) prompts: crate::credentials::Prompts,
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
+    /// Shown one by one once no other is.
+    pub(crate) waiting_sheets: Vec<crate::branches::Sheet>,
+    /// A repository just cloned, asked about when it proves to be a fork.
+    pub(crate) asks_fork_use: Option<PathBuf>,
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
     /// The keyboard is on the shown diff.
@@ -331,6 +335,8 @@ impl MainWindow {
             trails: Default::default(),
             prompts: Default::default(),
             sheet_behind: None,
+            waiting_sheets: Vec::new(),
+            asks_fork_use: None,
             preview_diff: Default::default(),
             diff_focus: cx.focus_handle(),
             is_diff_focused: false,
@@ -361,6 +367,7 @@ impl MainWindow {
             this.show_home(cx);
         }
         this.start_work(cx);
+        this.install_lfs_filters_at_launch(cx);
         this
     }
 
@@ -438,6 +445,7 @@ impl Render for MainWindow {
         }
         self.open_next_request(window, cx);
         self.follow_prompts(cx);
+        self.ask_next_waiting(cx);
         self.hold_sheet_focus(window, cx);
         self.follow_merge_message(cx);
         if let Some(message) = self.pending_message.take() {

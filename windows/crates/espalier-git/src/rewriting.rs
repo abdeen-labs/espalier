@@ -110,7 +110,8 @@ pub fn reset_to(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOptions
 
 /// Switches to `sha` without a branch.
 pub fn checkout_commit(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOptions) -> Result<(), GitError> {
-    runtime.git(&["checkout", "-q", "--detach", sha, "--"], path, "checkoutCommit", base).map(|_| ())
+    runtime.git(&["checkout", "-q", "--detach", sha, "--"], path, "checkoutCommit", base)?;
+    crate::branching::update_submodules(runtime, path, base)
 }
 
 /// A commit of the current branch's line, oldest first.

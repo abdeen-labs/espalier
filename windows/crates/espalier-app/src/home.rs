@@ -157,11 +157,16 @@ impl MainWindow {
     /// Adds dropped or chosen folders; the last that's a repository opens.
     pub(crate) fn add_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let mut refused = Vec::new();
+        let mut added = Vec::new();
         for path in paths {
+            let count = self.store.repositories.len();
             if !self.open_repository(path, cx) {
                 refused.push(path.display().to_string());
+            } else if self.store.repositories.len() > count {
+                added.push(self.path.clone());
             }
         }
+        self.offer_lfs(added, cx);
         if !refused.is_empty() {
             let message = if refused.len() == 1 {
                 format!("{} isn't a Git repository.", refused[0])
@@ -726,6 +731,8 @@ impl MainWindow {
                 }
                 if self.open_repository(path, cx) {
                     self.ready_link = link;
+                    self.asks_fork_use = Some(self.path.clone());
+                    self.offer_lfs(vec![self.path.clone()], cx);
                 }
             }
             Err(error) => {

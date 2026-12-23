@@ -295,10 +295,7 @@ impl MainWindow {
                     Some(key) => Some(key.clone()).filter(|k| !k.is_empty()),
                     None => this.github.link.as_ref().and_then(|l| l.account.as_ref()).map(Account::key),
                 };
-                let fork = this.github.link.as_ref().and_then(|l| l.parent.as_ref().map(|(owner, name)| {
-                    let own = l.web.rsplit('/').next().unwrap_or_default();
-                    (format!("{owner}/{name}"), format!("{}/{own}", l.owner))
-                }));
+                let fork = this.github.link.as_ref().and_then(crate::github::Link::fork_names);
                 this.sheet = Some(Sheet::RepositorySettings(Box::new(RepositorySettingsSheet {
                     path,
                     pane: SettingsPane::Remotes,
@@ -772,7 +769,7 @@ impl MainWindow {
                 cx.notify();
             }
         };
-        let helps = |name: &str| format!("Espalier helps you contribute to {name}.");
+        let helps = |name: &str| crate::lfs::with_bold(format!("Espalier helps you contribute to {name}."), name);
         let target = if sheet.is_for_fork { fork } else { parent };
         let lines = [
             format!("Pull requests targeting {target} will be shown in the pull request list."),

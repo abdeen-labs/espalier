@@ -298,6 +298,7 @@ impl MainWindow {
         self.ai.assisted.state = State::Running(first);
         self.ai.assisted.run = Some(cancelled.clone());
         self.busy = Some("Committing with AI".into());
+        self.take_hook_abort();
         self.changes.committing = true;
         self.changes.error = None;
         self.notice = None;

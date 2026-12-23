@@ -323,6 +323,19 @@ pub struct SubmoduleStatus {
     pub untracked_changes: bool,
 }
 
+impl WorkingDirectoryFile {
+    /// What changed in the submodule this is; None for a file.
+    pub fn submodule(&self) -> Option<SubmoduleStatus> {
+        match &self.status {
+            FileEntry::Ordinary { submodule, .. }
+            | FileEntry::Renamed { submodule, .. }
+            | FileEntry::Copied { submodule, .. }
+            | FileEntry::Conflicted { submodule, .. }
+            | FileEntry::Untracked { submodule } => *submodule,
+        }
+    }
+}
+
 /// A status code mapped to what it means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileEntry {

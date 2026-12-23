@@ -75,6 +75,9 @@ pub enum Sheet {
     CloneRepository(crate::home::CloneSheet),
     /// "Create a New Repository".
     CreateRepository(crate::home::CreateSheet),
+    /// "How are you planning to use this fork?", with its parent and own
+    /// names.
+    ForkUse { path: std::path::PathBuf, parent: String, fork: String, is_for_fork: bool },
     KeyboardShortcuts,
     /// What became of something, closed with OK.
     Report { title: String, message: String },
@@ -314,6 +317,7 @@ impl MainWindow {
             }
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
             Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
+            Some(Sheet::ForkUse { path, is_for_fork, .. }) => self.save_fork_use(path, is_for_fork, cx),
             Some(Sheet::Alias { name, path }) => {
                 let alias = name.read(cx).text().to_string();
                 self.store.set_alias(&path, Some(&alias));
@@ -401,7 +405,7 @@ impl MainWindow {
         }
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
-            Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
+            Some(Sheet::Confirm { .. } | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
@@ -427,8 +431,15 @@ impl MainWindow {
     }
 
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
+        use crate::discarding::Confirmed;
         if self.shows_prompt() {
             return self.cancel_prompt(cx);
+        }
+        // Hooks that stay don't keep Git LFS from the other repositories.
+        if let Some(Sheet::Confirm { action: Confirmed::InitializeLfs { paths, answer: Some(answer) }, .. }) = &self.sheet {
+            let (paths, answer) = (paths.clone(), espalier_git::LfsAnswer { replaces: false, ..answer.clone() });
+            self.sheet = None;
+            return self.initialize_lfs_now(paths, Some(answer), cx);
         }
         let stays = match &mut self.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
@@ -546,6 +557,7 @@ impl MainWindow {
         let path = self.path.clone();
         self.busy = Some(label);
         self.notice = None;
+        self.take_hook_abort();
         cx.notify();
         let task = cx.background_executor().spawn(async move { job(&runtime, &path, &ExecOptions::default()) });
         cx.spawn(async move |this, cx| {
@@ -761,6 +773,13 @@ impl MainWindow {
             Sheet::OpenWith(sheet) => return self.open_with_layer(sheet, cx),
             Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
             Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
+            Sheet::ForkUse { parent, fork, is_for_fork, .. } => (
+                "How are you planning to use this fork?".into(),
+                Some("This repository is a fork. How do you plan to use it?".into()),
+                SHEET_STANDARD_WIDTH,
+                "Continue".into(),
+                Some(self.fork_use_content(parent, fork, *is_for_fork, cx)),
+            ),
             Sheet::Alias { name, path } => {
                 let (title, message, button, content) = self.alias_parts(name, path);
                 (title, Some(message), SHEET_COMPACT_WIDTH, button, Some(content))
@@ -970,9 +989,14 @@ impl MainWindow {
     }
 
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::discarding::Confirmed;
         // A sheet that only shows something has nothing to cancel.
-        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. }))).then(|| match &self.sheet {
-            Some(Sheet::Confirm { action: crate::discarding::Confirmed::SignIn(_), .. }) => "Not Now".into(),
+        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::ForkUse { .. }))).then(|| match &self.sheet {
+            Some(Sheet::Confirm { action, .. }) => match action {
+                Confirmed::SignIn(_) | Confirmed::InitializeLfs { answer: None, .. } | Confirmed::UpdateLfsFilters(_) => "Not Now".into(),
+                Confirmed::InitializeLfs { .. } => "Don't Replace".into(),
+                _ => "Cancel".into(),
+            },
             _ => "Cancel".into(),
         });
         self.modal_card(title, message, width, content, cancel, Some(confirm), self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
@@ -1087,7 +1111,7 @@ impl MainWindow {
         &self,
         id: &'static str,
         title: String,
-        description: impl Into<SharedString>,
+        description: impl IntoElement,
         selected: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
@@ -1129,7 +1153,7 @@ impl MainWindow {
                     .flex_col()
                     .gap(px(2.))
                     .child(sans(div(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(title))
-                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description.into())),
+                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description)),
             )
     }
 

@@ -30,13 +30,7 @@ fn is_restored_from_index(status: &FileEntry) -> bool {
 }
 
 pub(crate) fn is_submodule(file: &WorkingDirectoryFile) -> bool {
-    match &file.status {
-        FileEntry::Ordinary { submodule, .. }
-        | FileEntry::Renamed { submodule, .. }
-        | FileEntry::Copied { submodule, .. }
-        | FileEntry::Conflicted { submodule, .. }
-        | FileEntry::Untracked { submodule } => submodule.is_some(),
-    }
+    file.submodule().is_some()
 }
 
 /// The paths a discard removes from the working copy.
@@ -213,7 +207,8 @@ fn restore_from_index(runtime: &GitRuntime, path: &Path, files: &[WorkingDirecto
     }
     if !submodules.is_empty() {
         let mut args = vec!["submodule", "update", "--recursive", "--force", "--"];
-        args.extend(submodules.iter().map(String::as_str));
+        let specs: Vec<String> = submodules.iter().map(|p| literal_pathspec(p)).collect();
+        args.extend(specs.iter().map(String::as_str));
         runtime.git(&args, path, "resetSubmodulePaths", base)?;
     }
     let checkout: Vec<&String> = checkout.iter().filter(|p| !submodules.contains(p)).collect();

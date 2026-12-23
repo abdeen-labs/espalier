@@ -41,6 +41,7 @@ mod icons;
 mod instance;
 mod integration;
 mod integrations;
+mod lfs;
 mod links;
 mod logs;
 mod markdown;

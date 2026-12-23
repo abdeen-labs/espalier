@@ -131,6 +131,9 @@ pub(crate) struct ChangesState {
     pub filter: Vec<crate::searching::FilterOption>,
     /// Each file's inclusion, by path; a file not here is included whole.
     pub inclusion: HashMap<String, Inclusion>,
+    /// Submodules with nothing the repository could commit: only changes
+    /// inside them that aren't.
+    pub uncommittable: std::collections::HashSet<String>,
     pub selected: Option<String>,
     pub diff: crate::diff_view::DiffPane,
     pub summary: Entity<TextField>,
@@ -227,7 +230,7 @@ impl ChangesState {
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
         let co_authors = crate::co_authors::CoAuthors::new(theme, cx);
-        Self { options: CommitOptions::default(), co_authors, filter: Vec::new(), inclusion: HashMap::new(), selected: None, diff: Default::default(), summary, description, committing: false,
+        Self { options: CommitOptions::default(), co_authors, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -237,6 +240,9 @@ impl ChangesState {
     }
 
     pub fn check(&self, path: &str) -> Check {
+        if self.uncommittable.contains(path) {
+            return Check::Off;
+        }
         match self.inclusion(path) {
             Inclusion::All => Check::On,
             Inclusion::None => Check::Off,
@@ -256,6 +262,29 @@ fn placeholder_summary(file: &WorkingDirectoryFile) -> String {
         AppFileStatusKind::Deleted => format!("Delete {name}"),
         _ => format!("Update {name}"),
     }
+}
+
+/// What of a submodule's change its repository can commit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubmoduleChange {
+    /// Its new commit.
+    Commit,
+    /// Its new commit, but not what's uncommitted inside it.
+    Partly,
+    /// Nothing: it's all uncommitted inside.
+    Inside,
+}
+
+fn submodule_change(file: &WorkingDirectoryFile) -> Option<SubmoduleChange> {
+    let status = file.submodule()?;
+    let kind = file.status.kind();
+    Some(if kind == AppFileStatusKind::Modified && !status.commit_changed {
+        SubmoduleChange::Inside
+    } else if (status.commit_changed || kind == AppFileStatusKind::New) && (status.modified_changes || status.untracked_changes) {
+        SubmoduleChange::Partly
+    } else {
+        SubmoduleChange::Commit
+    })
 }
 
 /// "3 files changed", or "No changes".
@@ -329,6 +358,7 @@ impl MainWindow {
     /// whose diff is the same, and loads the selected file's diff again.
     pub(crate) fn reconcile_changes(&mut self) {
         let files = self.changed_files();
+        self.changes.uncommittable = files.iter().filter(|f| submodule_change(f) == Some(SubmoduleChange::Inside)).map(|f| f.path.clone()).collect();
         self.changes.inclusion.retain(|path, _| files.iter().any(|f| &f.path == path));
         if self.changes.selected.as_ref().is_none_or(|p| !files.iter().any(|f| &f.path == p)) {
             self.changes.selected = files.first().map(|f| f.path.clone());
@@ -351,6 +381,9 @@ impl MainWindow {
     }
 
     fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.changes.uncommittable.contains(path) {
+            return;
+        }
         let next = match self.changes.check(path) {
             Check::On => Inclusion::None,
             Check::Off | Check::Mixed => Inclusion::All,
@@ -360,7 +393,8 @@ impl MainWindow {
     }
 
     fn toggle_all(&mut self, cx: &mut Context<Self>) {
-        let files = self.visible_files();
+        let mut files = self.visible_files();
+        files.retain(|f| !self.changes.uncommittable.contains(&f.path));
         let all_on = files.iter().all(|f| self.changes.check(&f.path) == Check::On);
         for f in files {
             self.changes.inclusion.insert(f.path, if all_on { Inclusion::None } else { Inclusion::All });
@@ -660,6 +694,7 @@ impl MainWindow {
             self.begin_rewrite();
         }
         self.changes.committing = true;
+        self.take_hook_abort();
         self.changes.error = None;
         self.changes.set_read_only(true, cx);
         let trailers = if self.takes_co_authors() { self.changes.co_authors.trailers() } else { Vec::new() };
@@ -846,7 +881,19 @@ impl MainWindow {
         let t = self.theme;
         let selected = self.changes.selected.as_deref() == Some(file.path.as_str());
         let (name, dir) = split_path(&file.path);
-        let check = self.changes.check(&file.path);
+        let submodule = submodule_change(file);
+        let check = match self.changes.check(&file.path) {
+            Check::On if submodule == Some(SubmoduleChange::Partly) => Check::Mixed,
+            check => check,
+        };
+        let can_toggle = !self.changes.committing && submodule != Some(SubmoduleChange::Inside);
+        let help = match submodule {
+            Some(SubmoduleChange::Inside) => Some("This submodule has uncommitted changes, so its change can't be committed here."),
+            Some(SubmoduleChange::Partly) => {
+                Some("Only changes committed inside the submodule are added to this repository. Commit its other modified or untracked changes in the submodule first.")
+            }
+            _ => None,
+        };
         let toggle_path = file.path.clone();
         let select_path = file.path.clone();
         let mut row = div()
@@ -858,8 +905,9 @@ impl MainWindow {
             .items_center()
             .rounded(px(t.definition.radii.row))
             .child(
-                checkbox(&t, check, !self.changes.committing)
+                checkbox(&t, check, can_toggle)
                     .id(gpui::ElementId::Name(format!("check-{}", file.path).into()))
+                    .when_some(help, |b, help| b.tooltip(crate::tooltip::tooltip(&t, help)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_file(&toggle_path, cx);

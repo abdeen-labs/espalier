@@ -355,14 +355,8 @@ impl SettingsWindow {
 
     fn edit_global_config(&mut self, cx: &mut Context<Self>) {
         let Some(runtime) = self.main.read(cx).runtime.clone() else { return };
-        match global_config_path(&runtime, &home(), &ExecOptions::default()) {
-            // Its name has no extension for Windows to open it by.
-            Ok(path) => {
-                if let Err(error) = std::process::Command::new("notepad.exe").arg(path).spawn() {
-                    self.git.problem = Some(format!("Couldn't open the file: {error}"));
-                }
-            }
-            Err(error) => self.git.problem = Some(failure(&error)),
+        if let Err(message) = open_global_config(&runtime) {
+            self.git.problem = Some(message);
         }
         cx.notify();
     }
@@ -1749,6 +1743,13 @@ impl Render for SettingsWindow {
             .child(div().flex_1().min_w_0().flex().flex_col().child(header).child(self.page(&t, sections)))
             .children(popup)
     }
+}
+
+/// Opens the global configuration for editing.
+pub(crate) fn open_global_config(runtime: &espalier_git::GitRuntime) -> Result<(), String> {
+    let path = global_config_path(runtime, &home(), &ExecOptions::default()).map_err(|e| failure(&e))?;
+    // Its name has no extension for Windows to open it by.
+    std::process::Command::new("notepad.exe").arg(path).spawn().map(|_| ()).map_err(|e| format!("Couldn't open the file: {e}"))
 }
 
 fn home() -> PathBuf {
