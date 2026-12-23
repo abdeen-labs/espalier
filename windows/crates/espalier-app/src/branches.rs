@@ -21,6 +21,7 @@ const SHEET_SPACING: f32 = 20.;
 const SHEET_TITLE_SPACING: f32 = 4.;
 /// Metrics.Sheet's widths.
 pub(crate) const SHEET_COMPACT_WIDTH: f32 = 420.;
+pub(crate) const SHEET_TERMINAL_WIDTH: f32 = 620.;
 pub(crate) const SHEET_STANDARD_WIDTH: f32 = 520.;
 /// ChoiceList's rows.
 const CHOICE_SPACING: f32 = 6.;
@@ -552,6 +553,9 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 this.busy = None;
                 done(this, result);
+                if this.take_hook_abort() {
+                    this.notice.take_if(|n| n.is_error);
+                }
                 // The operation may have left for another worktree.
                 match this.next_worktree.take() {
                     Some(path) => this.switch_worktree(path, cx),
@@ -1028,6 +1032,10 @@ impl MainWindow {
             .justify_end()
             .gap(px(8.))
             .children(is_working.then(|| div().mr_auto().child(self.spinner(14.))))
+            .children(self.asks_about_hook().then(|| {
+                let ignore = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.ignore_hook_failure(cx));
+                self.sheet_button("ignore-hook", "Ignore and Continue".into(), false, ignore)
+            }))
             .children(cancel.map(|label| self.sheet_button("cancel-sheet", label, false, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
             .children(alternative)
             .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.sheet_button("confirm-sheet", label, true, on_confirm))));

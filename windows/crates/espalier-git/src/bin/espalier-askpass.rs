@@ -2,16 +2,24 @@
 // it hands the question to Espalier over a pipe, with the token its git was
 // started with, and prints the answer. As `credential.helper` it's run with
 // `--credential-helper get`, `store` or `erase`; as `SSH_ASKPASS`, with the
-// prompt. The standard library is all it uses, so it starts quickly.
+// prompt. As a hook of git's it's run with `--hook`, the hook's name, and
+// its arguments: it runs the hook, hands on what it writes, and stops it
+// when Espalier says so.
 
 use std::io::{Read, Write};
 
 #[path = "../credentials/wire.rs"]
 mod wire;
 
+#[path = "../hook_runner.rs"]
+mod hook_runner;
+
 fn main() {
     let mut arguments: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     let is_credential = arguments.first().is_some_and(|a| a == wire::CREDENTIAL_ARGUMENT);
+    if arguments.first().is_some_and(|a| a == wire::HOOK_ARGUMENT) {
+        std::process::exit(hook_runner::run(&arguments[1..]));
+    }
     if is_credential {
         arguments.remove(0);
     }

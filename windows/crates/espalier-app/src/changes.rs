@@ -689,7 +689,7 @@ impl MainWindow {
                     }
                     Err(error) => {
                         this.rewrite = None;
-                        this.changes.error = Some(error.to_string());
+                        this.changes.error = (!this.take_hook_abort()).then(|| error.to_string());
                     }
                 }
                 cx.notify();
@@ -1091,6 +1091,7 @@ impl MainWindow {
             .when(!merging, |c| c.children(self.amend_banner(cx)))
             .child(card)
             .children(if assisted { None } else { self.generation_failure(cx) })
+            .children(self.hook_line(cx))
             // The panel over the place has a merge's Commit Merge.
             .children((!merging).then(|| {
                 self.pillow(lead, if hides_branch { None } else { branch }, trail, self.changes.committing || self.ai.is_generating(), enabled)

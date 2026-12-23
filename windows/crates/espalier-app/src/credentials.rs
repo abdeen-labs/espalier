@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
-use espalier_git::{Answer, Ask, Keeper, Login};
+use espalier_git::{Answer, Ask, HookRun, Keeper, Login};
 use espalier_github::{Account, SecretStore};
 use espalier_theme::text_style;
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Entity, Window};
 
-use crate::branches::{Sheet, SHEET_COMPACT_WIDTH, SHEET_STANDARD_WIDTH};
+use crate::branches::{Sheet, SHEET_COMPACT_WIDTH, SHEET_STANDARD_WIDTH, SHEET_TERMINAL_WIDTH};
 use crate::changes::{checkbox, Check};
 use crate::icons::{icon, Icon};
 use crate::store::same_path;
@@ -35,10 +35,15 @@ struct Known {
 struct AppKeeper {
     known: Arc<Mutex<Known>>,
     secrets: Box<dyn SecretStore>,
-    questions: async_channel::Sender<Waiting>,
+    messages: async_channel::Sender<Message>,
 }
 
 /// A question, and the git waiting on it.
+enum Message {
+    Asks(Waiting),
+    Hook(HookRun),
+}
+
 struct Waiting {
     ask: Ask,
     answer: mpsc::Sender<Answer>,
@@ -109,11 +114,15 @@ impl Keeper for AppKeeper {
 
     fn ask(&self, ask: Ask) -> Answer {
         let (answer, answered) = mpsc::channel();
-        if self.questions.send_blocking(Waiting { ask, answer }).is_err() {
+        if self.messages.send_blocking(Message::Asks(Waiting { ask, answer })).is_err() {
             return Answer::Cancelled;
         }
         // The window closing answers too, by dropping the question.
         answered.recv().unwrap_or(Answer::Cancelled)
+    }
+
+    fn follow(&self, hook: &HookRun) {
+        let _ = self.messages.send_blocking(Message::Hook(hook.clone()));
     }
 }
 
@@ -158,17 +167,20 @@ impl MainWindow {
             log::error!("espalier-askpass.exe isn't beside Espalier, so git signs in on its own");
             return;
         };
-        let (questions, asked) = async_channel::unbounded();
-        let keeper = AppKeeper { known: self.prompts.known.clone(), secrets: Self::secrets(), questions };
+        let (messages, received) = async_channel::unbounded();
+        let keeper = AppKeeper { known: self.prompts.known.clone(), secrets: Self::secrets(), messages };
         if runtime.set_keeper(Box::new(keeper), helper).is_err() {
             log::error!("The credential pipe couldn't be made, so git signs in on its own");
             return;
         }
         cx.spawn(async move |this, cx| {
-            while let Ok(waiting) = asked.recv().await {
-                let shown = this.update(cx, |this, cx| {
-                    this.prompts.waiting.push_back(waiting);
-                    cx.notify();
+            while let Ok(message) = received.recv().await {
+                let shown = this.update(cx, |this, cx| match message {
+                    Message::Asks(waiting) => {
+                        this.prompts.waiting.push_back(waiting);
+                        cx.notify();
+                    }
+                    Message::Hook(hook) => this.hook_changed(hook, cx),
                 });
                 if shown.is_err() {
                     return;
@@ -298,7 +310,7 @@ impl MainWindow {
         let field = match &prompt.waiting.ask {
             Ask::Login { username: None, .. } => Some(&prompt.username),
             Ask::Login { .. } | Ask::Passphrase { .. } | Ask::Password { .. } => Some(&prompt.secret),
-            Ask::Host { .. } | Ask::Account { .. } => None,
+            Ask::Host { .. } | Ask::Account { .. } | Ask::Hook { .. } => None,
         };
         let handle = field.map_or_else(|| self.sheet_focus.clone(), |f| gpui::Focusable::focus_handle(f.read(cx), cx));
         if self.focus_before_sheet.is_none() {
@@ -311,6 +323,8 @@ impl MainWindow {
         let Some(prompt) = &self.prompts.shown else { return };
         let answer = match &prompt.waiting.ask {
             Ask::Host { .. } => Answer::Connect,
+            // Neither of its buttons is the default.
+            Ask::Hook { .. } => return,
             Ask::Passphrase { .. } | Ask::Password { .. } => {
                 let secret = prompt.secret.read(cx).text().to_string();
                 if secret.is_empty() {
@@ -341,7 +355,19 @@ impl MainWindow {
     }
 
     pub(crate) fn cancel_prompt(&mut self, cx: &mut Context<Self>) {
+        if self.asks_about_hook() {
+            self.hook_was_aborted();
+        }
         self.close_prompt(Answer::Cancelled, cx);
+    }
+
+    pub(crate) fn asks_about_hook(&self) -> bool {
+        self.prompts.shown.as_ref().is_some_and(|p| matches!(p.waiting.ask, Ask::Hook { .. }))
+    }
+
+    /// Goes on after a hook that failed.
+    pub(crate) fn ignore_hook_failure(&mut self, cx: &mut Context<Self>) {
+        self.close_prompt(Answer::Ignore, cx);
     }
 
     fn close_prompt(&mut self, answer: Answer, cx: &mut Context<Self>) {
@@ -401,6 +427,11 @@ impl MainWindow {
                 let content = self.login_form(prompt, username.is_none(), cx);
                 let can_confirm = prompt.login(cx).is_some();
                 self.modal_card("Authentication Failed".into(), Some(message), SHEET_STANDARD_WIDTH, Some(content), cancel, Some("OK".into()), can_confirm, confirm, cx)
+            }
+            Ask::Hook { name, output } => {
+                let message = format!("The {name} hook failed. What would you like to do?");
+                let content = self.hook_failure_output(output);
+                self.modal_card(format!("{name} Failed"), Some(message), SHEET_TERMINAL_WIDTH, Some(content), Some("Abort".into()), None, true, confirm, cx)
             }
             Ask::Account { host, repository } => self.account_layer(prompt, host, repository, cx),
         }

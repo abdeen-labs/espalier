@@ -12,7 +12,8 @@ mod describe;
 mod expansion;
 pub mod diffs;
 pub mod discard;
-pub mod identities;
+pub mod hooks;
+mod identities;
 mod log;
 pub mod merging;
 mod names;
@@ -34,6 +35,7 @@ mod worktrees;
 pub use describe::describe_error;
 pub use expansion::{split_lines, Direction, Expandable, Expanded, Expansion, EXPANSION_STEP};
 pub use credentials::{Answer, Ask, Keeper, Login};
+pub use hooks::{HookRun, HookState};
 pub use identities::IdentitySource;
 pub use shared_identities::{
     common_git_directory, remove_shared_identities, update_shared_include, write_shared_identities, SharedIdentity, ROUTING_FILE,

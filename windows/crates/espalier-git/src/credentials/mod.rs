@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use url::Url;
 
+use crate::hooks::{failure_matters, HookRun, HookState};
 use crate::{ExecOptions, GitError, GitRuntime};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -33,11 +34,15 @@ pub enum Ask {
     Login { endpoint: String, username: Option<String> },
     /// The account for a repository on a GitHub server.
     Account { host: String, repository: PathBuf },
+    /// Whether to go on after a hook that failed.
+    Hook { name: String, output: String },
 }
 
 pub enum Answer {
     Cancelled,
     Connect,
+    /// Goes on as if the hook hadn't failed.
+    Ignore,
     Secret { secret: String, remembers: bool },
     Login(Login),
 }
@@ -57,6 +62,8 @@ pub trait Keeper: Send + Sync {
     fn uses_manager(&self) -> bool;
     /// Asks the user, and waits for the answer.
     fn ask(&self, ask: Ask) -> Answer;
+    /// A hook started, wrote something, or ended.
+    fn follow(&self, _hook: &HookRun) {}
 }
 
 /// GitHub's own published keys, which need no question.
@@ -94,6 +101,9 @@ struct RunState {
     signing: HashMap<String, String>,
     /// Nothing was given for a server.
     was_refused: bool,
+    /// The hook git runs now.
+    hook: Option<HookRun>,
+    transcript: Arc<Mutex<Vec<u8>>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -121,6 +131,7 @@ pub(crate) struct Session {
     host: Arc<Host>,
     token: String,
     run: Arc<Run>,
+    _hooks: Option<tempfile::TempDir>,
 }
 
 impl GitRuntime {
@@ -136,9 +147,10 @@ impl GitRuntime {
 
     /// Starts a run's credentials, and gives `command` what the helper
     /// needs.
-    pub(crate) fn begin_credentials(&self, command: &mut std::process::Command, path: &Path, options: &ExecOptions) -> Option<Session> {
+    pub(crate) fn begin_credentials(&self, command: &mut std::process::Command, args: &[&str], path: &Path, options: &ExecOptions) -> Option<Session> {
         let host = locked(&self.credentials.0).clone().filter(|_| !options.uses_own_helpers)?;
         let token = random_name().ok()?;
+        let hooks = self.followed_hooks(args, path, options, &host.helper);
         let run = Arc::new(Run { runtime: self.clone(), path: path.into(), is_background: options.is_background, state: Mutex::default() });
         locked(&host.runs).insert(token.clone(), run.clone());
         // What was configured through the environment stays.
@@ -159,7 +171,14 @@ impl GitRuntime {
             .env("SSH_ASKPASS", &helper)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("DISPLAY", ".");
-        Some(Session { host, token, run })
+        if let Some(folder) = &hooks {
+            // Last, so the helper can take it back for the hook itself.
+            command
+                .env("GIT_CONFIG_COUNT", (count + 3).to_string())
+                .env(format!("GIT_CONFIG_KEY_{}", count + 2), "core.hooksPath")
+                .env(format!("GIT_CONFIG_VALUE_{}", count + 2), folder.path().to_string_lossy().replace('\\', "/"));
+        }
+        Some(Session { host, token, run, _hooks: hooks })
     }
 }
 
@@ -167,7 +186,9 @@ impl Session {
     /// Keeps or forgets the secrets git used, by how it ended. True when
     /// it failed for want of a credential.
     pub(crate) fn finish(self, succeeded: bool, stderr: &str) -> bool {
-        let state = std::mem::take(&mut *locked(&self.run.state));
+        let mut state = std::mem::take(&mut *locked(&self.run.state));
+        // Dropping the session ends a hook that never did.
+        locked(&self.run.state).hook = state.hook.take();
         if succeeded {
             if let Some((key, user, secret)) = state.pending {
                 self.host.keeper.set_secret(&key, &user, &secret);
@@ -184,6 +205,10 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         locked(&self.host.runs).remove(&self.token);
+        if let Some(hook) = locked(&self.run.state).hook.take() {
+            hook.end(HookState::Failed);
+            self.host.keeper.follow(&hook);
+        }
     }
 }
 
@@ -199,6 +224,7 @@ impl Host {
                 let process = std::str::from_utf8(process).ok()?.parse().unwrap_or(0);
                 self.answer_ssh(&run, question, server::asking_ssh(process)).map(String::into_bytes)
             }
+            kind if kind.starts_with("hook-") => self.answer_hook(&run, kind, question, input).map(String::into_bytes),
             wire::CREDENTIAL => self.answer_credential(&run, question, &Credential::parse(std::str::from_utf8(input).ok()?)).map(String::into_bytes),
             _ => None,
         }
@@ -206,6 +232,42 @@ impl Host {
 
     fn ask(&self, run: &Run, ask: Ask) -> Answer {
         if run.is_background { Answer::Cancelled } else { self.keeper.ask(ask) }
+    }
+
+    // MARK: Hooks
+
+    fn answer_hook(&self, run: &Run, kind: &str, name: &str, input: &[u8]) -> Option<String> {
+        if kind == wire::HOOK_STARTED {
+            let hook = HookRun::new(&run.path, name, locked(&run.state).transcript.clone());
+            locked(&run.state).hook = Some(hook.clone());
+            self.keeper.follow(&hook);
+            return None;
+        }
+        let hook = locked(&run.state).hook.clone().filter(|h| h.name == name)?;
+        match kind {
+            wire::HOOK_WROTE => {
+                hook.wrote(input);
+                self.keeper.follow(&hook);
+                None
+            }
+            wire::HOOK_STOP => {
+                let stops = hook.wait_for_stop();
+                if stops {
+                    self.keeper.follow(&hook);
+                }
+                stops.then(|| "stop".into())
+            }
+            wire::HOOK_ENDED => {
+                let ends_well = input == b"0";
+                let ignores = !ends_well
+                    && failure_matters(name)
+                    && matches!(self.ask(run, Ask::Hook { name: name.into(), output: hook.own_output() }), Answer::Ignore);
+                hook.end(if ends_well || ignores { HookState::Finished } else { HookState::Failed });
+                self.keeper.follow(&hook);
+                ignores.then(|| "ignore".into())
+            }
+            _ => None,
+        }
     }
 
     // MARK: ssh

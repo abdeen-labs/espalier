@@ -7,6 +7,20 @@ pub const TOKEN_VARIABLE: &str = "ESPALIER_ASKPASS_TOKEN";
 pub const CREDENTIAL_ARGUMENT: &str = "--credential-helper";
 pub const ASKPASS: &str = "askpass";
 pub const CREDENTIAL: &str = "credential";
+/// How the helper is run for a hook, and what it's told of it: the hook's
+/// file, a script that runs a command, and that command.
+pub const HOOK_ARGUMENT: &str = "--hook";
+pub const HOOK_VARIABLE: &str = "ESPALIER_HOOK";
+pub const HOOK_RUNNER_VARIABLE: &str = "ESPALIER_HOOK_RUNNER";
+#[allow(dead_code)]
+pub const HOOK_COMMAND_VARIABLE: &str = "ESPALIER_HOOK_COMMAND";
+/// A hook's requests: it started; it wrote something; it ended with an exit
+/// code, answered with whether to ignore that; and is it to stop, answered
+/// when it ended or is.
+pub const HOOK_STARTED: &str = "hook-started";
+pub const HOOK_WROTE: &str = "hook-wrote";
+pub const HOOK_ENDED: &str = "hook-ended";
+pub const HOOK_STOP: &str = "hook-stop";
 /// More than any question or credential.
 pub const LONGEST: usize = 256 * 1024;
 

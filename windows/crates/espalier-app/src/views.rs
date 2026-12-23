@@ -98,6 +98,8 @@ pub struct MainWindow {
     /// The keyboard is on the shown diff.
     pub(crate) diff_focus: gpui::FocusHandle,
     pub(crate) is_diff_focused: bool,
+    /// The hook git runs for the commit.
+    pub(crate) hook: crate::hooks::HookLine,
     pub(crate) diff_drag: Option<crate::diff_select::DiffDrag>,
     pub(crate) diff_find: std::cell::RefCell<crate::diff_find::DiffFind>,
     pub(crate) find_field: gpui::Entity<crate::text_field::TextField>,
@@ -191,7 +193,7 @@ impl MainWindow {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
+        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() {
         } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
         } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
             self.diff_pane_mut(place).selection = None;
@@ -332,6 +334,7 @@ impl MainWindow {
             preview_diff: Default::default(),
             diff_focus: cx.focus_handle(),
             is_diff_focused: false,
+            hook: Default::default(),
             diff_drag: None,
             diff_find: Default::default(),
             find_field,
@@ -459,6 +462,7 @@ impl Render for MainWindow {
         self.measure_code(window);
         self.update_all_work(cx);
         self.read_diffs(cx);
+        self.settle_hook_line();
         self.shown_diff.set(None);
         self.is_diff_focused = self.diff_focus.is_focused(window) && window.is_window_active();
         let t = self.theme;
@@ -561,6 +565,7 @@ impl Render for MainWindow {
             .children(palette)
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
+            .children(self.hook_output(window, cx))
             .children(ai_conflicts)
             .children(sheet)
             .children(alert)

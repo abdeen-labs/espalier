@@ -184,7 +184,7 @@ impl GitRuntime {
     ) -> Result<GitOutput, GitError> {
         use std::io::Read;
         let mut command = self.command(args, cwd, options)?;
-        let credentials = self.begin_credentials(&mut command, cwd, options);
+        let credentials = self.begin_credentials(&mut command, args, cwd, options);
         let started = std::time::Instant::now();
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
@@ -238,7 +238,7 @@ impl GitRuntime {
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
         let mut command = self.command(args, cwd, options)?;
-        let credentials = self.begin_credentials(&mut command, cwd, options);
+        let credentials = self.begin_credentials(&mut command, args, cwd, options);
         let started = std::time::Instant::now();
         command
             .stdin(if options.stdin.is_some() { Stdio::piped() } else { Stdio::null() })

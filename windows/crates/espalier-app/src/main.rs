@@ -36,6 +36,7 @@ mod formatting;
 mod github;
 mod graph_view;
 mod home;
+mod hooks;
 mod icons;
 mod instance;
 mod integration;
