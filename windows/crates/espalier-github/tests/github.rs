@@ -35,6 +35,7 @@ fn account(login: &str, endpoint: &str, token: &str) -> Account {
         endpoint: endpoint.into(),
         token: token.into(),
         emails: vec![],
+        shows_email: false,
         avatar_url: String::new(),
         id: 1,
         name: String::new(),
@@ -385,6 +386,26 @@ fn creates_a_repository_for_the_account_or_an_organization() {
     assert!(create(422, taken, Some("team")).0.unwrap_err().starts_with("Couldn't create the repository in team. "));
     // Something was made: saying it failed would invite another try.
     assert!(create(201, "nonsense", None).0.unwrap_err().contains("may have been created"));
+}
+
+#[test]
+fn a_hidden_email_is_never_the_one_to_commit_with() {
+    let user = r#"{"login":"octo","id":7,"name":"Octo"}"#;
+    let preferred = |emails: &str| {
+        let mock = Mock::answering(&[(200, user), (200, emails)]);
+        preferred_email(&Api { endpoint: DOT_COM_API, token: "t", transport: &mock }.account(&[]).ok().unwrap())
+    };
+    let hidden = "7+octo@users.noreply.github.com";
+    assert_eq!(preferred(r#"[{"email":"b@x.com"},{"email":"a@x.com","primary":true,"verified":true,"visibility":"public"}]"#), "a@x.com");
+    assert_eq!(preferred(r#"[{"email":"a@x.com","primary":true,"verified":true,"visibility":"private"}]"#), hidden);
+    assert_eq!(preferred(r#"[{"email":"a@x.com","primary":true,"visibility":"private"},{"email":"octo@users.noreply.github.com"}]"#), "octo@users.noreply.github.com");
+    // The main one isn't verified, and another's visibility isn't known.
+    assert_eq!(preferred(r#"[{"email":"a@x.com","primary":true,"verified":false},{"email":"b@x.com","verified":true}]"#), hidden);
+    // Emails that can't be read, or an account saved before this was kept.
+    assert_eq!(preferred("nonsense"), hidden);
+    let mut saved = account("octo", DOT_COM_API, "t");
+    saved.emails = vec!["a@x.com".into()];
+    assert_eq!(preferred_email(&saved), "1+octo@users.noreply.github.com");
 }
 
 #[test]

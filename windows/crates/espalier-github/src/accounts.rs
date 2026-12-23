@@ -19,6 +19,9 @@ pub struct Account {
     pub token: String,
     #[serde(default)]
     pub emails: Vec<String>,
+    /// The first email, the main one, shows on the account's profile.
+    #[serde(default)]
+    pub shows_email: bool,
     #[serde(default)]
     pub avatar_url: String,
     pub id: i64,

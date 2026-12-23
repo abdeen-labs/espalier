@@ -33,4 +33,4 @@ pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, Tr
 pub use notifications::{Notification, PullRequestEvent, Verdict, Watcher};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
 pub use remotes::encode_component;
-pub use users::{is_email_of, matching_people, private_email, Person};
+pub use users::{is_email_of, matching_people, preferred_email, private_email, Person};

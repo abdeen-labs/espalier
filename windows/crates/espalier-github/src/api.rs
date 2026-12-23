@@ -138,18 +138,24 @@ impl Api<'_> {
             primary: bool,
             #[serde(default)]
             verified: Option<bool>,
+            /// Older Enterprise servers have none, and hide no email.
+            visibility: Option<String>,
         }
         let user: User = self.get("user", None)?;
         let emails = self.get::<Vec<Email>>("user/emails", None).map(|mut emails| {
             emails.sort_by_key(|e| !e.primary);
-            emails.into_iter().filter(|e| e.verified != Some(false)).map(|e| e.email).collect()
+            let shows = emails.first().is_some_and(|e| e.primary && e.verified != Some(false) && e.visibility.as_deref().is_none_or(|v| v == "public"));
+            let emails: Vec<String> = emails.into_iter().filter(|e| e.verified != Some(false)).map(|e| e.email).collect();
+            (emails, shows)
         });
+        let (emails, shows_email) = emails.unwrap_or_else(|_| (previous_emails.to_vec(), false));
         Ok(Account {
             name: user.name.filter(|n| !n.is_empty()).unwrap_or_else(|| user.login.clone()),
             login: user.login,
             endpoint: self.endpoint.into(),
             token: self.token.into(),
-            emails: emails.unwrap_or_else(|_| previous_emails.to_vec()),
+            emails,
+            shows_email,
             avatar_url: user.avatar_url,
             id: user.id,
             client_id: None,

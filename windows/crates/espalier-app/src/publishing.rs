@@ -325,6 +325,7 @@ mod tests {
             endpoint: "https://api.github.com".into(),
             token: "tok".into(),
             emails: vec![],
+            shows_email: false,
             avatar_url: String::new(),
             id: 1,
             name: String::new(),

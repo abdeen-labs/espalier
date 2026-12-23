@@ -83,6 +83,12 @@ pub struct Preferences {
     pub warns_of_long_summaries: bool,
     /// Shows what happens on the open repository's pull requests.
     pub notifies: bool,
+    /// Commits take each repository's account's name and email, not git's.
+    pub commits_as_accounts: bool,
+    /// The accounts' names and emails, kept after they sign out.
+    pub identities: Vec<crate::commit_identities::AccountIdentity>,
+    /// Other git apps use them too.
+    pub shares_identities: bool,
     /// Off hides every AI feature and sends nothing.
     pub ai_enabled: bool,
     pub always_uses_ai_for_conflicts: bool,
@@ -118,6 +124,9 @@ impl Default for Preferences {
             changes_strategy: ChangesStrategy::Ask,
             warns_of_long_summaries: false,
             notifies: true,
+            commits_as_accounts: false,
+            identities: Vec::new(),
+            shares_identities: false,
             ai_enabled: true,
             always_uses_ai_for_conflicts: false,
             editor: None,

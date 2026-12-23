@@ -9,7 +9,8 @@ pub mod changes;
 mod config;
 pub mod diffs;
 pub mod discard;
-pub mod log;
+pub mod identities;
+mod log;
 pub mod merging;
 mod names;
 mod pull_requests;
@@ -19,6 +20,7 @@ pub mod repository_settings;
 mod rewriting;
 pub mod runner;
 mod pull_request_form;
+mod shared_identities;
 mod stashing;
 mod work;
 pub mod status;
@@ -26,6 +28,10 @@ pub mod sync;
 pub mod working;
 mod worktrees;
 
+pub use identities::IdentitySource;
+pub use shared_identities::{
+    common_git_directory, remove_shared_identities, update_shared_include, write_shared_identities, SharedIdentity, ROUTING_FILE,
+};
 pub use pull_request_form::{branches_on_remote, pull_request_seed, PullRequestSeed};
 pub use all_work::{all_work, AllWork, AllWorkComparison, AllWorkFile};
 pub use assisted::{AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, AssistedUnit, PlannedCommit, ValidPlan};

@@ -27,7 +27,7 @@ const HEADER_HEIGHT: f32 = 52.;
 const ROW_HEIGHT: f32 = 45.;
 const ROW_PADDING: f32 = 9.;
 const ROW_SPACING: f32 = 16.;
-const CONTROL_WIDTH: f32 = 200.;
+pub(crate) const CONTROL_WIDTH: f32 = 200.;
 const TAB_SIZES: [usize; 9] = [1, 2, 3, 4, 5, 6, 8, 10, 12];
 const SWATCH: f32 = 20.;
 
@@ -120,13 +120,17 @@ struct GitValues {
 }
 
 pub struct SettingsWindow {
-    main: Entity<MainWindow>,
+    pub(crate) main: Entity<MainWindow>,
     pane: Pane,
     popup: Option<PopUp>,
     git: GitValues,
     name: Entity<TextField>,
     email: Entity<TextField>,
     branch: Entity<TextField>,
+    /// Each account's name and email fields, by its key.
+    pub(crate) identities: std::collections::BTreeMap<String, [Entity<TextField>; 2]>,
+    /// The email fields where Other was chosen, whatever is typed.
+    pub(crate) other_emails: std::collections::HashSet<gpui::EntityId>,
     /// Why the last account couldn't be signed out.
     account_problem: Option<String>,
 }
@@ -177,33 +181,20 @@ impl SettingsWindow {
         let look = FieldLook::body(&main.read(cx).theme);
         cx.observe(&main, |this, main, cx| {
             let look = FieldLook::body(&main.read(cx).theme);
-            for field in [&this.name, &this.email, &this.branch] {
+            for field in [&this.name, &this.email, &this.branch].into_iter().chain(this.identities.values().flatten()) {
                 field.update(cx, |f, cx| f.set_look(look.clone(), cx));
             }
             cx.notify();
         })
         .detach();
-        let fields = ["Your Name", "name@example.com", "Branch name"].map(|placeholder| {
-            let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
-            // Written on Enter, and on leaving the field.
-            cx.subscribe(&field, |this: &mut Self, field, event: &FieldEvent, cx| match event {
-                FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
-                FieldEvent::Next | FieldEvent::Submit => this.commit_field(&field, cx),
-                FieldEvent::Changed => cx.notify(),
-            })
-            .detach();
-            let handle = field.read(cx).focus_handle(cx);
-            let left = field.clone();
-            cx.on_blur(&handle, window, move |this, _, cx| this.commit_field(&left, cx)).detach();
-            field
-        });
+        let fields = ["Your Name", "name@example.com", "Branch name"].map(|placeholder| Self::new_field(placeholder, &look, window, cx));
         let [name, email, branch] = fields;
         // Closing the window leaves its field too.
         window.on_window_should_close(cx, {
             let this = cx.entity();
             move |_, cx| {
                 this.update(cx, |this, cx| {
-                    for field in [this.name.clone(), this.email.clone(), this.branch.clone()] {
+                    for field in [this.name.clone(), this.email.clone(), this.branch.clone()].into_iter().chain(this.identities.values().flatten().cloned().collect::<Vec<_>>()) {
                         this.commit_field(&field, cx);
                     }
                 });
@@ -218,21 +209,38 @@ impl SettingsWindow {
             name,
             email,
             branch,
+            identities: Default::default(),
+            other_emails: Default::default(),
             account_problem: None,
         };
         this.load_git(cx);
         this
     }
 
+    /// A field that's written on Enter, and on leaving it.
+    pub(crate) fn new_field(placeholder: &'static str, look: &FieldLook, window: &mut Window, cx: &mut Context<Self>) -> Entity<TextField> {
+        let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
+        cx.subscribe(&field, |this: &mut Self, field, event: &FieldEvent, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
+            FieldEvent::Next | FieldEvent::Submit => this.commit_field(&field, cx),
+            FieldEvent::Changed => cx.notify(),
+        })
+        .detach();
+        let handle = field.read(cx).focus_handle(cx);
+        let left = field.clone();
+        cx.on_blur(&handle, window, move |this, _, cx| this.commit_field(&left, cx)).detach();
+        field
+    }
+
     fn theme(&self, cx: &App) -> Theme {
         self.main.read(cx).theme
     }
 
-    fn preferences(&self, cx: &App) -> Preferences {
+    pub(crate) fn preferences(&self, cx: &App) -> Preferences {
         self.main.read(cx).store.preferences.clone()
     }
 
-    fn change(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+    pub(crate) fn change(&mut self, change: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
         self.main.update(cx, |main, cx| main.change_preferences(change, cx));
     }
 
@@ -259,7 +267,11 @@ impl SettingsWindow {
 
     /// Writes a field's value when it's valid and differs from git's. An
     /// empty name or email goes back to git's.
-    fn commit_field(&mut self, field: &Entity<TextField>, cx: &mut Context<Self>) {
+    pub(crate) fn commit_field(&mut self, field: &Entity<TextField>, cx: &mut Context<Self>) {
+        let identity = self.identities.iter().find_map(|(key, fields)| fields.iter().position(|f| f == field).map(|ix| (key.clone(), ix == 1)));
+        if let Some((key, is_email)) = identity {
+            return self.commit_identity_field(&key, is_email, field, cx);
+        }
         let Ok(settings) = self.git.loaded.clone() else { return };
         let typed = field.read(cx).text().to_string();
         if *field == self.name {
@@ -375,7 +387,7 @@ impl SettingsWindow {
         page
     }
 
-    fn section(&self, t: &Theme, title: Option<&str>, rows: Vec<Div>) -> Div {
+    pub(crate) fn section(&self, t: &Theme, title: Option<&str>, rows: Vec<Div>) -> Div {
         let d = &t.definition;
         let is_cards = !d.is_frost();
         let mut list = div().flex().flex_col();
@@ -398,12 +410,12 @@ impl SettingsWindow {
         div().flex().flex_col().children(label).child(list)
     }
 
-    fn row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement) -> Div {
+    pub(crate) fn row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement) -> Div {
         self.tall_row(t, title, description, control, None)
     }
 
     /// A row with something under its control and text.
-    fn tall_row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement, footer: Option<AnyElement>) -> Div {
+    pub(crate) fn tall_row(&self, t: &Theme, title: &str, description: Option<&str>, control: impl IntoElement, footer: Option<AnyElement>) -> Div {
         let d = &t.definition;
         let text = div()
             .flex_1()
@@ -421,7 +433,7 @@ impl SettingsWindow {
             .children(footer)
     }
 
-    fn toggle_row(
+    pub(crate) fn toggle_row(
         &self,
         t: &Theme,
         title: &'static str,
@@ -454,7 +466,7 @@ impl SettingsWindow {
         self.row(t, title, description, switch)
     }
 
-    fn segments<T: Copy + PartialEq + 'static>(
+    pub(crate) fn segments<T: Copy + PartialEq + 'static>(
         &self,
         t: &Theme,
         id: &'static str,
@@ -489,7 +501,7 @@ impl SettingsWindow {
 
     /// A pop-up's capsule: the choice, and the list it opens on a click.
     #[allow(clippy::too_many_arguments)]
-    fn pop_up(&self, t: &Theme, id: &'static str, width: f32, titles: Vec<String>, chosen: Option<usize>, choose: Choose, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn pop_up(&self, t: &Theme, id: impl Into<gpui::ElementId>, width: f32, titles: Vec<String>, chosen: Option<usize>, choose: Choose, cx: &mut Context<Self>) -> Stateful<Div> {
         self.sectioned_pop_up(t, id, width, titles, Vec::new(), chosen, choose, cx)
     }
 
@@ -497,7 +509,7 @@ impl SettingsWindow {
     fn sectioned_pop_up(
         &self,
         t: &Theme,
-        id: &'static str,
+        id: impl Into<gpui::ElementId>,
         width: f32,
         titles: Vec<String>,
         headings: Vec<(usize, String)>,
@@ -533,14 +545,17 @@ impl SettingsWindow {
         let d = &t.definition;
         let height = ((popup.titles.len() + popup.headings.len()) as f32 * 26. + 12.).min(HEIGHT - 16.);
         let viewport = window.viewport_size();
-        let left = popup.position.x.min(viewport.width - px(popup.width + 24.)).max(px(8.));
+        // Wider than its capsule when a choice needs it.
+        let longest = popup.titles.iter().map(|title| title.chars().count()).max().unwrap_or(0) as f32;
+        let width = popup.width.max(longest * 7.2 + 48.).min(HEIGHT - 48.);
+        let left = popup.position.x.min(viewport.width - px(width + 24.)).max(px(8.));
         let top = popup.position.y.min(viewport.height - px(height + 8.)).max(px(8.));
         let mut list = div()
             .id("popup-list")
             .absolute()
             .left(left)
             .top(top)
-            .w(px(popup.width))
+            .w(px(width))
             .max_h(px(height))
             .overflow_y_scroll()
             .p(px(5.))
@@ -584,7 +599,7 @@ impl SettingsWindow {
         Some(deferred(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close).child(list)).into_any_element())
     }
 
-    fn field(&self, t: &Theme, field: &Entity<TextField>, window: &Window, cx: &App) -> Div {
+    pub(crate) fn field(&self, t: &Theme, field: &Entity<TextField>, window: &Window, cx: &App) -> Div {
         let d = &t.definition;
         let is_focused = field.read(cx).focus_handle(cx).is_focused(window);
         div()
@@ -607,7 +622,7 @@ impl SettingsWindow {
             .child(div().flex_1().min_w_0().child(field.clone()))
     }
 
-    fn message(&self, t: &Theme, is_error: bool, text: String) -> AnyElement {
+    pub(crate) fn message(&self, t: &Theme, is_error: bool, text: String) -> AnyElement {
         let d = &t.definition;
         let (glyph, color) = if is_error { (Icon::StatusInvalid, d.destructive[1]) } else { (Icon::StatusWarning, d.modified) };
         div()
@@ -618,7 +633,7 @@ impl SettingsWindow {
             .into_any_element()
     }
 
-    fn button(&self, t: &Theme, id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
+    pub(crate) fn button(&self, t: &Theme, id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
         let d = &t.definition;
         sans(div(), t, 12., d.quiet_button_weight)
             .id(id)
@@ -658,14 +673,12 @@ impl SettingsWindow {
             }
             Ok(_) => {
                 let invalid = !is_valid_author_name(self.name.read(cx).text());
-                let problem = invalid.then(|| self.message(t, true, "The name is made only of characters Git doesn't allow.".into()));
-                vec![
-                    self.tall_row(t, "Name", None, self.field(t, &self.name, window, cx), problem),
-                    self.row(t, "Email", Some("Used for your commits."), self.field(t, &self.email, window, cx)),
-                ]
+                let problem = invalid.then_some("The name is made only of characters Git doesn't allow.");
+                let accounts = self.main.read(cx).github.accounts.accounts().to_vec();
+                self.author_rows(t, [&self.name, &self.email], problem, &accounts, true, window, cx)
             }
         };
-        sections.push(self.section(t, Some("Author"), author));
+        sections.push(self.section(t, Some("Author"), self.identity_rows(t, author, window, cx)));
 
         let choices = [("main", BranchChoice::Main), ("master", BranchChoice::Master), ("Other…", BranchChoice::Other)];
         let segments = self.segments(
@@ -703,7 +716,7 @@ impl SettingsWindow {
         sections
     }
 
-    fn message_row(&self, t: &Theme, is_error: bool, message: String, button: Option<Stateful<Div>>) -> Div {
+    pub(crate) fn message_row(&self, t: &Theme, is_error: bool, message: String, button: Option<Stateful<Div>>) -> Div {
         div()
             .min_h(px(ROW_HEIGHT))
             .py(px(ROW_PADDING))
@@ -1498,15 +1511,17 @@ impl SettingsWindow {
     fn prompts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let p = self.preferences(cx);
         type Flag = fn(&mut Confirmations) -> &mut bool;
-        let rows: [(&'static str, Flag); 9] = [
+        let rows: [(&'static str, Flag); 11] = [
             ("Removing repositories", |c| &mut c.remove_repository),
             ("Discarding changes", |c| &mut c.discard),
+            ("Discarding changes permanently", |c| &mut c.discard_permanently),
             ("Discarding a stash", |c| &mut c.discard_stash),
             ("Checking out a commit", |c| &mut c.checkout_commit),
             ("Force pushing", |c| &mut c.force_push),
             ("Undoing a commit", |c| &mut c.undo_commit),
             ("Replacing a message with a generated one", |c| &mut c.override_message),
             ("Removing worktrees", |c| &mut c.remove_worktree),
+            ("Committing changes hidden by a filter", |c| &mut c.commit_filtered),
             ("Quitting with an unfinished commit message", |c| &mut c.quit_with_message),
         ];
         let mut confirm = p.confirm;
@@ -1612,6 +1627,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme(cx);
         let d = t.definition;
+        self.follow_identity_fields(window, cx);
         let sections = match self.pane {
             Pane::Accounts => self.accounts_pane(&t, cx),
             Pane::Git => self.git_pane(&t, window, cx),

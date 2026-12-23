@@ -602,6 +602,7 @@ mod tests {
             endpoint: endpoint.into(),
             token: "t".into(),
             emails: Vec::new(),
+            shows_email: false,
             avatar_url: String::new(),
             id: 1,
             name: String::new(),

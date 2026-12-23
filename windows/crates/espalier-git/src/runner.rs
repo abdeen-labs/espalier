@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::identities::{CommitIdentities, IdentitySource};
 use crate::GitError;
 
 /// Overrides the bundled git's folder, as `ESPALIER_GIT_DIR` does on the Mac.
@@ -16,12 +17,19 @@ pub const OVERRIDE_VARIABLE: &str = "ESPALIER_GIT_DIR";
 #[derive(Clone, Debug)]
 pub struct GitRuntime {
     git_dir: PathBuf,
+    identities: CommitIdentities,
 }
 
 impl GitRuntime {
     /// A runtime for the dugite-native folder at `git_dir`.
     pub fn new(git_dir: impl Into<PathBuf>) -> Self {
-        Self { git_dir: git_dir.into() }
+        Self { git_dir: git_dir.into(), identities: CommitIdentities::default() }
+    }
+
+    /// The repositories whose commits get an identity of their own, for
+    /// this runtime and every copy of it.
+    pub fn set_commit_identities(&self, identities: Vec<(PathBuf, IdentitySource)>) {
+        self.identities.set(identities);
     }
 
     /// Finds the bundled git: `ESPALIER_GIT_DIR` when set, then `git`
@@ -132,8 +140,9 @@ impl GitOutput {
 }
 
 impl GitRuntime {
-    /// Git with its environment, ready to start.
-    pub(crate) fn command(&self, args: &[&str], cwd: &Path, options: &ExecOptions) -> Command {
+    /// Git with its environment, ready to start. Fails when it would record
+    /// an author the repository doesn't have.
+    pub(crate) fn command(&self, args: &[&str], cwd: &Path, options: &ExecOptions) -> Result<Command, GitError> {
         let mut command = Command::new(self.git_executable());
         command.args(args).current_dir(cwd);
         for (key, value) in self.environment(&options.env) {
@@ -142,6 +151,7 @@ impl GitRuntime {
                 None => command.env_remove(key),
             };
         }
+        command.envs(self.identities.environment(args, cwd, options)?);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -149,7 +159,7 @@ impl GitRuntime {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        command
+        Ok(command)
     }
 
     /// Runs git like `git`, handing each line of its standard error to
@@ -164,7 +174,7 @@ impl GitRuntime {
         on_line: &mut dyn FnMut(&str),
     ) -> Result<GitOutput, GitError> {
         use std::io::Read;
-        let mut command = self.command(args, cwd, options);
+        let mut command = self.command(args, cwd, options)?;
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
@@ -212,7 +222,7 @@ impl GitRuntime {
     /// Runs git with `args` in `cwd`, failing when its exit code isn't one
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
-        let mut command = self.command(args, cwd, options);
+        let mut command = self.command(args, cwd, options)?;
         command
             .stdin(if options.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())

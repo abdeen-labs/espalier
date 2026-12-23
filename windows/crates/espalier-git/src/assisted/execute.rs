@@ -93,7 +93,7 @@ impl Origin {
             None => format!("delete {reference}\0{from}\0"),
         };
         let args = ["update-ref", "-m", reason, "--stdin", "-z"];
-        let mut child = self.rt.command(&args, &self.root, &self.options).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut child = self.rt.command(&args, &self.root, &self.options)?.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
         let (Some(mut stdin), Some(stdout), Some(mut stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
             return failed("Espalier couldn't run Git.");
         };

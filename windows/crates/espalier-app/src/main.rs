@@ -18,6 +18,7 @@ mod co_authors;
 mod detail;
 mod command_palette;
 mod commands;
+mod commit_identities;
 mod commits;
 mod conflicts;
 mod custom_tools;

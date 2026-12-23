@@ -59,6 +59,9 @@ pub struct Store {
     pub sidebar_hidden: bool,
     #[serde(default)]
     pub preferences: crate::preferences::Preferences,
+    /// What was written for other git apps to use the accounts' identities.
+    #[serde(default)]
+    pub shared_identities: Option<crate::commit_identities::Shared>,
     /// How diffs show.
     #[serde(default)]
     pub diff: crate::diff_view::DiffPreferences,

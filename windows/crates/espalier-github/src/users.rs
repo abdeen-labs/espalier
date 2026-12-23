@@ -28,7 +28,17 @@ fn private_email_host(endpoint: &str) -> String {
     format!("users.noreply.{}", host.split(['/', ':']).next().unwrap_or_default())
 }
 
-/// The account's private email.
+/// The email an account commits with unless it's told another: its main
+/// one when its profile shows it, else the private one.
+pub fn preferred_email(account: &crate::Account) -> String {
+    if let Some(shown) = account.emails.first().filter(|_| account.shows_email) {
+        return shown.clone();
+    }
+    let host = format!("@{}", private_email_host(&account.endpoint));
+    account.emails.iter().find(|e| e.to_lowercase().ends_with(&host)).cloned().unwrap_or_else(|| private_email(account))
+}
+
+/// The address GitHub gives an account to hide its own.
 pub fn private_email(account: &crate::Account) -> String {
     format!("{}+{}@{}", account.id, account.login, private_email_host(&account.endpoint))
 }

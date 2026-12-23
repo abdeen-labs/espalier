@@ -95,6 +95,7 @@ pub struct MainWindow {
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
     pub(crate) notifying: crate::notifying::Notifying,
+    pub(crate) identities: crate::commit_identities::Identities,
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
@@ -280,6 +281,7 @@ impl MainWindow {
             sheet_behind: None,
             preview_diff: Default::default(),
             notifying,
+            identities: Default::default(),
             pending_message: None,
             store,
             work: crate::work::WorkState::load(),
@@ -382,6 +384,7 @@ impl Render for MainWindow {
         self.follow_place(cx);
         self.follow_github(cx);
         self.follow_notifications(cx);
+        self.follow_identities(cx);
         self.window_width = window.viewport_size().width.into();
         self.window_height = window.viewport_size().height.into();
         if let Place::PullRequest(number) = self.place {

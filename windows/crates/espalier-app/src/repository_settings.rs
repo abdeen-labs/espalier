@@ -627,8 +627,9 @@ impl MainWindow {
             },
         };
         let purpose = if link.is_some() { "The account for GitHub's API." } else { "The account to publish with." };
+        let author = if self.store.preferences.commits_as_accounts { "Your commits here use its name and email." } else { "Your commits' author doesn't change." };
         form.child(self.form_row("Account", self.sheet_pop_up("repository-account", title, entries, cx)))
-            .child(self.message_under(Icon::Info, d.text2, &format!("{purpose} Your commits' author doesn't change.")))
+            .child(self.message_under(Icon::Info, d.text2, &format!("{purpose} {author}")))
     }
 
     fn ignored_files_pane(&self, sheet: &RepositorySettingsSheet, _: &mut Context<Self>) -> Div {
@@ -701,7 +702,12 @@ impl MainWindow {
             .child(self.radio_row("config-global", "Use my global Git config", !sheet.is_local, cx.listener(choose(false))))
             .child(div().h(px(1.)).bg(t.col(d.line)))
             .child(self.radio_row("config-local", "Use a local Git config", sheet.is_local, cx.listener(choose(true))));
-        let mut form = div().flex().flex_col().gap(px(8.)).child(self.form_row("For this repository", choices));
+        let mut form = div().flex().flex_col().gap(px(8.));
+        if let Some(login) = self.commits_as() {
+            let note = format!("This repository commits with @{login}'s name and email, not the ones here. Change that in Settings \u{25B8} Git.");
+            form = form.child(self.message_under(Icon::Info, d.text2, &note));
+        }
+        form = form.child(self.form_row("For this repository", choices));
         if !sheet.is_local {
             let (name, email) = sheet.author.as_ref().map(|a| (a.global_name.clone(), a.global_email.clone())).unwrap_or_default();
             let shown = |text: String, prompt: &'static str| {
