@@ -99,4 +99,8 @@ pub enum GitError {
     Failed { name: String, exit_code: i32, stderr: String },
     #[error("{0}")]
     Parse(String),
+    /// The Recycle Bin refused a discarded file: `files` still have their
+    /// changes.
+    #[error("couldn't move the discarded changes to the Recycle Bin: {why}")]
+    NotRecycled { files: Vec<WorkingDirectoryFile>, why: String },
 }

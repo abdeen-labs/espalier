@@ -213,7 +213,7 @@ fn discarding_a_submodule_checks_its_commit_out_again() {
     let part: Vec<_> = files.into_iter().filter(|f| f.path == "parts [1]").collect();
     assert_eq!(part.len(), 1);
     let bin = Bin::default();
-    discard_changes(&home.rt, &whole, &part, Some(&bin), &home.opts).unwrap();
+    discard_changes(&home.rt, &whole, &part, Some(&bin), false, &home.opts).unwrap();
     assert_eq!(home.git(&inside, &["rev-parse", "HEAD"]).trim(), second);
     assert_eq!(fs::read_to_string(whole.join("w.txt")).unwrap(), "mine");
     assert!(bin.taken.borrow().is_empty());

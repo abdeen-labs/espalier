@@ -5,7 +5,7 @@
 use crate::changes::CommitGate;
 use std::rc::Rc;
 
-use espalier_git::{discard_changes, discard_lines, undo_commit, ExecOptions, FileDiff, LineSelection, Trash, WorkingDirectoryFile};
+use espalier_git::{discard_changes, discard_lines, undo_commit, ExecOptions, FileDiff, GitError, LineSelection, Trash, WorkingDirectoryFile};
 use gpui::{div, prelude::*, px, Context, Window};
 
 use crate::icons::{icon, Icon};
@@ -22,6 +22,8 @@ const MAX_ITEMS_TO_LIST: usize = 10;
 /// What a confirmation runs when it's accepted.
 pub enum Confirmed {
     DiscardFiles(Vec<WorkingDirectoryFile>),
+    /// Discards what the Recycle Bin refused.
+    DiscardPermanently(Vec<WorkingDirectoryFile>),
     DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
     UndoCommit { sha: String },
     Rebase { onto: String, name: String },
@@ -157,6 +159,44 @@ impl MainWindow {
         self.ask(crate::branches::Question { title: "Undo Commit?".into(), message, button: "Undo Anyway".into(), action: Confirmed::UndoCommit { sha } }, cx);
     }
 
+    /// Discards files' changes, through the Recycle Bin unless they go for
+    /// good. Asks about what it refuses, or deletes it where the settings
+    /// say it needn't ask.
+    fn discard_files(&mut self, files: Vec<WorkingDirectoryFile>, recycles: bool, cx: &mut Context<Self>) {
+        let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+        let deletes_refused = !self.store.preferences.confirm.discard_permanently;
+        self.run(
+            "Discarding changes".into(),
+            cx,
+            move |rt, path, opts| {
+                let bin = recycle_bin().filter(|_| recycles);
+                discard_changes(rt, path, &files, bin.as_deref().map(|b| b as &dyn Trash), deletes_refused, opts)
+            },
+            move |this, result| {
+                let waiting = match result {
+                    Ok(()) => Vec::new(),
+                    Err(GitError::NotRecycled { files, why }) => {
+                        log::warn!("The Recycle Bin refused a discarded file: {why}");
+                        files
+                    }
+                    Err(error) => return this.notice = Some(Notice { message: error.to_string(), is_error: true }),
+                };
+                for p in paths.iter().filter(|p| !waiting.iter().any(|f| f.path == **p)) {
+                    this.changes.inclusion.remove(p);
+                }
+                if !waiting.is_empty() {
+                    this.waiting_sheets.push(crate::branches::Sheet::Confirm {
+                        title: "Discard Changes Permanently?".into(),
+                        message: "Couldn't move the discarded changes to the Recycle Bin. This can happen on a drive without a Recycle Bin, or when Espalier isn't allowed to move the files.\n\nIf you discard them permanently, you can't get them back from the Recycle Bin.".into(),
+                        button: "Permanently Discard Changes".into(),
+                        action: Confirmed::DiscardPermanently(waiting),
+                        alternative: None,
+                    });
+                }
+            },
+        );
+    }
+
     pub(crate) fn run_confirmed(&mut self, action: Confirmed, cx: &mut Context<Self>) {
         match action {
             Confirmed::SignIn(account) => self.open_sign_in(crate::sign_in::is_enterprise(&account), Some(&account), cx),
@@ -167,25 +207,8 @@ impl MainWindow {
             Confirmed::PushThenCreatePullRequest => self.push_then_create(cx),
             Confirmed::CreatePullRequest => self.open_new_pull_request(cx),
             Confirmed::RerunChecks { number, failed_only, only } => self.rerun_checks(number, failed_only, only, cx),
-            Confirmed::DiscardFiles(files) => {
-                let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
-                self.run(
-                    "Discarding changes".into(),
-                    cx,
-                    move |rt, path, opts| {
-                        let bin = recycle_bin();
-                        discard_changes(rt, path, &files, bin.as_deref().map(|b| b as &dyn Trash), opts)
-                    },
-                    move |this, result| match result {
-                        Ok(()) => {
-                            for p in &paths {
-                                this.changes.inclusion.remove(p);
-                            }
-                        }
-                        Err(error) => this.notice = Some(Notice { message: error.to_string(), is_error: true }),
-                    },
-                );
-            }
+            Confirmed::DiscardFiles(files) => self.discard_files(files, true, cx),
+            Confirmed::DiscardPermanently(files) => self.discard_files(files, false, cx),
             Confirmed::DiscardLines { file, diff, selection } => {
                 let diff = (*diff).clone();
                 let name = file.path.clone();

@@ -16,7 +16,7 @@ pub struct Person {
 }
 
 /// The most people a completion offers.
-const MAXIMUM_MATCHES: usize = 25;
+pub(crate) const MAXIMUM_MATCHES: usize = 25;
 
 /// Where the server's private emails are.
 fn private_email_host(endpoint: &str) -> String {

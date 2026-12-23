@@ -95,6 +95,8 @@ pub struct MainWindow {
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     /// Shown one by one once no other is.
     pub(crate) waiting_sheets: Vec<crate::branches::Sheet>,
+    /// "Do not show this message again" is on in the question that's open.
+    pub(crate) suppresses_question: bool,
     /// A repository just cloned, asked about when it proves to be a fork.
     pub(crate) asks_fork_use: Option<PathBuf>,
     /// Preview Pull Request's diff.
@@ -338,6 +340,7 @@ impl MainWindow {
             prompts: Default::default(),
             sheet_behind: None,
             waiting_sheets: Vec::new(),
+            suppresses_question: false,
             asks_fork_use: None,
             preview_diff: Default::default(),
             diff_focus: cx.focus_handle(),
@@ -457,6 +460,7 @@ impl Render for MainWindow {
         self.follow_github(cx);
         self.follow_protection(cx);
         self.follow_branch_name(cx);
+        self.follow_completions(window, cx);
         self.changes.focused = if window.is_window_active() { self.changes.focused_field(window, cx) } else { None };
         self.follow_notifications(cx);
         self.follow_identities(cx);

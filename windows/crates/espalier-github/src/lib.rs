@@ -10,6 +10,7 @@ mod create_pull_request;
 mod create_repository;
 mod endpoints;
 mod http;
+mod issues;
 mod notifications;
 mod oauth;
 mod remotes;
@@ -31,6 +32,7 @@ pub use endpoints::{
     enterprise_api_url, html_url, is_dot_com, is_dot_com_address, is_ghe, is_github_host, validate_address, AddressError, DOT_COM_API,
 };
 pub use http::{ApiError, HttpTransport, Method, Request, Response, Transport, TransportError};
+pub use issues::{Issue, OpenIssues};
 pub use notifications::{Notification, PullRequestEvent, Verdict, Watcher};
 pub use oauth::{DeviceAuthorization, DeviceFlow, Endpoint, OAuthToken, Poll, Poller, SignInError};
 pub use remotes::encode_component;

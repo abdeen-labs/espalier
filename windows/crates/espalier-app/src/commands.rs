@@ -396,6 +396,10 @@ impl MainWindow {
         bindings.push(KeyBinding::new("escape", CloseFront, None));
         bindings.push(KeyBinding::new("enter", ConfirmFront, Some("Sheet")));
         cx.bind_keys(bindings);
+        // After the commands, so a field or a diff with focus has its keys
+        // first: of the bindings that apply, the last one wins.
+        crate::text_field::bind_keys(cx);
+        crate::diff_select::bind_keys(cx);
         let (this, handle) = (cx.entity().downgrade(), window.window_handle());
         // Escape closes what's in front in this window.
         let main = this.clone();

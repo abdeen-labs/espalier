@@ -187,6 +187,7 @@ impl MainWindow {
             return;
         }
         if !self.waiting_sheets.is_empty() {
+            self.suppresses_question = false;
             self.sheet = Some(self.waiting_sheets.remove(0));
             cx.notify();
             return;

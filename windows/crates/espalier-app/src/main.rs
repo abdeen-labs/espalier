@@ -16,6 +16,7 @@ mod branch_popover;
 mod branches;
 mod changes;
 mod co_authors;
+mod completions;
 mod detail;
 mod command_palette;
 mod commands;
@@ -128,8 +129,6 @@ fn main() {
     let runtime = GitRuntime::locate();
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
-        text_field::bind_keys(cx);
-        diff_select::bind_keys(cx);
         let is_test = is_test_run();
         let display_id = is_test.then(|| leftmost_display(cx)).flatten();
         let bounds = Bounds::centered(

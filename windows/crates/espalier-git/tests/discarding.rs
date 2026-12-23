@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
-    commit_files, CommitOptions, create_commit, discard_changes, discard_lines, get_status, get_working_directory_diff, undo_commit, DiffLineKind, ExecOptions, FileDiff,
+    commit_files, CommitOptions, create_commit, discard_changes, discard_lines, get_status, get_working_directory_diff, undo_commit, DiffLineKind, ExecOptions, FileDiff, GitError,
     FileToCommit, GitRuntime, LineSelection, Trash, WorkingDirectoryFile,
 };
 
@@ -164,7 +164,7 @@ fn discards_modified_new_deleted_and_renamed_files() {
     let trash = TestTrash::new();
     let files = repo.files();
     assert_eq!(files.len(), 4);
-    discard_changes(&repo.rt, repo.path(), &files, Some(&trash), &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &files, Some(&trash), false, &repo.opts).unwrap();
     assert!(repo.files().is_empty(), "nothing is left changed: {:?}", repo.files());
     assert_eq!(repo.read("a.txt"), b"one\n");
     assert_eq!(repo.read("b.txt"), b"two\n");
@@ -183,7 +183,7 @@ fn discards_only_the_files_given() {
     repo.commit_all("Start");
     repo.write("a.txt", b"one changed\n");
     repo.write("b.txt", b"two changed\n");
-    discard_changes(&repo.rt, repo.path(), &[repo.file("a.txt")], None, &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &[repo.file("a.txt")], None, false, &repo.opts).unwrap();
     assert_eq!(repo.read("a.txt"), b"one\n");
     assert_eq!(repo.read("b.txt"), b"two changed\n");
 }
@@ -196,7 +196,7 @@ fn discards_staged_changes_too() {
     repo.write("a.txt", b"staged\n");
     repo.git(&["add", "a.txt"]);
     repo.write("a.txt", b"staged and more\n");
-    discard_changes(&repo.rt, repo.path(), &[repo.file("a.txt")], None, &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &[repo.file("a.txt")], None, false, &repo.opts).unwrap();
     assert_eq!(repo.read("a.txt"), b"one\n");
     assert!(repo.files().is_empty());
 }
@@ -207,7 +207,7 @@ fn discards_on_an_unborn_branch() {
     repo.write("a.txt", b"one\n");
     repo.git(&["add", "a.txt"]);
     repo.write("b.txt", b"two\n");
-    discard_changes(&repo.rt, repo.path(), &repo.files(), None, &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &repo.files(), None, false, &repo.opts).unwrap();
     assert!(repo.files().is_empty());
     assert!(!repo.path().join("a.txt").exists());
 }
@@ -222,13 +222,13 @@ fn refuses_to_delete_what_stands_where_a_file_comes_back() {
     fs::remove_dir_all(repo.path().join("dir")).unwrap();
     repo.write("dir", b"someone's notes\n");
     let deleted = repo.file("dir/f.txt");
-    let result = discard_changes(&repo.rt, repo.path(), &[deleted], None, &repo.opts);
+    let result = discard_changes(&repo.rt, repo.path(), &[deleted], None, false, &repo.opts);
     assert!(result.is_err(), "without a Recycle Bin it stops");
     assert_eq!(repo.read("dir"), b"someone's notes\n", "and the file is untouched");
 
     // With one, the file goes there and the folder comes back.
     let trash = TestTrash::new();
-    discard_changes(&repo.rt, repo.path(), &[repo.file("dir/f.txt")], Some(&trash), &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &[repo.file("dir/f.txt")], Some(&trash), false, &repo.opts).unwrap();
     assert_eq!(repo.read("dir/f.txt"), b"tracked\n");
     assert_eq!(trash.taken.borrow().len(), 1);
 }
@@ -243,7 +243,7 @@ fn a_refused_file_stops_the_discard_and_restores_the_rest() {
     repo.write("b.txt", b"two changed\n");
     let trash = TestTrash { refuse: Some("b.txt"), ..TestTrash::new() };
     let files = vec![repo.file("a.txt"), repo.file("b.txt")];
-    assert!(discard_changes(&repo.rt, repo.path(), &files, Some(&trash), &repo.opts).is_err());
+    assert!(discard_changes(&repo.rt, repo.path(), &files, Some(&trash), false, &repo.opts).is_err());
     assert_eq!(repo.read("a.txt"), b"one\n", "the file done first is restored, not left missing");
     assert_eq!(repo.read("b.txt"), b"two changed\n", "the refused one keeps its changes");
 }
@@ -257,7 +257,7 @@ fn takes_file_names_literally() {
     repo.write("[ab].txt", b"one changed\n");
     repo.write("a.txt", b"other changed\n");
     repo.git(&["add", "-A"]);
-    discard_changes(&repo.rt, repo.path(), &[repo.file("[ab].txt")], None, &repo.opts).unwrap();
+    discard_changes(&repo.rt, repo.path(), &[repo.file("[ab].txt")], None, false, &repo.opts).unwrap();
     assert_eq!(repo.read("[ab].txt"), b"one\n");
     assert_eq!(repo.read("a.txt"), b"other changed\n", "a.txt isn't matched by [ab].txt");
 }
@@ -381,4 +381,63 @@ fn amends_with_more_files_and_a_new_message() {
     commit_files(&repo.rt, repo.path(), "Reworded", &[], &amending(), &repo.opts).unwrap();
     assert_eq!(repo.head_message(), "Reworded");
     assert_eq!(repo.git(&["show", "--name-only", "--format=", "HEAD"]).lines().count(), 2);
+}
+
+#[test]
+fn a_refused_file_waits_for_an_answer_with_what_its_place_is_needed_for() {
+    let repo = Repo::new();
+    fs::create_dir(repo.path().join("dir")).unwrap();
+    repo.write("dir/f.txt", b"tracked\n");
+    repo.write("a.txt", b"one\n");
+    repo.commit_all("Start");
+    // A new file stands where the deleted file's folder was.
+    fs::remove_dir_all(repo.path().join("dir")).unwrap();
+    repo.write("dir", b"new notes\n");
+    repo.write("a.txt", b"changed\n");
+    let files = vec![repo.file("dir/f.txt"), repo.file("a.txt"), repo.file("dir")];
+    let trash = TestTrash { refuse: Some("dir"), ..TestTrash::new() };
+    let error = discard_changes(&repo.rt, repo.path(), &files, Some(&trash), false, &repo.opts).unwrap_err();
+    let GitError::NotRecycled { files: waiting, .. } = error else { panic!("{error}") };
+    assert_eq!(waiting.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["dir/f.txt", "dir"]);
+    assert_eq!(repo.read("dir"), b"new notes\n", "nothing is lost before the answer");
+    assert_eq!(repo.read("a.txt"), b"one\n");
+
+    // Discarding the rest for good.
+    discard_changes(&repo.rt, repo.path(), &waiting, None, false, &repo.opts).unwrap();
+    assert_eq!(repo.read("dir/f.txt"), b"tracked\n");
+}
+
+#[test]
+fn refused_files_are_deleted_when_that_was_chosen_for_good() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"one\n");
+    repo.commit_all("Start");
+    repo.write("a.txt", b"changed\n");
+    repo.write("new.txt", b"new\n");
+    for refused in ["a.txt", "new.txt"] {
+        let trash = TestTrash { refuse: Some(refused), ..TestTrash::new() };
+        discard_changes(&repo.rt, repo.path(), &[repo.file(refused)], Some(&trash), true, &repo.opts).unwrap();
+    }
+    assert_eq!(repo.read("a.txt"), b"one\n");
+    assert!(!repo.path().join("new.txt").exists());
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "puts a file in this computer's Recycle Bin, and needs its administrative shares"]
+fn the_recycle_bin_takes_a_file_and_refuses_a_network_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("espalier-recycle-test.txt");
+    fs::write(&file, "test").unwrap();
+    espalier_git::RecycleBin.move_to_trash(&file).unwrap();
+    assert!(!file.exists());
+
+    // A network drive has no Recycle Bin.
+    fs::write(&file, "test").unwrap();
+    let path = file.to_str().unwrap();
+    let shared = PathBuf::from(format!(r"\\localhost\{}${}", &path[..1], &path[2..]));
+    assert!(shared.exists(), "the share can't be reached");
+    let error = espalier_git::RecycleBin.move_to_trash(&shared).unwrap_err();
+    println!("refused: {error}");
+    assert!(file.exists(), "a refused file isn't deleted");
 }

@@ -112,12 +112,14 @@ fn holds_only_discarded(path: &str, discarded: &HashSet<String>, root: &Path) ->
 /// way of a restored file is deleted: with a Recycle Bin it goes there
 /// first, without one the discard stops before changing anything. When
 /// the Recycle Bin refuses a file, the files done so far are restored and
-/// the discard stops.
+/// the discard stops with `NotRecycled`, or, when `deletes_refused`, goes on
+/// without it.
 pub fn discard_changes(
     runtime: &GitRuntime,
     path: &Path,
     files: &[WorkingDirectoryFile],
     trash: Option<&dyn Trash>,
+    deletes_refused: bool,
     base: &ExecOptions,
 ) -> Result<(), GitError> {
     let discarded = discarded_paths(files);
@@ -137,24 +139,31 @@ pub fn discard_changes(
         }
     }
     let mut processed: Vec<WorkingDirectoryFile> = Vec::new();
-    for file in files {
+    for (ix, file) in files.iter().enumerate() {
         if file.status.kind() != AppFileStatusKind::Deleted && !is_submodule(file) {
             let full = path.join(&file.path);
             if full.symlink_metadata().is_ok() {
-                match trash {
-                    Some(trash) => {
-                        if let Err(e) = trash.move_to_trash(&full) {
-                            restore_from_index(runtime, path, &processed, base)?;
-                            return Err(GitError::Parse(format!("{} couldn't be moved to the Recycle Bin: {e}", file.path)));
-                        }
+                let refused = trash.map(|trash| trash.move_to_trash(&full));
+                match refused {
+                    Some(Ok(())) => {}
+                    Some(Err(why)) if !deletes_refused => {
+                        // What's in the Recycle Bin is finished. The rest
+                        // waits for an answer, with the files whose restore
+                        // would delete one that isn't there yet.
+                        let recycled = discarded_paths(&processed);
+                        let (restorable, mut waiting): (Vec<_>, Vec<_>) =
+                            processed.into_iter().partition(|f| items_in_the_way(std::slice::from_ref(f), &recycled, path).is_empty());
+                        restore_from_index(runtime, path, &restorable, base)?;
+                        waiting.extend_from_slice(&files[ix..]);
+                        return Err(GitError::NotRecycled { files: waiting, why });
                     }
-                    None if !is_restored_from_index(&file.status) => {
+                    _ if !is_restored_from_index(&file.status) => {
                         if full.is_dir() {
                             return Err(GitError::Parse(format!("{} is a folder.", file.path)));
                         }
                         std::fs::remove_file(&full).map_err(|e| GitError::Parse(format!("Couldn't delete {}: {e}", file.path)))?;
                     }
-                    None => {}
+                    _ => {}
                 }
             }
         }
@@ -366,27 +375,111 @@ pub struct RecycleBin;
 
 #[cfg(windows)]
 impl Trash for RecycleBin {
+    /// Fails, leaving the item where it is, when its drive has no Recycle
+    /// Bin or the item doesn't fit there: the shell would delete it instead.
     fn move_to_trash(&self, path: &Path) -> Result<(), String> {
-        use std::os::windows::ffi::OsStrExt;
-        use windows_sys::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
-        // A double-null-terminated list of one path.
-        let mut from: Vec<u16> = path.as_os_str().encode_wide().collect();
-        from.extend([0, 0]);
-        let mut op = SHFILEOPSTRUCTW {
-            hwnd: std::ptr::null_mut(),
-            wFunc: FO_DELETE,
-            pFrom: from.as_ptr(),
-            pTo: std::ptr::null(),
-            fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT) as u16,
-            fAnyOperationsAborted: 0,
-            hNameMappings: std::ptr::null_mut(),
-            lpszProgressTitle: std::ptr::null(),
-        };
-        // SAFETY: the struct and its strings outlive the call.
-        let result = unsafe { SHFileOperationW(&mut op) };
-        if result != 0 || op.fAnyOperationsAborted != 0 {
-            return Err(format!("the shell refused it (code {result:#x})"));
+        recycle::recycle(path).map_err(|e| e.message())
+    }
+}
+
+#[cfg(windows)]
+mod recycle {
+    use std::path::Path;
+
+    use windows::core::{implement, Ref, Result, HRESULT, HSTRING, PCWSTR};
+    use windows::Win32::Foundation::E_ABORT;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+    use windows::Win32::UI::Shell::{
+        FileOperation, IFileOperation, IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName,
+        FOFX_ADDUNDORECORD, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FOF_NO_UI, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+    };
+
+    struct Apartment;
+
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: made only after CoInitializeEx succeeded on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+
+    pub fn recycle(path: &Path) -> Result<()> {
+        // SAFETY: plain COM calls; the interfaces are released before the
+        // apartment closes.
+        unsafe {
+            // A thread that's already in another apartment does as well.
+            let _apartment = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok().then_some(Apartment);
+            let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            operation.SetOperationFlags(FOF_NO_UI | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
+            // The shell takes only backslashes.
+            let name = HSTRING::from(path.to_string_lossy().replace('/', "\\"));
+            let item: IShellItem = SHCreateItemFromParsingName(&name, None)?;
+            let sink: IFileOperationProgressSink = OnlyRecycles.into();
+            operation.DeleteItem(&item, &sink)?;
+            operation.PerformOperations()?;
+            if operation.GetAnyOperationsAborted()?.as_bool() {
+                return Err(E_ABORT.into());
+            }
         }
         Ok(())
+    }
+
+    /// Stops a deletion that wouldn't go to the Recycle Bin.
+    #[implement(IFileOperationProgressSink)]
+    struct OnlyRecycles;
+
+    #[allow(non_snake_case)]
+    impl IFileOperationProgressSink_Impl for OnlyRecycles_Impl {
+        fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Result<()> {
+            if flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 == 0 {
+                return Err(E_ABORT.into());
+            }
+            Ok(())
+        }
+        fn PostDeleteItem(&self, _: u32, _: Ref<IShellItem>, _: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn StartOperations(&self) -> Result<()> {
+            Ok(())
+        }
+        fn FinishOperations(&self, _: HRESULT) -> Result<()> {
+            Ok(())
+        }
+        fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn PreMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostMoveItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn PreCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostCopyItem(&self, _: u32, _: Ref<IShellItem>, _: Ref<IShellItem>, _: &PCWSTR, _: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Result<()> {
+            Ok(())
+        }
+        fn PostNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR, _: &PCWSTR, _: u32, _: HRESULT, _: Ref<IShellItem>) -> Result<()> {
+            Ok(())
+        }
+        fn UpdateProgress(&self, _: u32, _: u32) -> Result<()> {
+            Ok(())
+        }
+        fn ResetTimer(&self) -> Result<()> {
+            Ok(())
+        }
+        fn PauseTimer(&self) -> Result<()> {
+            Ok(())
+        }
+        fn ResumeTimer(&self) -> Result<()> {
+            Ok(())
+        }
     }
 }

@@ -220,6 +220,34 @@ impl TextField {
         &self.content
     }
 
+    /// Where the caret is, with nothing selected.
+    pub fn caret(&self) -> Option<usize> {
+        self.selected_range.is_empty().then_some(self.selected_range.end)
+    }
+
+    /// The window's point under the start of the character at `index`; None
+    /// until the text has been laid out.
+    pub fn origin_below(&self, index: usize) -> Option<Point<Pixels>> {
+        let bounds = self.last_bounds?;
+        let (start, line, _) = self.layout.last()?;
+        if start + line.len() < self.shown_index(index) {
+            return None;
+        }
+        let at = self.position_for_index(self.shown_index(index));
+        Some(point(bounds.left() + at.x - self.scroll_x, bounds.top() + at.y - self.scroll_y + self.look.line_height))
+    }
+
+    /// Puts `text` in place of `range`, with the caret after it.
+    pub fn replace(&mut self, range: Range<usize>, text: &str, cx: &mut Context<Self>) {
+        let at = range.start + text.len();
+        self.content.replace_range(range, text);
+        self.selected_range = at..at;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.emit(FieldEvent::Changed);
+        cx.notify();
+    }
+
     pub fn set_family(&mut self, family: &'static str) {
         self.look.font.family = family.into();
     }
@@ -364,6 +392,9 @@ impl TextField {
     }
 
     fn enter(&mut self, _: &Enter, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_completing {
+            return cx.emit(FieldEvent::Key(ListKey::Accept));
+        }
         if self.multiline {
             if !self.read_only {
                 self.replace_text_in_range(None, "\n", window, cx);

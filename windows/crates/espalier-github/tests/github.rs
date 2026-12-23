@@ -613,3 +613,20 @@ fn push_control_and_rulesets_are_read() {
     assert_eq!(known, [(5, true)].into());
     assert!(mock.asked.lock().unwrap()[0].0.ends_with("repos/o/r/branches/a%2Fb/push_control"));
 }
+
+#[test]
+fn open_issues_are_kept_and_closed_ones_dropped() {
+    let issue = |number: i64, title: &str, state: &str, updated: &str| format!(r#"{{"number":{number},"title":"{title}","state":"{state}","updated_at":"{updated}"}}"#);
+    let first = format!("[{},{}]", issue(3, "Tides drift", "open", "2026-12-01T00:00:00Z"), issue(12, "Add tides", "open", "2026-12-02T00:00:00Z"));
+    let later = format!("[{},{}]", issue(3, "Tides drift", "closed", "2026-12-04T00:00:00Z"), issue(31, "Winds", "open", "2026-12-03T00:00:00Z"));
+    let mock = Mock::answering(&[(200, &first), (200, &later)]);
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: &mock };
+    let mut open = OpenIssues::default();
+    open.update(api.issues("o", "r", open.latest()).unwrap());
+    let numbers = |list: Vec<&Issue>| list.iter().map(|i| i.number).collect::<Vec<_>>();
+    assert_eq!(numbers(open.matching("tides")), [3, 12], "the earlier match comes first");
+    open.update(api.issues("o", "r", open.latest()).unwrap());
+    assert!(mock.asked.lock().unwrap()[1].0.contains("state=all&since=2026-12-02T00%3A00%3A00Z"));
+    assert_eq!(numbers(open.matching("")), [31, 12]);
+    assert_eq!(numbers(open.matching("3")), [31]);
+}

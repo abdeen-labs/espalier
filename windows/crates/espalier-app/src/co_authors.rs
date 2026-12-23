@@ -241,7 +241,7 @@ impl MainWindow {
 
     /// Hands the repository's people to `then`, reading them first when
     /// it's been a while. There are none without an account.
-    fn with_people(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &[Person], &mut Context<Self>) + 'static) {
+    pub(crate) fn with_people(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &[Person], &mut Context<Self>) + 'static) {
         let Some((target, account)) = self.github.link.as_ref().and_then(|l| Some((l.target.clone(), l.account.clone()?))) else {
             return then(self, &[], cx);
         };
@@ -371,49 +371,15 @@ impl MainWindow {
 
     /// The completions: logins, with names after them.
     fn matches_card(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = self.theme;
-        let d = &t.definition;
         let co = &self.changes.co_authors;
-        let mut list = div().id("co-author-matches").max_h(px(24. * 8.)).overflow_y_scroll().flex().flex_col();
-        for (ix, person) in co.matches.iter().enumerate() {
-            let row = div()
-                .id(ix)
-                .h(px(24.))
-                .flex_shrink_0()
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(d.radii.small))
-                .when(ix == co.highlighted, |r| r.bg(t.col(d.selection)))
-                .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                    if this.changes.co_authors.highlighted != ix {
-                        this.changes.co_authors.highlighted = ix;
-                        cx.notify();
-                    }
-                }))
-                // Focus stays in the field.
-                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    this.accept_match(ix, cx);
-                }))
-                .child(format!("@{}", person.login))
-                .children(person.name.clone().map(|name| div().text_color(t.col(d.text3)).child(name)));
-            list = list.child(row);
-        }
-        sans(div(), &t, 13., 400)
-            .mt(px(4.))
-            .p(px(4.))
-            .occlude()
-            .whitespace_nowrap()
-            .rounded(px(d.radii.card))
-            .bg(t.col(d.background))
-            .text_color(t.col(d.text))
-            .border_1()
-            .border_color(t.col(d.raised_ring))
-            .shadow(crate::style::card_shadow(&t))
-            .child(list)
-            .into_any_element()
+        let rows: Vec<_> = co.matches.iter().map(|p| (format!("@{}", p.login), p.name.clone())).collect();
+        self.suggestions_card(
+            "co-author-matches",
+            &rows,
+            co.highlighted,
+            |this, ix| std::mem::replace(&mut this.changes.co_authors.highlighted, ix) != ix,
+            |this, ix, cx| this.accept_match(ix, cx),
+            cx,
+        )
     }
 }

@@ -133,6 +133,7 @@ pub(crate) struct ChangesState {
     /// commit.
     pub options: CommitOptions,
     pub co_authors: crate::co_authors::CoAuthors,
+    pub completions: crate::completions::Completions,
     /// The field being typed in, while the window is active.
     pub focused: Option<ComposerField>,
     /// The filter's options that are on.
@@ -250,7 +251,7 @@ impl ChangesState {
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
         let co_authors = crate::co_authors::CoAuthors::new(theme, cx);
-        Self { options: CommitOptions::default(), co_authors, focused: None, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
+        Self { options: CommitOptions::default(), co_authors, completions: Default::default(), focused: None, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -340,7 +341,11 @@ impl MainWindow {
 
     fn on_field_event(&mut self, event: &FieldEvent, is_summary: bool, cx: &mut Context<Self>) {
         match event {
-            FieldEvent::Changed => cx.notify(),
+            FieldEvent::Changed => {
+                self.message_typed(is_summary, cx);
+                cx.notify();
+            }
+            FieldEvent::Key(key) => self.completions_key(*key, cx),
             FieldEvent::Next if is_summary => {
                 let handle = self.changes.description.read(cx).focus_handle(cx);
                 self.pending_focus = Some(handle);
@@ -1085,7 +1090,8 @@ impl MainWindow {
                         .when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING)))
                         .children((focused == Some(ComposerField::Description)).then(|| crate::protection::focus_wash(&t, false)))
                         .child(self.changes.description.clone()),
-                );
+                )
+                .children(self.completions_list(cx));
             self.sized_message_fields(fields, cx)
         };
         let card = div()

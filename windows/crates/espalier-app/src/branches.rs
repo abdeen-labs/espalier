@@ -10,6 +10,7 @@ use espalier_git::{
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
 
 use crate::branch_place::validate_branch_name;
+use crate::preferences::Confirmations;
 use crate::style::{hsla, sans, ThemeExt};
 use crate::text_field::{FieldEvent, FieldLook, TextField};
 use crate::views::MainWindow;
@@ -238,6 +239,7 @@ impl MainWindow {
     pub(crate) fn ask(&mut self, question: Question, cx: &mut Context<Self>) {
         let Question { title, message, button, action } = question;
         if self.asks_before(&action) {
+            self.suppresses_question = false;
             self.sheet = Some(Sheet::Confirm { title, message, button, action, alternative: None });
             cx.notify();
         } else {
@@ -246,12 +248,39 @@ impl MainWindow {
     }
 
     pub(crate) fn asks_before(&self, action: &crate::discarding::Confirmed) -> bool {
+        self.asks_with(&self.store.preferences.confirm, action)
+    }
+
+    /// The setting a question's "Do not show this message again" turns off,
+    /// where turning it off stops the question.
+    fn suppression(&self, action: &crate::discarding::Confirmed) -> Option<fn(&mut Confirmations) -> &mut bool> {
+        const SETTINGS: [fn(&mut Confirmations) -> &mut bool; 10] = [
+            |c| &mut c.discard,
+            |c| &mut c.discard_permanently,
+            |c| &mut c.discard_stash,
+            |c| &mut c.checkout_commit,
+            |c| &mut c.force_push,
+            |c| &mut c.undo_commit,
+            |c| &mut c.commit_filtered,
+            |c| &mut c.override_message,
+            |c| &mut c.remove_worktree,
+            |c| &mut c.quit_with_message,
+        ];
+        SETTINGS.into_iter().find(|setting| {
+            let mut confirm = Confirmations::default();
+            *setting(&mut confirm) = false;
+            !self.asks_with(&confirm, action)
+        })
+    }
+
+    fn asks_with(&self, confirm: &Confirmations, action: &crate::discarding::Confirmed) -> bool {
         use crate::discarding::Confirmed;
-        let confirm = &self.store.preferences.confirm;
         match action {
             // Several files at once always ask.
             Confirmed::DiscardFiles(files) => confirm.discard || files.len() > 1,
             Confirmed::DiscardLines { .. } => confirm.discard,
+            Confirmed::DiscardPermanently(_) => confirm.discard_permanently,
+            Confirmed::Quit => confirm.quit_with_message || self.busy.is_some(),
             Confirmed::DiscardStash { .. } => confirm.discard_stash,
             // Undoing a merge always asks.
             Confirmed::UndoCommit { sha } => {
@@ -287,7 +316,14 @@ impl MainWindow {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
-            Some(Sheet::Confirm { action, .. }) => self.run_confirmed(action, cx),
+            Some(Sheet::Confirm { action, .. }) => {
+                if std::mem::take(&mut self.suppresses_question) {
+                    if let Some(setting) = self.suppression(&action) {
+                        self.change_preferences(|p| *setting(&mut p.confirm) = false, cx);
+                    }
+                }
+                self.run_confirmed(action, cx)
+            }
             Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
             Some(Sheet::PreviewPullRequest(sheet)) => self.create_from_preview(sheet, cx),
             Some(Sheet::CustomTool(sheet)) => self.save_custom_tool(sheet, cx),
@@ -982,12 +1018,17 @@ impl MainWindow {
         sans(div(), &t, 12., 400).text_color(t.col(d.text2)).child(explanation)
     }
 
-    /// A confirmation's checkbox: deleting a branch's upstream with it.
+    /// A confirmation's checkbox: deleting a branch's upstream with it, or
+    /// not asking again.
     fn confirm_option(&self, action: &crate::discarding::Confirmed, cx: &mut Context<Self>) -> Option<Div> {
         use crate::discarding::Confirmed;
-        let Confirmed::DeleteBranch { upstream: Some(_), include_upstream, .. } = action else { return None };
+        let (is_on, label) = match action {
+            Confirmed::DeleteBranch { upstream: Some(_), include_upstream, .. } => (*include_upstream, "Delete this branch on the remote"),
+            _ if self.suppression(action).is_some() => (self.suppresses_question, "Do not show this message again"),
+            _ => return None,
+        };
         let t = &self.theme;
-        let state = if *include_upstream { crate::changes::Check::On } else { crate::changes::Check::Off };
+        let state = if is_on { crate::changes::Check::On } else { crate::changes::Check::Off };
         Some(
             div().flex().child(
                 div()
@@ -999,11 +1040,13 @@ impl MainWindow {
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.sheet {
                             *include_upstream = !*include_upstream;
+                        } else {
+                            this.suppresses_question = !this.suppresses_question;
                         }
                         cx.notify();
                     }))
                     .child(crate::changes::checkbox(t, state, true))
-                    .child(sans(div(), t, espalier_theme::text_style::BODY, 400).child("Delete this branch on the remote")),
+                    .child(sans(div(), t, espalier_theme::text_style::BODY, 400).child(label)),
             ),
         )
     }
