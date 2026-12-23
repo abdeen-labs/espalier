@@ -778,7 +778,7 @@ impl MainWindow {
             Place::Changes => self.lists.commits.is_focused(window) || self.lists.files.is_focused(window),
             _ => self.lists.changes.is_focused(window),
         };
-        if self.sheet.is_none() && !self.shows_prompt() && !self.is_on_home() && (is_elsewhere || window.focused(cx).is_none()) {
+        if self.sheet.is_none() && !self.shows_prompt() && self.shows_repository() && (is_elsewhere || window.focused(cx).is_none()) {
             let list = list.clone();
             window.focus(&list, cx);
         }

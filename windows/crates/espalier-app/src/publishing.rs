@@ -223,9 +223,29 @@ impl MainWindow {
     }
 
     /// Signs in over the sheet, which comes back after.
-    fn sign_in_to_publish(&mut self, enterprise: bool, cx: &mut Context<Self>) {
+    fn sign_in_from_sheet(&mut self, enterprise: bool, cx: &mut Context<Self>) {
         self.sheet_behind = self.sheet.take();
         self.open_sign_in(enterprise, None, cx);
+    }
+
+    /// What a sheet that needs an account shows without one.
+    pub(crate) fn sign_in_call(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let t = self.theme;
+        let actions = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(self.small_button("sheet-sign-in", "Sign In…").on_click(cx.listener(|this, _, _, cx| this.sign_in_from_sheet(false, cx))))
+            .child(
+                sans(div(), &t, text_style::BODY, 500)
+                    .id("sheet-sign-in-enterprise")
+                    .cursor_pointer()
+                    .text_color(t.col(t.definition.palette.accent))
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_from_sheet(true, cx)))
+                    .child("Sign In to GitHub Enterprise…"),
+            );
+        self.sheet_call(Icon::Accounts, "Sign in to your GitHub account to access your repositories.", actions)
     }
 
     pub(crate) fn publish_layer(&self, sheet: &PublishSheet, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -233,21 +253,7 @@ impl MainWindow {
         let d = &t.definition;
         let accounts = self.github.accounts.accounts();
         if accounts.is_empty() {
-            let actions = div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .child(self.small_button("publish-sign-in", "Sign In…").on_click(cx.listener(|this, _, _, cx| this.sign_in_to_publish(false, cx))))
-                .child(
-                    sans(div(), &t, text_style::BODY, 500)
-                        .id("publish-sign-in-enterprise")
-                        .cursor_pointer()
-                        .text_color(t.col(d.palette.accent))
-                        .on_click(cx.listener(|this, _, _, cx| this.sign_in_to_publish(true, cx)))
-                        .child("Sign In to GitHub Enterprise…"),
-                );
-            let content = self.sheet_call(Icon::Accounts, "Sign in to your GitHub account to access your repositories.", actions);
+            let content = self.sign_in_call(cx);
             return self.modal_card("Publish Repository".into(), None, crate::branches::SHEET_STANDARD_WIDTH, Some(content), Some("Cancel".into()), None, false, |_, _, _| {}, cx);
         }
         let account = accounts.iter().find(|a| Some(a.key()) == sheet.account);

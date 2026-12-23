@@ -47,6 +47,9 @@ pub enum Confirmed {
     ResetTo { sha: String },
     CheckOutCommit { sha: String },
     CheckOutLinkedBranch(String),
+    RetryClone(Box<crate::cloning::CloneRequest>),
+    /// Opens Create for a folder that isn't a repository.
+    CreateRepositoryIn(std::path::PathBuf),
     CheckOutLinkedPull(Box<espalier_github::PullRequest>),
     CommitFiltered,
     /// Commits without the co-authors that weren't found.
@@ -313,7 +316,9 @@ impl MainWindow {
             Confirmed::CommitLargeFiles => self.commit_after(CommitGate::LargeFiles, cx),
             Confirmed::CommitConflictedFiles => self.commit_now(cx),
             Confirmed::UpdateUpstream(path, url) => self.update_upstream(path, url, cx),
-            Confirmed::Quit => cx.quit(),
+            Confirmed::Quit => self.quit_now(cx),
+            Confirmed::RetryClone(request) => self.begin_clone(*request, cx),
+            Confirmed::CreateRepositoryIn(path) => self.cloning.creates_in = Some(path),
             Confirmed::ResetTo { sha } => self.reset_now(sha, cx),
             Confirmed::DeleteTag { name } => self.delete_tag_now(name, cx),
             Confirmed::DiscardStash { sha } => self.discard_stash_now(sha, cx),

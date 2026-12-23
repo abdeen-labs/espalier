@@ -84,6 +84,11 @@ pub enum RepositoryChoice {
     AuthorEmail(String),
     PublishAccount(Option<String>),
     Organization(Option<String>),
+    CloneAccount { key: String, is_start: bool },
+    CreateAccount(Option<String>),
+    WelcomeEmail(String),
+    GitIgnore(Option<String>),
+    License(Option<String>),
 }
 
 /// What Save writes, read from the fields.
@@ -334,6 +339,9 @@ impl MainWindow {
     pub(crate) fn choose_in_repository_sheet(&mut self, choice: RepositoryChoice, cx: &mut Context<Self>) {
         match choice {
             RepositoryChoice::PublishAccount(_) | RepositoryChoice::Organization(_) => return self.choose_in_publish(choice, cx),
+            RepositoryChoice::CloneAccount { key, is_start } => self.choose_clone_account(key, is_start, cx),
+            RepositoryChoice::WelcomeEmail(email) => self.choose_welcome_email(email),
+            RepositoryChoice::CreateAccount(_) | RepositoryChoice::GitIgnore(_) | RepositoryChoice::License(_) => self.choose_in_create(choice),
             RepositoryChoice::Account(key) => {
                 if let Some(sheet) = self.settings_sheet() {
                     sheet.account = key;

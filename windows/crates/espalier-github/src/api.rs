@@ -29,6 +29,14 @@ pub struct Repository {
     pub clone_url: String,
     #[serde(default, rename = "private")]
     pub is_private: bool,
+    #[serde(default, rename = "fork")]
+    pub is_fork: bool,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub ssh_url: String,
+    #[serde(default)]
+    pub default_branch: Option<String>,
 }
 
 /// What the account can do with a repository.

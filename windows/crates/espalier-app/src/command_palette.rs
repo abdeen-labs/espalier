@@ -164,7 +164,7 @@ impl MainWindow {
                 target: Target::Command(command),
             })
             .collect();
-        let is_current = |path: &PathBuf| !self.is_on_home() && same_path(path, &self.path);
+        let is_current = |path: &PathBuf| self.shows_repository() && same_path(path, &self.path);
         let listed: Vec<&PathBuf> = self.store.repositories.iter().map(|r| &r.path).filter(|p| !is_current(p)).collect();
         let recent_repositories = self.store.recent.iter().filter_map(|recent| listed.iter().position(|p| same_path(p, recent))).collect();
         let repositories = listed.iter().map(|path| {
@@ -181,7 +181,7 @@ impl MainWindow {
         });
         let mut branches = Vec::new();
         let mut recent_branches: Vec<usize> = Vec::new();
-        if let Some(s) = self.snapshot.as_ref().ok().filter(|s| !self.is_on_home() && self.busy.is_none() && s.in_progress.is_none()) {
+        if let Some(s) = self.snapshot.as_ref().ok().filter(|s| self.shows_repository() && self.busy.is_none() && s.in_progress.is_none()) {
             let names: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).filter(|name| s.status.current_branch.as_deref() != Some(*name)).collect();
             let default = s.default_ref.as_deref().and_then(|r| r.strip_prefix("refs/heads/"));
             for name in default.into_iter().chain(s.recent.iter().map(String::as_str)) {

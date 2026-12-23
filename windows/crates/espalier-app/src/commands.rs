@@ -618,7 +618,10 @@ impl MainWindow {
             C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::Edit(_) | C::SwitchRepository | C::ReportIssue | C::CommandPalette
                 | C::InstallCommandLineTool | C::ShowLogs | C::About | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ImageDiff(_) | C::Bigger | C::Smaller | C::ActualSize
         );
-        if self.is_on_home() && !is_general {
+        if self.welcome.is_some() && !matches!(command, C::Settings | C::Quit | C::Edit(_) | C::About | C::ReportIssue | C::ShowLogs) {
+            return None;
+        }
+        if (self.is_on_home() || self.shown_clone().is_some()) && !is_general {
             return None;
         }
         let snapshot = self.snapshot.as_ref().ok();
@@ -764,7 +767,7 @@ impl MainWindow {
             Some(None) => {}
         }
         match command {
-            C::NewRepository => self.open_create_sheet(window, cx),
+            C::NewRepository => self.open_create_sheet(None, window, cx),
             C::AddLocalRepository => self.add_repository(cx),
             C::CloneRepository => self.open_clone_sheet(None, window, cx),
             C::Settings => self.open_settings(None, cx),
@@ -923,6 +926,8 @@ impl MainWindow {
         let mut messages = Vec::new();
         if self.busy.is_some() {
             messages.push("Quitting now can leave the repository in an unfinished state.".to_string());
+        } else if self.is_cloning() {
+            messages.push("Quitting now cancels the clone.".to_string());
         }
         if loses_message {
             messages.push(format!("Your commit message in {} will be lost.", self.store.display_name(&self.path)));
@@ -930,7 +935,11 @@ impl MainWindow {
         if messages.is_empty() {
             return true;
         }
-        let title = if self.busy.is_some() { "Quit while an operation is running?" } else { "Quit with an unfinished commit message?" };
+        let title = if self.busy.is_some() {
+            "Quit while an operation is running?"
+        } else if self.is_cloning() {
+            "Quit while a clone is running?"
+        } else { "Quit with an unfinished commit message?" };
         self.ask(Question { title: title.into(), message: messages.join("\n\n"), button: "Quit Anyway".into(), action: Confirmed::Quit }, cx);
         false
     }

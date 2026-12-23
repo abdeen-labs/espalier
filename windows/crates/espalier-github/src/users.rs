@@ -19,7 +19,7 @@ pub struct Person {
 pub(crate) const MAXIMUM_MATCHES: usize = 25;
 
 /// Where the server's private emails are.
-fn private_email_host(endpoint: &str) -> String {
+pub(crate) fn private_email_host(endpoint: &str) -> String {
     if is_dot_com(endpoint) || is_ghe(endpoint) {
         return "users.noreply.github.com".into();
     }

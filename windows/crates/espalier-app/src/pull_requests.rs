@@ -281,7 +281,7 @@ impl MainWindow {
             && self.current_pull_request().is_none_or(|p| p.number != number)
     }
 
-    fn quiet_capsule(&self, label: &str) -> Div {
+    pub(crate) fn quiet_capsule(&self, label: &str) -> Div {
         let t = &self.theme;
         sans(div(), t, 11., 500)
             .flex_shrink_0()
@@ -434,7 +434,7 @@ impl MainWindow {
             .text_color(t.col(d.text2))
             .child(strong(format!("#{number}")))
             .child(format!("opened {} by", self.opened(pull)))
-            .child(self.avatar(&pull.user.login, "", 16.))
+            .child(self.github_avatar(&pull.user.login, &pull.user.avatar_url, 16.))
             .child(strong(pull.user.login.clone()));
         let name = |name: String, color: Dynamic| self.candy_pill(name, color, false).min_w_0().max_w_full().overflow_hidden();
         let branches = div()

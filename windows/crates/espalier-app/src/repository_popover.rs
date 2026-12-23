@@ -148,7 +148,7 @@ impl MainWindow {
     pub(crate) fn highlight_open_repository(&mut self, cx: &Context<Self>) {
         let rows = self.listed_rows(cx);
         let is_open = |row: &&RowId| match row {
-            RowId::Worktree(path) | RowId::Repository(path, _) => !self.is_on_home() && same_path(path, &self.path),
+            RowId::Worktree(path) | RowId::Repository(path, _) => self.shows_repository() && same_path(path, &self.path),
         };
         let open = rows.iter().find(is_open).cloned();
         self.highlight_repository(open, true);
@@ -158,10 +158,19 @@ impl MainWindow {
         use crate::account_repositories::{github_place, hosts_with_several_accounts, login_of_key};
         let accounts = self.github.accounts.accounts();
         let several = hosts_with_several_accounts(&self.store.repositories, accounts);
+        // A clone's among them from the start.
+        let clones: Vec<crate::store::RepositoryRecord> = self
+            .cloning
+            .tasks
+            .iter()
+            .filter(|t| self.store.record(&t.request.path).is_none())
+            .map(|t| crate::store::RepositoryRecord { path: t.request.path.clone(), remote: Some(t.request.url.clone()), account: t.request.account.clone(), ..Default::default() })
+            .collect();
         let listed: Vec<_> = self
             .store
             .repositories
             .iter()
+            .chain(&clones)
             .map(|record| {
                 let place = github_place(record, accounts);
                 let account = place.as_ref().filter(|(host, _)| several.contains(host)).map(|_| {
@@ -277,14 +286,16 @@ impl MainWindow {
         let record = self.store.record(path);
         let remote = record.and_then(|r| r.remote.as_deref()).and_then(parse_remote);
         let owner = remote.as_ref().filter(|r| r.hostname == "github.com").map(|r| r.owner.clone());
-        let is_missing = !path.join(".git").exists();
-        let is_open = !is_missing && !self.is_on_home() && same_path(path, &self.path);
+        let clone = self.clone_into(path);
+        let is_missing = clone.is_none() && !path.join(".git").exists();
+        let is_open = !is_missing && self.shows_repository() && same_path(path, &self.path);
         let title = self.store.display_name(path);
         let kind = record.filter(|_| owner.is_some() && !is_missing).and_then(|r| if r.is_private { Some(Icon::Locked) } else { r.is_fork.then_some(Icon::Branch) });
         let glyph = div().w(px(GLYPH_WIDTH)).flex_shrink_0().flex().justify_center();
         let glyph = match (is_missing, group.mark, &owner) {
+            _ if clone.is_some() => glyph.child(self.spinner(12.)),
             (true, ..) => glyph.child(icon(Icon::FileSearchFolder, 14., t.col(d.text3))),
-            (_, Mark::Recent, Some(owner)) => glyph.child(self.avatar(owner, "", ROW_AVATAR)),
+            (_, Mark::Recent, Some(owner)) => glyph.child(self.avatar_of(espalier_github::AvatarUser::owner(owner, espalier_github::DOT_COM_API), ROW_AVATAR)),
             (_, Mark::Recent, None) => glyph.child(icon(Icon::Folder, 14., t.col(d.text3))),
             _ => glyph,
         };
@@ -301,7 +312,7 @@ impl MainWindow {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    let entries = this.repository_menu(&menu);
+                    let entries = this.clone_menu(&menu).unwrap_or_else(|| this.repository_menu(&menu));
                     this.open_menu(event.position, entries, cx);
                 }),
             )
@@ -318,7 +329,7 @@ impl MainWindow {
                     .children(kind.map(|glyph| icon(glyph, 10., t.col(d.text3)))),
             )
             .children(subtitle.map(|s| sans(div().flex_shrink(2.).min_w_0().truncate(), &t, 12., 400).text_color(t.col(d.text3)).child(s)))
-            .children(if is_missing { None } else { self.repository_status(path) })
+            .children(if is_missing || clone.is_some() { None } else { self.repository_status(path) })
             .into_any_element()
     }
 
@@ -418,7 +429,7 @@ impl MainWindow {
             }
             let mark = match group.mark {
                 Mark::Recent => icon(Icon::Waiting, 12., t.col(d.text3)).into_any_element(),
-                Mark::Owner => self.avatar(&group.name, "", GROUP_AVATAR).into_any_element(),
+                Mark::Owner => self.avatar_of(espalier_github::AvatarUser::owner(&group.name, espalier_github::DOT_COM_API), GROUP_AVATAR).into_any_element(),
                 Mark::Host => icon(Icon::Server, 12., t.col(d.text3)).into_any_element(),
                 Mark::Other => icon(Icon::Folder, 12., t.col(d.text3)).into_any_element(),
             };

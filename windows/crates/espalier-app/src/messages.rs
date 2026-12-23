@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 
 use espalier_git::{add_safe_directory, describe_error, repository_type, ExecOptions, RepositoryType, SyncAction};
 use espalier_theme::{metrics, text_style, Dynamic};
-use gpui::{canvas, div, point, prelude::*, px, AnyElement, Context, Div, PathBuilder, PathPromptOptions, SharedString, Stateful, Window};
+use gpui::{canvas, div, point, prelude::*, px, AnyElement, Context, Div, PathBuilder, PathPromptOptions, SharedString, Stateful};
 
-use crate::branches::{Notice, Sheet};
+use crate::branches::Notice;
 use crate::commands::Command;
 use crate::formatting::count;
 use crate::icons::{icon, Icon};
@@ -34,6 +34,7 @@ pub enum Tiles {
     Hand,
     Diagonal,
     Rise,
+    Drop,
 }
 
 /// A tile behind: its center from the box's and its side, in boxes, and its
@@ -47,6 +48,7 @@ impl Tiles {
             Tiles::Hand => [(-0.4, -0.22, 0.8, -18.), (0.4, -0.22, 0.8, 18.)],
             Tiles::Diagonal => [(-0.52, -0.2, 0.74, 12.), (0.52, 0.2, 0.74, 12.)],
             Tiles::Rise => [(-0.54, -0.14, 0.7, -16.), (0.5, -0.36, 0.54, 18.)],
+            Tiles::Drop => [(-0.26, -0.4, 0.72, -12.), (0.3, -0.72, 0.5, 14.)],
         }
     }
 
@@ -87,7 +89,7 @@ impl MainWindow {
     // MARK: The message
 
     /// The box with the message's symbol, and the tiles behind it.
-    fn message_symbol(&self, symbol: Icon, tint: Option<Dynamic>, tiles: Option<Tiles>) -> Div {
+    pub(crate) fn message_symbol(&self, symbol: Icon, tint: Option<Dynamic>, tiles: Option<Tiles>) -> Div {
         let t = self.theme;
         let d = &t.definition;
         let side = if tiles.is_some() { TILE } else { BOX };
@@ -211,7 +213,7 @@ impl MainWindow {
                 );
                 let again = self.store.record(&self.path).and_then(|r| r.remote.clone()).filter(|url| !url.is_empty());
                 let actions = actions
-                    .children(again.map(|url| self.sheet_button("clone-again", "Clone Again".into(), false, cx.listener(move |this, _, window, cx| this.clone_again(url.clone(), window, cx)))))
+                    .children(again.map(|url| self.sheet_button("clone-again", "Clone Again".into(), false, cx.listener(move |this, _, _, cx| this.clone_again(url.clone(), cx)))))
                     .child(self.sheet_button("locate", "Locate…".into(), true, cx.listener(|this, _, _, cx| this.locate_repository(cx))));
                 self.centered_message(message(Icon::FileSearchFolder, format!("Can't find \u{201C}{name}\u{201D}")), Some(description), Some(actions.into_any_element()))
             }
@@ -283,13 +285,9 @@ impl MainWindow {
     }
 
     /// Clones the missing repository into the folder it was in.
-    fn clone_again(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let path = self.path.clone();
-        self.open_clone_sheet(Some(url), window, cx);
-        if let Some(Sheet::CloneRepository(sheet)) = &self.sheet {
-            sheet.path.update(cx, |f, cx| f.set_text(&path.to_string_lossy(), cx));
-        }
-        self.confirm_sheet(cx);
+    fn clone_again(&mut self, url: String, cx: &mut Context<Self>) {
+        let account = self.store.record(&self.path).and_then(|r| r.account.clone()).filter(|key| !key.is_empty());
+        self.begin_clone(crate::cloning::CloneRequest { url, path: self.path.clone(), default_branch: None, account, link: None, is_again: true }, cx);
     }
 
     // MARK: Nothing to commit

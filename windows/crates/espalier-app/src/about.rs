@@ -15,24 +15,26 @@ const ABOUT_HEIGHT: f32 = 372.;
 const MARK_SIZE: f32 = 112.;
 const BAND_HEIGHT: f32 = 96.;
 /// How far the mark hangs below its band, as a fraction of its size.
-const DROP: f32 = 0.36;
+pub(crate) const DROP: f32 = 0.36;
 const NAME_SIZE: f32 = 38.;
 const LIST_WIDTH: f32 = 220.;
 const TITLE_BAR: f32 = 36.;
 
 /// The mark over its trellis band, drawn as the app's icon draws it.
-/// `stem` is the text's color, as `#rrggbb`.
-fn hero(is_dark: bool, stem: &str) -> Vec<u8> {
+/// Its stem has the text's color; `radius` rounds the band's top.
+pub(crate) fn hero(t: &Theme, width: f32, band: f32, mark: f32, radius: f32) -> Vec<u8> {
+    let is_dark = t.appearance == Appearance::Dark;
+    let color = gpui::Rgba::from(t.col(t.definition.text));
+    let stem = format!("#{:02x}{:02x}{:02x}", (color.r * 255.) as u8, (color.g * 255.) as u8, (color.b * 255.) as u8);
     let [top, bottom, lattice, leaf, crease] = if is_dark { ["3D2C23", "33241C", "47322A", "7FD49A", "D9573A"] } else { ["FFEEDD", "FFDFC8", "FFDBC2", "3FA35B", "E8603F"] };
-    let (width, band, drop) = (ABOUT_WIDTH, BAND_HEIGHT, MARK_SIZE * DROP);
-    let height = band + drop;
+    let height = band + mark * DROP;
     let mut laths = String::new();
     let mut x = -band;
     while x < width + band {
         laths.push_str(&format!("M{x} 0L{} {band}M{x} 0L{} {band}", x + band, x - band));
         x += 52.;
     }
-    let (left, up, unit) = ((width - MARK_SIZE) / 2., height - MARK_SIZE, MARK_SIZE / 120.);
+    let (left, up, unit) = ((width - mark) / 2., height - mark, mark / 120.);
     let body = "M2-36C16-46 47-34 47 2C47 30 26 48 0 48C-26 48-47 30-47 2C-47-34-12-46 2-36Z";
     // Twice the size shown, for screens at 200%.
     format!(
@@ -40,7 +42,7 @@ fn hero(is_dark: bool, stem: &str) -> Vec<u8> {
 <linearGradient id="w" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#{top}"/><stop offset="1" stop-color="#{bottom}"/></linearGradient>
 <linearGradient id="p" gradientUnits="userSpaceOnUse" x1="-32.9" y1="-37.5" x2="32.9" y2="43.5"><stop stop-color="#FFC98F"/><stop offset=".55" stop-color="#FF9F6B"/><stop offset="1" stop-color="#FF7F5C"/></linearGradient>
 <radialGradient id="b" gradientUnits="userSpaceOnUse" cx="20.7" cy="19.2" r="47"><stop stop-color="#FF5E7A" stop-opacity=".75"/><stop offset="1" stop-color="#FF5E7A" stop-opacity="0"/></radialGradient>
-<clipPath id="c"><rect width="{width}" height="{band}"/></clipPath></defs>
+<clipPath id="c"><path d="M0 {band}V{radius}A{radius} {radius} 0 0 1 {radius} 0H{}A{radius} {radius} 0 0 1 {width} {radius}V{band}Z"/></clipPath></defs>
 <g clip-path="url(#c)"><rect width="{width}" height="{band}" fill="url(#w)"/><path d="{laths}" stroke="#{lattice}" stroke-width="4" fill="none"/></g>
 <g transform="translate({left} {up}) scale({unit}) translate(60 66)" fill="none" stroke-linecap="round">
 <path d="M2-38C2-46 5-51 11-54" stroke="{stem}" stroke-width="8"/>
@@ -49,7 +51,8 @@ fn hero(is_dark: bool, stem: &str) -> Vec<u8> {
 <path d="M-30-6C-30-16-24-24-16-27" stroke="#FFE6C4" stroke-opacity=".85" stroke-width="5"/>
 <path d="M2-36C-3-30-6-22-7-13" stroke="#{crease}" stroke-width="4.5"/></g></svg>"##,
         width * 2.,
-        height * 2.
+        height * 2.,
+        width - radius
     )
     .into_bytes()
 }
@@ -82,9 +85,7 @@ impl Render for About {
         let d = &t.definition;
         let is_dark = t.appearance == Appearance::Dark;
         if self.hero.as_ref().is_none_or(|(dark, _)| *dark != is_dark) {
-            let color = gpui::Rgba::from(t.col(d.text));
-            let stem = format!("#{:02x}{:02x}{:02x}", (color.r * 255.) as u8, (color.g * 255.) as u8, (color.b * 255.) as u8);
-            self.hero = Some((is_dark, Arc::new(Image::from_bytes(ImageFormat::Svg, hero(is_dark, &stem)))));
+            self.hero = Some((is_dark, Arc::new(Image::from_bytes(ImageFormat::Svg, hero(&t, ABOUT_WIDTH, BAND_HEIGHT, MARK_SIZE, 0.)))));
         }
         let picture = self.hero.as_ref().map(|(_, image)| gpui::img(image.clone()).w(px(ABOUT_WIDTH)).h(px(BAND_HEIGHT + MARK_SIZE * DROP)));
         let version = mono(div(), &t, 11.5, 400).px(px(8.)).py(px(2.)).rounded_full().bg(t.col(d.field)).text_color(t.col(d.text2));

@@ -29,6 +29,7 @@ pub enum Verdict {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PullRequestEvent {
     pub author: String,
+    pub avatar_url: String,
     pub verdict: Verdict,
     /// "approved", "requested changes on", "reviewed" or "commented on".
     pub verb: &'static str,
@@ -191,6 +192,7 @@ impl Watcher {
                     number,
                     event: Some(PullRequestEvent {
                         author: review.user.login.clone(),
+                        avatar_url: review.user.avatar_url.clone(),
                         verdict: review.state,
                         verb,
                         at: review.submitted_at.as_deref().and_then(seconds),
@@ -206,6 +208,7 @@ impl Watcher {
                     number,
                     event: Some(PullRequestEvent {
                         author: comment.user.login.clone(),
+                        avatar_url: comment.user.avatar_url.clone(),
                         verdict: Verdict::Commented,
                         verb: "commented on",
                         at: seconds(&comment.created_at),

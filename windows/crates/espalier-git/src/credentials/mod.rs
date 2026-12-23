@@ -84,6 +84,7 @@ pub struct Host {
 struct Run {
     runtime: GitRuntime,
     path: PathBuf,
+    repository: PathBuf,
     is_background: bool,
     state: Mutex<RunState>,
 }
@@ -151,7 +152,7 @@ impl GitRuntime {
         let host = locked(&self.credentials.0).clone().filter(|_| !options.uses_own_helpers)?;
         let token = random_name().ok()?;
         let hooks = self.followed_hooks(args, path, options, &host.helper);
-        let run = Arc::new(Run { runtime: self.clone(), path: path.into(), is_background: options.is_background, state: Mutex::default() });
+        let run = Arc::new(Run { runtime: self.clone(), path: path.into(), repository: options.signs_in_for.clone().unwrap_or_else(|| path.into()), is_background: options.is_background, state: Mutex::default() });
         locked(&host.runs).insert(token.clone(), run.clone());
         // What was configured through the environment stays.
         let given = |name: &str| options.env.get(name).cloned().unwrap_or_else(|| std::env::var(name).ok());
@@ -393,10 +394,10 @@ impl Host {
 
     fn account(&self, run: &Run, url: &Url) -> Option<Login> {
         let host = host_and_port(url);
-        if let Some(login) = self.keeper.account(&host, &run.path) {
+        if let Some(login) = self.keeper.account(&host, &run.repository) {
             return Some(login);
         }
-        match self.ask(run, Ask::Account { host, repository: run.path.clone() }) {
+        match self.ask(run, Ask::Account { host, repository: run.repository.clone() }) {
             Answer::Login(login) => Some(login),
             _ => None,
         }

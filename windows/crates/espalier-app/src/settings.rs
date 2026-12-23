@@ -769,7 +769,13 @@ impl SettingsWindow {
         });
         let signed_out = github.signed_out.clone();
         let avatar = |account: &espalier_github::Account, cx: &App| {
-            self.main.read(cx).avatar(account.friendly_name(), account.emails.first().map_or("", String::as_str), 32.)
+            let user = espalier_github::AvatarUser {
+                name: account.friendly_name().into(),
+                email: account.emails.first().cloned().unwrap_or_default(),
+                url: Some(account.avatar_url.clone()).filter(|url| !url.is_empty()),
+                endpoint: Some(account.endpoint.clone()),
+            };
+            self.main.read(cx).avatar_of(user, 32.)
         };
         let mut sections = Vec::new();
         for (enterprise, (accounts, unreadable, invalidated)) in [false, true].into_iter().zip(groups) {
@@ -1772,7 +1778,7 @@ pub(crate) fn open_global_config(runtime: &espalier_git::GitRuntime) -> Result<(
     std::process::Command::new("notepad.exe").arg(path).spawn().map(|_| ()).map_err(|e| format!("Couldn't open the file: {e}"))
 }
 
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
 }
 

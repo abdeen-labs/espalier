@@ -86,6 +86,7 @@ icons! {
     Sidebar => "panel-left", "sidebar.left";
     Copy => "copy", "doc.on.doc";
     Merge => "git-merge", "arrow.triangle.merge";
+    Reload => "rotate-cw", "arrow.clockwise";
     Fetch => "refresh-cw", "arrow.trianglehead.2.clockwise.rotate.90";
     NoUpstream => "circle-dashed", "circle.dashed";
     ForcePush => "triangle-exclamation-point", "exclamationmark.arrow.trianglehead.counterclockwise.rotate.90";

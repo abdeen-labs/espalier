@@ -61,7 +61,7 @@ pub struct Store {
     #[serde(default)]
     pub last_clone_location: Option<PathBuf>,
     #[serde(default)]
-    pub last_create_location: Option<PathBuf>,
+    pub clone_source: crate::cloning::CloneSource,
     /// The sidebar's sections opened or closed by hand.
     #[serde(default)]
     pub sidebar_expanded: std::collections::BTreeMap<String, bool>,
@@ -76,6 +76,8 @@ pub struct Store {
     /// What was written for other git apps to use the accounts' identities.
     #[serde(default)]
     pub shared_identities: Option<crate::commit_identities::Shared>,
+    #[serde(default)]
+    pub has_shown_welcome: bool,
     /// How diffs show.
     #[serde(default)]
     pub diff: crate::diff_view::DiffPreferences,

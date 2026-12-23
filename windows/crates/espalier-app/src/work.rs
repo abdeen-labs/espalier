@@ -383,13 +383,19 @@ impl MainWindow {
 
     /// Whether the window shows Home now.
     pub(crate) fn is_on_home(&self) -> bool {
-        self.work.is_home && !self.store.repositories.is_empty()
+        self.work.is_home && !self.store.repositories.is_empty() && self.shown_clone().is_none()
+    }
+
+    /// Whether the window shows the open repository: not Home, nor a clone.
+    pub(crate) fn shows_repository(&self) -> bool {
+        self.has_repository() && !self.is_on_home() && self.shown_clone().is_none()
     }
 
     pub(crate) fn show_home(&mut self, cx: &mut Context<Self>) {
         self.popover = None;
         self.pending_focus = Some(self.work_focus.clone());
         self.scan_watched_folders(cx);
+        self.hide_clone();
         self.work.is_home = true;
         self.note_opened();
         cx.notify();
@@ -482,7 +488,7 @@ impl MainWindow {
             let others = self.work.known.get(&repository).into_iter().flat_map(|k| &k.worktrees).map(|p| key_of(p));
             rows.extend(others.filter(|k| *k != repository).map(|k| row(k, false)));
         }
-        let open = (!self.is_on_home() && self.has_repository()).then(|| key_of(&self.path));
+        let open = self.shows_repository().then(|| key_of(&self.path));
         let inputs: Vec<Input> = rows
             .iter()
             .map(|r| Input {
@@ -585,7 +591,7 @@ impl MainWindow {
         let mut paths = Vec::new();
         for (path, state) in read.worktrees {
             let key = key_of(&path);
-            let is_open = !self.is_on_home() && key == open;
+            let is_open = self.shows_repository() && key == open;
             let record = self.work.saved.records.entry(key).or_default();
             // Another branch has another pull request.
             if record.state.as_ref().is_some_and(|s| s.head != state.head) {
@@ -1142,13 +1148,13 @@ impl MainWindow {
         self.work.is_scanning = true;
         let listed: HashSet<String> = self.store.repositories.iter().map(|r| key_of(&r.path)).collect();
         let excluded: HashSet<String> = self.store.preferences.watched_folder_exclusions.iter().map(|p| key_of(p)).collect();
-        let cloning = self.cloning_path(cx).map(|p| key_of(&p));
+        let cloning: Vec<String> = self.cloning.tasks.iter().map(|t| key_of(&t.request.path)).collect();
         let looked_in = folder.clone();
         let job = cx.background_executor().spawn(async move {
             let found = espalier_core::discovery::repositories_in(&looked_in, &|| false);
             let is_new = |p: &PathBuf| {
                 let key = key_of(p);
-                !listed.contains(&key) && !excluded.contains(&key) && cloning.as_ref() != Some(&key)
+                !listed.contains(&key) && !excluded.contains(&key) && !cloning.contains(&key)
             };
             found.into_iter().filter(is_new).map(|p| (remote_url(&runtime, &p), p)).collect::<Vec<_>>()
         });
@@ -1213,7 +1219,7 @@ fn joined(names: &[String]) -> String {
     }
 }
 
-fn remote_url(runtime: &GitRuntime, path: &Path) -> Option<String> {
+pub(crate) fn remote_url(runtime: &GitRuntime, path: &Path) -> Option<String> {
     let options = ExecOptions { success_exit_codes: vec![0, 1], ..Default::default() };
     let out = runtime.git(&["config", "--get", "remote.origin.url"], path, "getRemoteURL", &options).ok()?;
     Some(out.stdout_text().trim().to_string()).filter(|url| !url.is_empty())

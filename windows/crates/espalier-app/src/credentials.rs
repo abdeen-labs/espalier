@@ -207,6 +207,9 @@ impl MainWindow {
             let mut known = locked(&self.prompts.known);
             known.accounts = self.github.accounts.accounts().to_vec();
             known.chosen = self.store.repositories.iter().filter_map(|r| Some((r.path.clone(), r.account.clone()?))).collect();
+            for clone in &self.cloning.tasks {
+                known.chosen.extend(clone.request.account.clone().map(|key| (clone.request.path.clone(), key)));
+            }
             // A worktree uses its repository's.
             if let Some(key) = self.store.record(&self.path).and_then(|r| r.account.clone()) {
                 known.chosen.push((self.path.clone(), key));

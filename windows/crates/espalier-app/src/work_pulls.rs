@@ -459,7 +459,7 @@ impl MainWindow {
             *failures += 1;
             *until = now + backoff(*failures, wait).as_secs() as i64;
         }
-        let open = (!self.is_on_home() && self.has_repository()).then(|| key_of(&self.path));
+        let open = self.shows_repository().then(|| key_of(&self.path));
         for (branch, answer) in answers.branches {
             // It may have switched to another branch since.
             let Some(entry) = self.work_pulls.entries.get_mut(&branch.worktree).filter(|e| e.branch == branch.name) else { continue };

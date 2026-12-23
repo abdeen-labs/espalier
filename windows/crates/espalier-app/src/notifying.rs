@@ -250,7 +250,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .child(self.avatar(&event.author, "", 24.))
+            .child(self.github_avatar(&event.author, &event.avatar_url, 24.))
             .child(icon(glyph, 13., t.col(color)))
             .child(sans(div().min_w_0(), &t, text_style::CALLOUT, 400).text_color(t.col(d.text)).child(format!("@{} {} your pull request", event.author, event.verb)))
             .children(event.at.map(|_| faint("·".into())))

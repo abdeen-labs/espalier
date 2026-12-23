@@ -101,6 +101,10 @@ pub struct MainWindow {
     pub(crate) suppresses_question: bool,
     /// A repository just cloned, asked about when it proves to be a fork.
     pub(crate) asks_fork_use: Option<PathBuf>,
+    pub(crate) cloning: crate::cloning::Cloning,
+    pub(crate) avatars: crate::avatars::Avatars,
+    /// The first run's steps, until they're done.
+    pub(crate) welcome: Option<crate::welcome::Welcome>,
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
     /// The keyboard is on the shown diff.
@@ -233,6 +237,7 @@ impl MainWindow {
         if self.menu.take().is_some() || self.whitespace_hint.take().is_some() || self.palette.take().is_some() || (self.sheet.is_none() && (self.reachability.take().is_some() || self.reorder.take().is_some())) {
         } else if self.sheet.is_some() || self.shows_prompt() {
             self.cancel_sheet(cx);
+        } else if self.notice.is_none() && self.leave_welcome_step(cx) {
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
         } else if self.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_fetch_failure() || self.close_composer_popover() {
@@ -303,6 +308,11 @@ impl MainWindow {
             if window.is_window_active() {
                 this.refresh(cx);
                 this.scan_watched_folders(cx);
+                match &mut this.sheet {
+                    Some(crate::branches::Sheet::CloneRepository(sheet)) => sheet.check_again(),
+                    Some(crate::branches::Sheet::CreateRepository(sheet)) => sheet.check_again(),
+                    _ => {}
+                }
             }
         })
         .detach();
@@ -414,6 +424,9 @@ impl MainWindow {
             waiting_sheets: Vec::new(),
             suppresses_question: false,
             asks_fork_use: None,
+            cloning: Default::default(),
+            avatars: Default::default(),
+            welcome: (!store.has_shown_welcome && store.repositories.is_empty()).then(Default::default),
             preview_diff: Default::default(),
             diff_focus: cx.focus_handle(),
             is_diff_focused: false,
@@ -437,9 +450,10 @@ impl MainWindow {
         }
         // The folder it was started with, else the repository open last.
         let opens_home = path.is_none() && this.store.preferences.shows_home;
-        let start = path.or_else(|| this.store.selected.clone());
-        if let Some(start) = start {
-            this.open_repository(&start, cx);
+        if let Some(path) = path {
+            this.add_paths(&[path], cx);
+        } else if let Some(selected) = this.store.selected.clone() {
+            this.open_repository(&selected, cx);
         }
         if opens_home {
             this.show_home(cx);
@@ -539,6 +553,10 @@ impl Render for MainWindow {
         if let Some(message) = self.pending_message.take() {
             self.set_message(&message, cx);
         }
+        self.follow_avatars(window, cx);
+        self.follow_welcome(window, cx);
+        self.follow_cloning(window, cx);
+        self.follow_create(cx);
         self.follow_place(cx);
         self.follow_github(cx);
         self.follow_protection(cx);
@@ -596,11 +614,18 @@ impl Render for MainWindow {
         if self.is_on_home() && self.sheet.is_none() && window.focused(cx).is_none() {
             window.focus(&self.work_focus, cx);
         }
-        let shown = if self.is_on_home() { &Err(String::new()) } else { &self.snapshot };
+        if let Some(welcome) = &self.welcome {
+            let view = self.welcome_view(welcome, cx);
+            let (alert, sheet, menu) = (self.alert_layer(cx), self.sheet_layer(cx), self.menu_layer(window, cx));
+            return root.relative().child(view).children(sheet).children(alert).children(menu);
+        }
+        let shown = if self.is_on_home() || self.shown_clone().is_some() { &Err(String::new()) } else { &self.snapshot };
         let snapshot = match shown {
             Ok(s) => s.clone(),
             Err(message) => {
-                let body = if self.is_on_home() {
+                let body = if let Some(clone) = self.shown_clone() {
+                    self.cloning_view(clone, cx).into_any_element()
+                } else if self.is_on_home() {
                     self.home_screen(cx).into_any_element()
                 } else if self.has_repository() {
                     let place = self.card().flex_1().min_w_0().child(self.unavailable_place(message, cx));
@@ -887,28 +912,6 @@ impl MainWindow {
         ref_type(pill, t)
     }
 
-    /// The round monogram standing in for an author's avatar, in a tone
-    /// chosen by their email.
-    pub(crate) fn avatar(&self, name: &str, email: &str, size: f32) -> Div {
-        let t = &self.theme;
-        // A monogram: the initials in white on the person's color, at 0.42 of
-        // the size for two letters and 0.5 for one, medium.
-        let tone = espalier_theme::monogram::color(name, email);
-        let initials = espalier_theme::monogram::initials(name, email);
-        let scale = if initials.chars().count() > 1 { 0.42 } else { 0.5 };
-        let el = div()
-            .flex_shrink_0()
-            .size(px(size))
-            .rounded_full()
-            .bg(t.col(tone))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(gpui::white())
-            .child(initials);
-        sans(el, t, size * scale / t.definition.fonts.text_scale, 500)
-    }
-
     fn toolbar(&self, snapshot: Option<&RepoSnapshot>, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let shows_column = self.shows_sidebar && self.store.preferences.sidebar_style == crate::rail::SidebarStyle::Hidden;
@@ -1046,6 +1049,12 @@ impl MainWindow {
                     .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.record(&self.path).and_then(|r| r.alias.clone()).unwrap_or_else(|| s.name.clone()))))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
                     .child(branch)
+            }
+            None if self.shown_clone().is_some() => {
+                let name = self.shown_clone().map(|c| crate::home::repository_name(&c.request.path)).unwrap_or_default();
+                location
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(format!("Cloning {name}"))))
+                    .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
             }
             None if self.is_on_home() => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
@@ -1205,7 +1214,12 @@ impl MainWindow {
                 .child(div().w(px(WINDOW_EDGE)));
         }
 
-        // Windows' caption buttons, quiet glyphs at the toolbar's end.
+        bar.children(self.caption_buttons())
+    }
+
+    /// Windows' caption buttons, quiet glyphs at the toolbar's end.
+    pub(crate) fn caption_buttons(&self) -> [gpui::Stateful<Div>; 3] {
+        let t = &self.theme;
         let caption = |glyph: Icon, area: WindowControlArea| {
             div()
                 .id(glyph.path())
@@ -1220,9 +1234,7 @@ impl MainWindow {
                 .window_control_area(area)
                 .child(icon(glyph, if glyph == Icon::Maximize { 12. } else { 15. }, t.col(t.definition.text2)))
         };
-        bar.child(caption(Icon::Minimize, WindowControlArea::Min))
-            .child(caption(Icon::Maximize, WindowControlArea::Max))
-            .child(caption(Icon::Close, WindowControlArea::Close))
+        [caption(Icon::Minimize, WindowControlArea::Min), caption(Icon::Maximize, WindowControlArea::Max), caption(Icon::Close, WindowControlArea::Close)]
     }
 
     fn history_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {

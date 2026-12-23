@@ -630,3 +630,127 @@ fn open_issues_are_kept_and_closed_ones_dropped() {
     assert_eq!(numbers(open.matching("")), [31, 12]);
     assert_eq!(numbers(open.matching("3")), [31]);
 }
+
+fn repository_json(owner: &str, name: &str) -> String {
+    format!(
+        r#"{{"name":"{name}","owner":{{"login":"{owner}","avatar_url":""}},"html_url":"https://github.com/{owner}/{name}","clone_url":"https://github.com/{owner}/{name}.git","ssh_url":"git@github.com:{owner}/{name}.git","default_branch":"trunk","private":false,"fork":true,"archived":true}}"#
+    )
+}
+
+fn listed(mock: &Mock) -> (Vec<String>, bool) {
+    let mut names = Vec::new();
+    let api = Api { endpoint: DOT_COM_API, token: "tok", transport: mock };
+    let is_all = api.repositories(&mut |page| names.extend(page.into_iter().map(|r| r.name))).is_ok();
+    (names, is_all)
+}
+
+#[test]
+fn an_accounts_repositories_are_listed_whole_or_said_not_to_be() {
+    // A deleted user's repository has no owner.
+    let page = format!(r#"[{},{{"name":"ghost","owner":null}}]"#, repository_json("octo", "one"));
+    assert_eq!(listed(&Mock::answering(&[(200, &page)])), (vec!["one".into()], true));
+
+    let more = |name: &str, next: &str| Ok(Response { status: 200, body: format!("[{}]", repository_json("octo", name)).into_bytes(), link: Some(format!("<{next}>; rel=\"next\"")), ..Default::default() });
+    let last = |name: &str| Ok(Response { status: 200, body: format!("[{}]", repository_json("octo", name)).into_bytes(), ..Default::default() });
+    let mock = Mock::default();
+    // The collaborator's list fails; the member's still comes.
+    let failed = Ok(Response { status: 500, ..Default::default() });
+    mock.answers.lock().unwrap().extend([more("one", "https://api.github.com/user/repos?page=2"), more("one", "https://api.github.com/user/repos?affiliation=owner&page=2"), last("two"), failed, last("three")]);
+    assert_eq!(listed(&mock), (["one", "one", "two", "three"].map(String::from).to_vec(), false));
+    let asked: Vec<String> = mock.asked.lock().unwrap().iter().map(|a| a.0.clone()).collect();
+    assert_eq!(asked[2], "https://api.github.com/user/repos?affiliation=owner&page=2");
+    assert_eq!(listed(&Mock::answering(&[(401, "{}")])), (vec![], false));
+}
+
+#[test]
+fn what_to_clone_is_looked_up_with_whoever_can_see_it() {
+    let accounts = [account("work", "https://ghe.example.com/api/v3", "ent"), account("octo", DOT_COM_API, "tok"), account("other", DOT_COM_API, "tok2")];
+    let found = repository_json("octo", "new-name");
+    let typed = "https://github.com/octo/old.git";
+    let (missing, down) = ((404, "{}"), (500, "{}"));
+    let url = Named { host: Some("github.com"), owner: "octo", name: "old", is_ssh: false };
+    let ssh = Named { is_ssh: true, ..url };
+    let name = Named { host: None, ..url };
+    let elsewhere = Named { host: Some("gitlab.com"), ..url };
+    let https = Ok("https://github.com/octo/new-name.git");
+    let cases: Vec<(&str, Option<Named>, Vec<(u16, &str)>, Result<&str, bool>)> = vec![
+        ("the second account sees it", Some(url), vec![missing, (200, &found)], https),
+        ("nobody signed in does", Some(url), vec![missing, missing, (200, &found)], https),
+        ("one couldn't be asked", Some(url), vec![down, missing, missing], Ok(typed)),
+        ("nobody can see it", Some(url), vec![missing, missing, missing], Err(false)),
+        ("SSH keys may have access", Some(ssh), vec![missing, missing, missing], Ok(typed)),
+        ("SSH stays SSH", Some(ssh), vec![(200, &found)], Ok("git@github.com:octo/new-name.git")),
+        ("another server", Some(elsewhere), vec![], Ok(typed)),
+        ("a folder", None, vec![], Ok(typed)),
+        ("a name on an Enterprise server", Some(name), vec![missing, missing, (200, &found)], https),
+        ("a name nobody has", Some(name), vec![missing, missing, missing, missing], Err(false)),
+        ("a name while GitHub is down", Some(name), vec![down, down, missing, down], Err(true)),
+        ("a name, with only the signed-out limit reached", Some(name), vec![missing, missing, missing, down], Err(false)),
+    ];
+    for (what, named, answers, expected) in cases {
+        let mock = Mock::answering(&answers);
+        let result = resolve_clone(&mock, &accounts, None, typed, named).map(|i| i.url);
+        match expected {
+            Ok(url) => assert_eq!(result.as_deref(), Ok(url), "{what}"),
+            Err(names_it) => assert_eq!(result.unwrap_err().contains("octo/old"), names_it, "{what}"),
+        }
+        assert!(mock.answers.lock().unwrap().is_empty(), "{what}");
+    }
+    // One picked from an account's list asks no other.
+    let info = resolve_clone(&Mock::answering(&[missing]), &accounts, Some(&accounts[1]), typed, Some(url)).unwrap();
+    assert_eq!((info.url.as_str(), info.default_branch), (typed, None));
+    let wiki = "https://github.com/octo/old.wiki.git";
+    assert_eq!(resolve_clone(&Mock::default(), &accounts, None, wiki, Some(url)).unwrap().url, wiki);
+}
+
+#[test]
+fn repositories_are_grouped_with_the_accounts_own_first() {
+    let all: Vec<Repository> = [("zeta", "b"), ("Acme", "Beta"), ("OCTO", "y"), ("Acme", "alpha")].map(|(o, n)| serde_json::from_str(&repository_json(o, n)).unwrap()).into();
+    let names = |filter: &str| -> Vec<(String, Vec<String>)> {
+        group_by_owner(&all, "octo", filter).into_iter().map(|g| (g.owner.login, g.repositories.into_iter().map(|r| r.name).collect())).collect()
+    };
+    let group = |owner: &str, names: &[&str]| (owner.to_string(), names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+    assert_eq!(names(""), [group("OCTO", &["y"]), group("Acme", &["alpha", "Beta"]), group("zeta", &["b"])]);
+    assert_eq!(names("acme/B"), [group("Acme", &["Beta"])]);
+}
+
+#[test]
+fn an_avatar_s_token_goes_only_to_its_own_server() {
+    let server = "https://git.example.com/api/v3";
+    let accounts = [account("amal", DOT_COM_API, "dotcom"), account("amal", server, "own")];
+    let by = |url: Option<&str>, endpoint: &str| AvatarUser { name: "Amal".into(), email: "a@b.c".into(), url: url.map(Into::into), endpoint: Some(endpoint.into()) };
+    let picture = || Ok(Response { status: 200, body: b"picture".to_vec(), ..Default::default() });
+    let cases = [
+        ("its avatars", by(None, server), Some("token own")),
+        ("GitHub.com's need none", by(None, DOT_COM_API), None),
+        ("an address that only looks like one", by(Some("https://evil.example/api/v3/enterprise/avatars/u/1"), DOT_COM_API), None),
+        ("a server nobody signed in to", by(None, "https://other.example.com/api/v3"), None),
+    ];
+    for (name, user, expected) in cases {
+        let mock = Mock::default();
+        mock.answers.lock().unwrap().push_back(picture());
+        assert_eq!(load_avatar(&mock, &accounts, &user, 36), Avatar::Picture(b"picture".to_vec()), "{name}");
+        let asked = mock.asked.lock().unwrap();
+        let token = asked[0].1.iter().find(|(key, _)| *key == "Authorization").map(|(_, value)| value.as_str());
+        assert_eq!(token, expected, "{name}");
+        // Nor is a request with one sent on elsewhere.
+        assert_eq!(asked[0].3, expected.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn an_avatar_that_failed_differs_from_none() {
+    let user = AvatarUser { email: "a@b.c".into(), url: Some("https://avatars.example/1".into()), ..Default::default() };
+    let status = |status: u16| Ok(Response { status, body: b"x".to_vec(), ..Default::default() });
+    let cases = [
+        ("the second address has it", vec![status(404), status(200)], Avatar::Picture(b"x".to_vec())),
+        ("neither has", vec![status(404), status(500)], Avatar::Failed),
+        ("no connection", vec![Err(TransportError::Unreachable), Err(TransportError::TimedOut)], Avatar::Failed),
+    ];
+    for (name, answers, expected) in cases {
+        let mock = Mock::default();
+        mock.answers.lock().unwrap().extend(answers);
+        assert_eq!(load_avatar(&mock, &[], &user, 36), expected, "{name}");
+    }
+    assert_eq!(load_avatar(&Mock::default(), &[], &AvatarUser::default(), 36), Avatar::None);
+}

@@ -125,6 +125,9 @@ pub struct ExecOptions {
     pub uses_own_helpers: bool,
     /// Follows the operation's processes, so it can be stopped.
     pub stop: Option<crate::Stop>,
+    /// The repository whose account signs in, when git runs elsewhere: a
+    /// clone's folder isn't there yet.
+    pub signs_in_for: Option<PathBuf>,
 }
 
 /// Standard error with only the last of each line's updates, which end in a

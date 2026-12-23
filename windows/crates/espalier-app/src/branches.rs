@@ -75,9 +75,9 @@ pub enum Sheet {
     /// "Publish Repository".
     Publish(Box<crate::publishing::PublishSheet>),
     /// "Clone a Repository".
-    CloneRepository(crate::home::CloneSheet),
+    CloneRepository(Box<crate::cloning::CloneSheet>),
     /// "Create a New Repository".
-    CreateRepository(crate::home::CreateSheet),
+    CreateRepository(Box<crate::create_repository::CreateSheet>),
     /// "How are you planning to use this fork?", with its parent and own
     /// names.
     CreateFork(crate::protection::ForkStep),
@@ -321,7 +321,7 @@ impl MainWindow {
             Confirmed::DiscardFiles(files) => confirm.discard || files.len() > 1,
             Confirmed::DiscardLines { .. } => confirm.discard,
             Confirmed::DiscardPermanently(_) => confirm.discard_permanently,
-            Confirmed::Quit => confirm.quit_with_message || self.busy.is_some(),
+            Confirmed::Quit => confirm.quit_with_message || self.busy.is_some() || self.is_cloning(),
             Confirmed::DiscardStash { .. } => confirm.discard_stash,
             // Undoing a merge always asks.
             Confirmed::UndoCommit { sha } => {
@@ -344,6 +344,14 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.confirm_prompt(cx);
         }
+        // Return closes an error.
+        if self.sheet.is_none() && self.welcome.is_some() && self.notice.is_none() {
+            return self.confirm_welcome(cx);
+        }
+        if self.sheet.is_none() && self.notice.as_ref().is_some_and(|n| n.is_error()) {
+            self.notice = None;
+            return cx.notify();
+        }
         if !self.can_confirm_sheet(cx) {
             return;
         }
@@ -355,7 +363,7 @@ impl MainWindow {
         }
         match self.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
-            Some(Sheet::CloneRepository(sheet)) => self.start_clone(sheet, cx),
+            Some(Sheet::CloneRepository(sheet)) => self.resolve_and_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
             Some(Sheet::Confirm { action, .. }) => {
                 if std::mem::take(&mut self.suppresses_question) {
@@ -452,6 +460,11 @@ impl MainWindow {
 
     /// Whether the open sheet's default button does anything yet.
     fn can_confirm_sheet(&self, cx: &gpui::App) -> bool {
+        match &self.sheet {
+            Some(Sheet::CloneRepository(sheet)) => return sheet.can_clone(cx),
+            Some(Sheet::CreateRepository(sheet)) => return sheet.can_create(cx),
+            _ => {}
+        }
         let Ok(s) = &self.snapshot else { return true };
         let valid = |name: &Entity<TextField>, renaming: Option<&str>| {
             let (sanitized, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
@@ -501,7 +514,7 @@ impl MainWindow {
                 self.settle_publish_account(cx);
                 cx.notify();
             }
-            None if self.ai_conflicts.is_shown() => self.focus_sheet(window, cx),
+            None if self.ai_conflicts.is_shown() || self.notice.as_ref().is_some_and(|n| n.is_error()) => self.focus_sheet(window, cx),
             None => {
                 if let Some(Some(handle)) = self.focus_before_sheet.take() {
                     window.focus(&handle, cx);
@@ -543,6 +556,7 @@ impl MainWindow {
             // What it writes is under way.
             Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
             Some(Sheet::Publish(sheet)) => sheet.is_publishing,
+            Some(Sheet::CreateRepository(sheet)) => sheet.is_creating,
             _ => false,
         };
         if !stays {
@@ -679,9 +693,9 @@ impl MainWindow {
             return self.prompt_layer(cx);
         }
         let sheet = self.sheet.as_ref()?;
-        let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
-            Sheet::CloneRepository(_) | Sheet::CreateRepository(_) => parts?,
+            Sheet::CloneRepository(sheet) => return self.clone_layer(sheet, cx),
+            Sheet::CreateRepository(sheet) => return self.create_layer(sheet, cx),
             Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
             Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
             Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
@@ -998,6 +1012,8 @@ impl MainWindow {
             Some(Sheet::PullRequest(sheet)) => sheet.is_creating(),
             Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
             Some(Sheet::Publish(sheet)) => sheet.is_publishing,
+            Some(Sheet::CloneRepository(sheet)) => sheet.is_resolving,
+            Some(Sheet::CreateRepository(sheet)) => sheet.is_creating,
             _ => self.is_bypassing_secret(),
         };
         let buttons = div()

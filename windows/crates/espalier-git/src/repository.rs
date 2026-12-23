@@ -4,8 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::working::{create_commit, FileToCommit};
-use crate::{get_status, ExecOptions, GitError, GitRuntime};
+use crate::{ExecOptions, GitError, GitRuntime};
 
 /// A remote URL's parts (GitRemoteURL).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,7 +81,9 @@ pub fn parse_repository_identifier(input: &str) -> Option<RepositoryIdentifier> 
     let pieces: Vec<&str> = input.split('/').collect();
     if pieces.len() == 2 {
         let name = pieces[1].strip_suffix(".git").unwrap_or(pieces[1]);
-        if !pieces[0].is_empty() && !name.is_empty() {
+        // "D:/tides" is a folder.
+        let is_folder = pieces[0].contains([':', '\\']);
+        if !pieces[0].is_empty() && !name.is_empty() && !is_folder {
             return Some(RepositoryIdentifier { hostname: None, owner: pieces[0].into(), name: name.into() });
         }
     }
@@ -160,44 +161,6 @@ pub fn sanitized_repository_name(name: &str) -> String {
     result
 }
 
-/// Creates a repository at `path` (making the folder if it's missing) on
-/// the default branch, `init.defaultBranch` or else `main`. With
-/// `readme`, writes README.md (`# name`, then the description) and makes
-/// the initial commit of it.
-pub fn create_repository(
-    runtime: &GitRuntime,
-    path: &Path,
-    name: &str,
-    description: &str,
-    readme: bool,
-    base: &ExecOptions,
-) -> Result<(), GitError> {
-    std::fs::create_dir_all(path).map_err(|e| GitError::Parse(format!("Couldn't create the folder: {e}")))?;
-    let mut options = base.clone();
-    options.success_exit_codes = vec![0, 1];
-    let configured = runtime.git(&["config", "--global", "init.defaultBranch"], path, "getDefaultBranch", &options)?;
-    let branch = Some(configured.stdout_text().trim().to_string()).filter(|b| configured.exit_code == 0 && !b.is_empty()).unwrap_or_else(|| "main".into());
-    runtime.git(&["-c", &format!("init.defaultBranch={branch}"), "init"], path, "initGitRepository", base)?;
-    if !description.is_empty() {
-        let _ = std::fs::write(path.join(".git").join("description"), format!("{description}\n"));
-    }
-    if readme {
-        let contents = if description.is_empty() { format!("# {name}\n") } else { format!("# {name}\n{description}\n") };
-        std::fs::write(path.join("README.md"), contents).map_err(|e| GitError::Parse(format!("Couldn't write README.md: {e}")))?;
-        let status = get_status(runtime, path, true)?.ok_or_else(|| GitError::Parse("Unable to read the status of the new repository.".into()))?;
-        let files: Vec<FileToCommit> = status
-            .files
-            .into_iter()
-            .filter(|f| f.path.eq_ignore_ascii_case("README.md"))
-            .map(|file| FileToCommit { file, lines: None })
-            .collect();
-        if !files.is_empty() {
-            create_commit(runtime, path, "Initial commit", &files, base)?;
-        }
-    }
-    Ok(())
-}
-
 /// Clone progress: what git is doing and how far, from 0 to 1 (git's
 /// counting, compressing, receiving and resolving, weighted as desktop
 /// weighs them).
@@ -229,33 +192,63 @@ pub fn parse_clone_progress(line: &str) -> Option<CloneProgress> {
 }
 
 /// Clones `url` into `path` with its submodules, telling progress as it
-/// goes. A failed clone leaves no folder behind that it made.
+/// goes. An empty repository starts on `default_branch`. A clone that fails
+/// or is stopped leaves nothing behind that it made.
 pub fn clone_repository(
     runtime: &GitRuntime,
     url: &str,
     path: &Path,
+    default_branch: Option<&str>,
     base: &ExecOptions,
     on_progress: &mut dyn FnMut(CloneProgress),
 ) -> Result<(), GitError> {
     let parent = path.parent().ok_or_else(|| GitError::Parse("Choose a folder to clone into.".into()))?;
     std::fs::create_dir_all(parent).map_err(|e| GitError::Parse(format!("Couldn't create the folder: {e}")))?;
     let existed = path.exists();
+    // Only an empty folder's new files can be the clone's.
+    let was_empty = std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none());
     let target = path.to_string_lossy().into_owned();
+    let branch = default_branch.map(|b| format!("init.defaultBranch={b}"));
+    let mut args = branch.as_ref().map_or(Vec::new(), |b| vec!["-c", b.as_str()]);
+    args.extend(["clone", "--recursive", "--progress", "--", url, &target]);
+    let options = ExecOptions { signs_in_for: Some(path.into()), ..base.clone() };
     let result = runtime.git_with_progress(
-        &["clone", "--recursive", "--progress", "--", url, &target],
+        &args,
         parent,
         "clone",
-        base,
+        &options,
         &mut |line| {
             if let Some(progress) = parse_clone_progress(line) {
                 on_progress(progress);
             }
         },
     );
+    // Stopped as it finished.
+    let result = if base.stop.as_ref().is_some_and(|s| s.is_stopped()) { Err(GitError::Stopped) } else { result };
     if result.is_err() && !existed {
-        let _ = std::fs::remove_dir_all(path);
+        remove_all(path);
+    } else if result.is_err() && was_empty {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                remove_all(&entry.path());
+            } else {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
     }
     result.map(|_| ())
+}
+
+/// Removes a folder, trying again while a stopped git's processes still
+/// hold files in it.
+fn remove_all(path: &Path) {
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(path).is_ok() || !path.exists() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    log::error!("Unable to remove what a clone left");
 }
 
 #[cfg(test)]
@@ -283,6 +276,9 @@ mod tests {
         assert_eq!(clone_folder_name("octocat/spoon-knife").as_deref(), Some("spoon-knife"));
         assert_eq!(clone_folder_name("octocat/spoon-knife.git").as_deref(), Some("spoon-knife"));
         assert_eq!(clone_folder_name("nonsense"), None);
+        // A folder is not an owner and name.
+        assert_eq!(clone_folder_name("D:/tides"), None);
+        assert_eq!(clone_folder_name("D:\\repos/tides"), None);
         assert_eq!(clone_url("octocat/spoon-knife"), "https://github.com/octocat/spoon-knife.git");
         assert_eq!(clone_url(" https://example.com/a/b.git "), "https://example.com/a/b.git");
     }

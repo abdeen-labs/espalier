@@ -86,6 +86,12 @@ impl Stop {
         ended
     }
 
+    /// Stops for good, what hasn't started yet too.
+    pub fn cancel(&self) {
+        self.0.is_stopped.store(true, Ordering::SeqCst);
+        self.end();
+    }
+
     fn end(&self) -> bool {
         // Held, so git can't be waited for, and its id reused, meanwhile.
         let running = self.running();

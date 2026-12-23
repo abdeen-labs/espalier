@@ -8,6 +8,7 @@ mod branch_edits;
 pub mod branching;
 pub mod changes;
 mod config;
+mod creating;
 mod credentials;
 mod describe;
 mod expansion;
@@ -71,8 +72,12 @@ pub use availability::{add_safe_directory, repository_type, RepositoryType};
 pub use undoing::{cherry_pick_onto, commits_left_behind, continue_undoable, go_back, run_undoable, undo_operation, CherryPickTarget, OperationUndo, StartedOperation, UndoOffer, Undoable, UndoableKind};
 pub use rewriting::{abort_sequencer, checkout_commit, cherry_pick, combined_message, continue_sequencer, reorder, reset_to, revert, squash};
 pub use repository::{
-    clone_folder_name, clone_repository, clone_url, create_repository, parse_remote, parse_repository_identifier, repository_root,
+    clone_folder_name, clone_repository, clone_url, parse_remote, parse_repository_identifier, repository_root,
     sanitized_repository_name, urls_match, validate_clone_path, CloneProgress, RemoteUrl,
+};
+pub use creating::{
+    check_destination, existing_files, fill_repository, git_ignore_names, init_repository, licenses, new_repository_path, CreateRequest, Destination,
+    ExistingFiles, License,
 };
 pub use runner::{ExecOptions, GitOutput, GitRuntime};
 pub use status::{get_status, AppFileStatusKind, FileEntry, StatusResult, UnmergedEntrySummary, WorkingDirectoryFile};

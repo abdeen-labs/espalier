@@ -94,6 +94,7 @@ pub enum MenuAction {
     Ignore(espalier_git::Ignore),
     /// Asks, then takes a repository off the list.
     RemoveRepository(PathBuf),
+    CancelClone(u64),
     DismissWork(Box<espalier_core::work::Piece>),
     UndismissWork(String),
     TogglePin(String),
@@ -456,25 +457,31 @@ impl MainWindow {
         let (list, width, height) = self.menu_card("context-menu", &menu.entries, menu.submenu, cx);
         // Kept inside the window, flipping up or left near an edge.
         let viewport = window.viewport_size();
+        // One taller than the window scrolls.
+        let tallest = f32::from(viewport.height) - 16.;
+        let fit = |card: gpui::Stateful<gpui::Div>, height: f32| if height > tallest { (card.block().max_h(px(tallest)).overflow_y_scroll(), tallest) } else { (card, height) };
+        let (list, height) = fit(list, height);
         let mut x = menu.position.x;
         let mut y = menu.position.y;
         if f32::from(x) + width > f32::from(viewport.width) - 8. {
             x -= px(width);
         }
         if f32::from(y) + height > f32::from(viewport.height) - 8. {
-            y -= px(height);
+            y = (y - px(height)).max(px(8.)).min(viewport.height - px(height + 8.));
         }
         let list = list.left(x).top(y);
         let mut nested = None;
         let submenu = menu.submenu.and_then(|ix| {
             let MenuEntry::Submenu { entries, .. } = menu.entries.get(ix)? else { return None };
             let (card, card_width, height) = self.menu_card(SUBMENU, entries, menu.nested, cx);
+            let (card, height) = fit(card, height);
             let left = x + px(width - 3.);
             let above: f32 = menu.entries[..ix].iter().map(|e| self.entry_height(e)).sum();
             let top = (y + px(above)).min(viewport.height - px(height + 8.)).max(px(8.));
             nested = menu.nested.and_then(|ix| {
                 let MenuEntry::Submenu { entries: inner, .. } = entries.get(ix)? else { return None };
                 let (card, width, height) = self.menu_card("nested-menu", inner, None, cx);
+                let (card, height) = fit(card, height);
                 let above: f32 = entries[..ix].iter().map(|e| self.entry_height(e)).sum();
                 let left = (left + px(card_width - 3.)).min(viewport.width - px(width + 8.)).max(px(8.));
                 Some(card.left(left).top((top + px(above)).min(viewport.height - px(height + 8.)).max(px(8.))))
@@ -554,6 +561,7 @@ impl MainWindow {
             MenuAction::DismissWork(piece) => self.dismiss_work(&piece, cx),
             MenuAction::UndismissWork(repository) => self.undismiss_work(&repository, cx),
             MenuAction::TogglePin(repository) => self.toggle_pin(&repository, cx),
+            MenuAction::CancelClone(id) => self.cancel_clone(id, cx),
             MenuAction::RemoveRepository(path) => self.request_remove_repository(path, cx),
             MenuAction::OpenUrl(url) => cx.open_url(&url),
             MenuAction::CheckOutPullRequest(number) => self.check_out_pull_request(number, false, cx),

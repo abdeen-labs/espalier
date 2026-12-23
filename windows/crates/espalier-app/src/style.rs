@@ -43,6 +43,21 @@ pub fn mono<E: Styled>(el: E, theme: &Theme, size: f32, weight: Weight) -> E {
         .font_weight(FontWeight(weight as f32))
 }
 
+/// A sentence with a path or a name in the code face.
+pub(crate) fn with_mono(before: &str, name: &str, after: &str, theme: &Theme) -> gpui::StyledText {
+    let fonts = theme.definition.fonts;
+    let color = theme.col(theme.definition.text3);
+    let run = |text: &str, family: &'static str| gpui::TextRun {
+        len: text.len(),
+        font: gpui::Font { weight: FontWeight(drawn_weight(theme, 400)), ..gpui::font(family) },
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    gpui::StyledText::new(format!("{before}{name}{after}")).with_runs(vec![run(before, fonts.text_family), run(name, fonts.code_family), run(after, fonts.text_family)])
+}
+
 /// A floating card's ring and soft shadow: the raised shadow 1 down,
 /// blurred 3, and the raised ring as a hairline around it.
 /// The lip a filled capsule stands on: a deeper shade of its fill.
