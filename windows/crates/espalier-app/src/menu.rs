@@ -101,7 +101,14 @@ pub enum MenuAction {
     BranchFromCommit(String),
     TagCommit(String),
     DeleteTag(String),
-    CherryPick(String),
+    CherryPick(Vec<String>),
+    /// Opens the sheet that squashes commits into one of them, or into the
+    /// oldest.
+    Squash { shas: Vec<String>, onto: Option<String> },
+    /// Starts moving commits with the keyboard.
+    Reorder(Vec<String>),
+    /// Puts changed files in the commit, or leaves them out.
+    Include { paths: Vec<String>, include: bool },
     /// Stashes every change for the current branch.
     StashAll,
     RestoreStash(String),
@@ -429,7 +436,7 @@ impl MainWindow {
             MenuAction::DiscardLines { path, lines } => self.request_discard_lines(path, lines, cx),
             MenuAction::Provider(choice) => self.choose_in_provider(choice, cx),
             MenuAction::ToggleCommitOption(option) => self.toggle_commit_option(option, cx),
-            MenuAction::ToggleAmend => self.toggle_amend(window, cx),
+            MenuAction::ToggleAmend => self.toggle_amend(cx),
             MenuAction::UndoCommit(sha) => self.request_undo(sha, cx),
             MenuAction::CheckOutBranch(reference) => self.request_switch(&reference, cx),
             MenuAction::CompareBranch(reference, method) => self.compare_branch(reference, method, cx),
@@ -471,7 +478,10 @@ impl MainWindow {
             MenuAction::BranchFromCommit(sha) => self.open_branch_from_commit(sha, window, cx),
             MenuAction::TagCommit(sha) => self.open_new_tag(sha, window, cx),
             MenuAction::DeleteTag(name) => self.request_delete_tag(name, cx),
-            MenuAction::CherryPick(sha) => self.open_cherry_pick(sha, cx),
+            MenuAction::CherryPick(shas) => self.open_cherry_pick(shas, cx),
+            MenuAction::Squash { shas, onto } => self.request_squash(shas, onto, window, cx),
+            MenuAction::Reorder(shas) => self.begin_reorder(shas, cx),
+            MenuAction::Include { paths, include } => self.include_files(&paths, include, cx),
             MenuAction::StashAll => self.stash_all(cx),
             MenuAction::RestoreStash(sha) => self.restore_stash(sha, cx),
             MenuAction::ApplyStash(sha) => self.apply_stash_now(sha, cx),

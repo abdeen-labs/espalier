@@ -61,6 +61,8 @@ mod refreshing;
 mod searching;
 mod settings;
 mod repo;
+mod rewriting;
+mod selecting;
 mod repository_settings;
 mod ignoring;
 mod sidebar;

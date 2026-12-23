@@ -102,6 +102,8 @@ impl MainWindow {
         self.sheet_behind = None;
         self.notice = None;
         self.selected_commit = None;
+        self.chosen_commits.clear();
+        self.reorder = None;
         self.changeset = None;
         self.selected_file = None;
         self.diff.clear();

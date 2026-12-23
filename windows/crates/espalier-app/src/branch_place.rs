@@ -157,6 +157,7 @@ impl MainWindow {
             }
         } else {
             self.selected_commit = None;
+            self.chosen_commits.clear();
             if self.listed_comparison().is_some_and(|c| !c.commits.is_empty()) {
                 self.select_commit(0);
             }
@@ -500,7 +501,7 @@ impl MainWindow {
             return;
         }
         match self.branch.method {
-            MergeMethod::Rebase => self.request_rebase(reference.to_string(), name, cx),
+            MergeMethod::Rebase => self.request_rewrite(crate::rewriting::Rewrite::Rebase { reference: reference.to_string(), name }, false, cx),
             method => self.request_merge(name, method == MergeMethod::Squash, cx),
         }
     }

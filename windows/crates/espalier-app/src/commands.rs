@@ -76,7 +76,11 @@ pub enum Command {
     BranchFromCommit,
     CreateTag,
     CherryPick,
+    Squash,
+    Reorder,
     CopySha,
+    Delete,
+    CopyPath,
     ViewOnGitHub,
     CreateIssue,
     CompareOnGitHub,
@@ -138,6 +142,9 @@ const MENUS: [(&str, &[Row]); 8] = [
     (
         "Edit",
         &[
+            keyed(C::Delete, "delete"),
+            keyed(C::CopyPath, "ctrl-alt-c"),
+            LINE,
             keyed(C::FindInDiff, "ctrl-f"),
             keyed(C::NextMatch, "ctrl-g"),
             keyed(C::PreviousMatch, "ctrl-shift-g"),
@@ -245,6 +252,8 @@ const MENUS: [(&str, &[Row]); 8] = [
             row(C::BranchFromCommit),
             row(C::CreateTag),
             row(C::CherryPick),
+            row(C::Squash),
+            row(C::Reorder),
             LINE,
             row(C::CopySha),
             row(C::ViewCommitOnGitHub),
@@ -352,6 +361,10 @@ impl Command {
             C::BranchFromCommit => "Create Branch from Commit…",
             C::CreateTag => "Create Tag…",
             C::CherryPick => "Cherry-pick Commit…",
+            C::Squash => "Squash Commits…",
+            C::Reorder => "Reorder Commit",
+            C::Delete => "Delete",
+            C::CopyPath => "Copy Path",
             C::CopySha => "Copy SHA",
             C::ViewOnGitHub | C::ViewCommitOnGitHub => "View on GitHub",
             C::CreateIssue => "Create Issue on GitHub",
@@ -490,6 +503,16 @@ impl MainWindow {
                 format!("Update from {name}")
             }),
             C::Alias if self.has_alias() => Some("Change Alias…".into()),
+            C::Delete if self.is_changes_list_focused => Some(self.discard_title(self.chosen_changes().len())),
+            C::CherryPick | C::Squash | C::Reorder if self.chosen_commits.len() > 1 && self.shows_commits() => {
+                let n = crate::formatting::count(self.chosen_commits.len());
+                let verb = match command {
+                    C::CherryPick => "Cherry-pick",
+                    C::Squash => "Squash",
+                    _ => "Reorder",
+                };
+                Some(format!("{verb} {n} Commits…"))
+            }
             C::OpenInEditor => named(self.editor()),
             C::OpenInTerminal => named(self.shell()),
             _ => None,
@@ -547,7 +570,7 @@ impl MainWindow {
         if matches!(self.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_)) {
             return None;
         }
-        let ix = self.selected_commit?;
+        let ix = self.selected_commit.filter(|_| self.chosen_commits.is_empty())?;
         self.listed_commits(self.snapshot.as_ref().ok()?).get(ix).map(|c| (ix, c))
     }
 
@@ -658,8 +681,28 @@ impl MainWindow {
             C::CheckOutCommit => from_commit(|a| matches!(a, MenuAction::CheckoutCommit(_))),
             C::BranchFromCommit => from_commit(|a| matches!(a, MenuAction::BranchFromCommit(_))),
             C::CreateTag => from_commit(|a| matches!(a, MenuAction::TagCommit(_))),
-            C::CherryPick => from_commit(|a| matches!(a, MenuAction::CherryPick(_))),
-            C::CopySha => self.chosen_commit().map(|(_, c)| Some(MenuAction::Copy(c.sha.clone()))),
+            C::CherryPick | C::Squash | C::Reorder | C::CopySha => {
+                let shas = Some(self.chosen_shas()).filter(|shas| self.shows_commits() && !shas.is_empty())?;
+                let can = match command {
+                    C::CherryPick => idle,
+                    C::Squash => self.can_squash(&shas),
+                    C::Reorder => self.can_reorder(&shas),
+                    _ => true,
+                };
+                can.then_some(Some(match command {
+                    C::CherryPick => MenuAction::CherryPick(shas),
+                    C::Squash => MenuAction::Squash { shas, onto: None },
+                    C::Reorder => MenuAction::Reorder(shas),
+                    _ => MenuAction::Copy(shas.join("\n")),
+                }))
+            }
+            C::Delete | C::CopyPath => {
+                let paths = Some(self.chosen_changes()).filter(|paths| self.is_changes_list_focused && !paths.is_empty())?;
+                if command == C::CopyPath {
+                    return Some(Some(MenuAction::Copy(self.full_paths(&paths))));
+                }
+                self.can_discard(&paths).then_some(Some(MenuAction::DiscardFiles(paths)))
+            }
         }
     }
 
@@ -813,7 +856,7 @@ impl MainWindow {
                 self.choose_all_work(false, cx);
                 self.pending_focus = Some(self.changes.summary.read(cx).focus_handle(cx));
             }
-            C::Amend => self.toggle_amend(window, cx),
+            C::Amend => self.toggle_amend(cx),
             C::ReportIssue => cx.open_url("https://github.com/abdeen-labs/espalier/issues/new"),
             C::Home => self.show_home(cx),
             C::CommandPalette => self.toggle_palette(window, cx),

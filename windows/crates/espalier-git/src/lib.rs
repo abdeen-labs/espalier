@@ -47,7 +47,7 @@ pub use all_work::{all_work, AllWork, AllWorkComparison, AllWorkFile};
 pub use assisted::{AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, AssistedUnit, PlannedCommit, ValidPlan};
 pub use config::{config_lock_file, global_config_path, global_settings, is_valid_author_name, set_global_value, signs_commits, GlobalSettings};
 pub use diffs::{DiffContent, DiffSource, SubmoduleDiff};
-pub use changes::{get_changed_files, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
+pub use changes::{get_changed_files, get_changed_files_between, get_commit_diff, Changeset, CommittedFile, DiffLine, DiffLineKind, FileDiff};
 pub use log::{get_commits, get_commits_with_file_counts, Commit, CommitIdentity};
 pub use merging::{
     abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, in_progress, is_conflicted,

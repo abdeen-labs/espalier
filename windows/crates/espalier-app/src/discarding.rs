@@ -6,7 +6,7 @@ use crate::changes::CommitGate;
 use std::rc::Rc;
 
 use espalier_git::{discard_changes, discard_lines, undo_commit, ExecOptions, FileDiff, GitError, LineSelection, Trash, WorkingDirectoryFile};
-use gpui::{div, prelude::*, px, Context, Window};
+use gpui::{div, prelude::*, px, Context};
 
 use crate::icons::{icon, Icon};
 use crate::style::{hsla, sans, ThemeExt};
@@ -26,7 +26,12 @@ pub enum Confirmed {
     DiscardPermanently(Vec<WorkingDirectoryFile>),
     DiscardLines { file: WorkingDirectoryFile, diff: Rc<FileDiff>, selection: LineSelection },
     UndoCommit { sha: String },
-    Rebase { onto: String, name: String },
+    /// Rewrites the current branch, once asked about its uncommitted
+    /// changes and about commits that were pushed.
+    Rewrite { rewrite: crate::rewriting::Rewrite, stashes: bool },
+    StashAndRewrite(crate::rewriting::Rewrite),
+    /// Amends a commit that was pushed.
+    Amend,
     /// `upstream` is its remote and branch there, deleted too when chosen.
     DeleteBranch { name: String, upstream: Option<(String, String)>, include_upstream: bool },
     RemoveWorktree { path: std::path::PathBuf, force: bool, is_missing: bool, for_branch: Option<String> },
@@ -94,7 +99,7 @@ impl MainWindow {
     pub(crate) fn request_discard_files(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         let all = self.changed();
         let files: Vec<WorkingDirectoryFile> = all.iter().filter(|f| paths.contains(&f.path)).cloned().collect();
-        if files.is_empty() {
+        if files.is_empty() || !self.can_discard(&paths) {
             return;
         }
         let everything = files.len() == all.len() && files.len() > 1;
@@ -227,7 +232,9 @@ impl MainWindow {
                     },
                 );
             }
-            Confirmed::Rebase { onto, name } => self.start_rebase(onto, name, cx),
+            Confirmed::Rewrite { rewrite, stashes } => self.rewrite_now(rewrite, stashes, cx),
+            Confirmed::StashAndRewrite(rewrite) => self.request_rewrite(rewrite, true, cx),
+            Confirmed::Amend => self.start_amending(cx),
             Confirmed::DeleteBranch { name, upstream, include_upstream } => self.delete_branch_now(name, upstream.filter(|_| include_upstream), cx),
             Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
             Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
@@ -300,12 +307,23 @@ impl MainWindow {
 
     /// Starts amending: the last commit's message goes in the composer.
     /// Or stops, putting back what was there.
-    pub(crate) fn toggle_amend(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_amend(&mut self, cx: &mut Context<Self>) {
         self.choose_all_work(false, cx);
         if self.changes.amending.is_some() {
             self.stop_amending(cx);
             return;
         }
+        let was_pushed = self.snapshot.as_ref().is_ok_and(|s| {
+            s.status.current_branch.is_some() && s.status.current_tip.as_ref().is_some_and(|tip| !s.local_commits.contains(tip))
+        });
+        if was_pushed {
+            self.ask(crate::rewriting::rewrite_question("Amend", Confirmed::Amend), cx);
+        } else {
+            self.start_amending(cx);
+        }
+    }
+
+    fn start_amending(&mut self, cx: &mut Context<Self>) {
         let (Some(runtime), Ok(snapshot)) = (&self.runtime, &self.snapshot) else { return };
         let Some(tip) = snapshot.status.current_tip.clone() else { return };
         let message = runtime
@@ -318,8 +336,7 @@ impl MainWindow {
         self.changes.amending = Some(tip);
         self.set_message(&message, cx);
         self.place = Place::Changes;
-        let handle = gpui::Focusable::focus_handle(self.changes.summary.read(cx), cx);
-        window.focus(&handle, cx);
+        self.pending_focus = Some(gpui::Focusable::focus_handle(self.changes.summary.read(cx), cx));
         cx.notify();
     }
 

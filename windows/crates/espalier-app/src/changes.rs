@@ -8,6 +8,8 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::selecting::Rows;
+
 use espalier_git::{
     commit_files, oversized_files, CommitOptions, AppFileStatusKind, DiffLineKind, DiffSource, ExecOptions, FileDiff, FileToCommit, LineSelection,
     SelectionKind, WorkingDirectoryFile,
@@ -144,6 +146,10 @@ pub(crate) struct ChangesState {
     /// inside them that aren't.
     pub uncommittable: std::collections::HashSet<String>,
     pub selected: Option<String>,
+    /// The selected files' paths while there are several, and where a
+    /// range of them starts.
+    pub chosen: std::collections::BTreeSet<String>,
+    pub anchor: Option<String>,
     pub diff: crate::diff_view::DiffPane,
     pub summary: Entity<TextField>,
     pub description: Entity<TextField>,
@@ -173,6 +179,7 @@ impl ChangesState {
         self.filter.clear();
         self.inclusion.clear();
         self.selected = None;
+        self.chosen.clear();
         self.diff.clear();
         self.committing = false;
         self.error = None;
@@ -251,7 +258,7 @@ impl ChangesState {
         cx.subscribe(&summary, |this, _, event, cx| this.on_field_event(event, true, cx)).detach();
         cx.subscribe(&description, |this, _, event, cx| this.on_field_event(event, false, cx)).detach();
         let co_authors = crate::co_authors::CoAuthors::new(theme, cx);
-        Self { options: CommitOptions::default(), co_authors, completions: Default::default(), focused: None, filter: Vec::new(), inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
+        Self { options: CommitOptions::default(), co_authors, completions: Default::default(), focused: None, filter: Vec::new(), chosen: Default::default(), anchor: None, inclusion: HashMap::new(), uncommittable: Default::default(), selected: None, diff: Default::default(), summary, description, committing: false,
             amending: None,
             set_aside: None, error: None }
     }
@@ -359,7 +366,101 @@ impl MainWindow {
     /// Selects a changed file and loads its diff.
     pub(crate) fn select_change(&mut self, path: &str, cx: &mut Context<Self>) {
         self.changes.selected = Some(path.to_string());
+        self.changes.chosen.clear();
+        self.changes.anchor = None;
         self.load_change_diff();
+        cx.notify();
+    }
+
+    /// The selected rows of the changed files.
+    fn change_rows(&self, files: &[WorkingDirectoryFile]) -> Rows {
+        let at = |path: &String| files.iter().position(|f| f.path == *path);
+        let Some(lead) = self.changes.selected.as_ref().and_then(at) else { return Rows::default() };
+        let anchor = self.changes.anchor.as_ref().and_then(at).unwrap_or(lead);
+        Rows { chosen: self.changes.chosen.iter().filter_map(at).chain([lead]).collect(), lead, anchor }
+    }
+
+    /// The selected files' paths, as the list has them.
+    pub(crate) fn chosen_changes(&self) -> Vec<String> {
+        let files = self.visible_files();
+        self.change_rows(&files).chosen.iter().map(|ix| files[*ix].path.clone()).collect()
+    }
+
+    fn choose_changes(&mut self, rows: &Rows, cx: &mut Context<Self>) {
+        let files = self.visible_files();
+        let path = |ix: usize| files.get(ix).map(|f| f.path.clone());
+        let Some(lead) = path(rows.lead) else { return };
+        if self.changes.selected.as_ref() != Some(&lead) {
+            self.changes.selected = Some(lead);
+            self.load_change_diff();
+        }
+        self.changes.anchor = path(rows.anchor);
+        self.changes.chosen = if rows.chosen.len() > 1 { rows.chosen.iter().filter_map(|ix| path(*ix)).collect() } else { Default::default() };
+        cx.notify();
+    }
+
+    /// A key pressed in the list of changed files.
+    fn changes_key(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let (key, modifiers) = (event.keystroke.key.as_str(), crate::selecting::held(event.keystroke.modifiers));
+        let files = self.visible_files();
+        let chosen = self.chosen_changes();
+        if key == "space" && !modifiers.modified() {
+            let include = chosen.iter().any(|p| self.changes.check(p) != Check::On);
+            self.include_files(&chosen, include, cx);
+        } else if key == "enter" && !modifiers.modified() {
+            let path = chosen.first().map(|p| self.full_path(p)).filter(|p| p.exists());
+            if let (Some(path), Some(editor)) = (path, self.editor()) {
+                self.report_opening(Some(crate::integrations::open_in_editor(&editor, &path)));
+            }
+        } else if key == "c" && modifiers.control && !modifiers.shift && !modifiers.alt {
+            if !chosen.is_empty() {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.full_paths(&chosen)));
+            }
+        } else if let Some(rows) = self.change_rows(&files).moved(key, modifiers, files.len(), true) {
+            self.choose_changes(&rows, cx);
+            self.changes_scroll.scroll_to_item(rows.lead, gpui::ScrollStrategy::Nearest);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn full_path(&self, path: &str) -> std::path::PathBuf {
+        self.path.join(path.replace('/', "\\"))
+    }
+
+    /// Paths on disk, one per line.
+    pub(crate) fn full_paths(&self, paths: &[String]) -> String {
+        paths.iter().map(|p| self.full_path(p).display().to_string()).collect::<Vec<_>>().join("\n")
+    }
+
+    fn is_in_rebase(&self) -> bool {
+        self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. })))
+    }
+
+    /// Whether files can be discarded: while a rebase waits on conflicts,
+    /// only untracked ones, which it leaves alone.
+    pub(crate) fn can_discard(&self, paths: &[String]) -> bool {
+        let files = self.changed_files();
+        let untracked = |p: &String| files.iter().any(|f| f.path == *p && f.status.kind() == AppFileStatusKind::Untracked);
+        !paths.is_empty() && !self.changes.committing && (!self.is_in_rebase() || paths.iter().all(untracked))
+    }
+
+    /// "Discard Changes" or "Discard 3 Selected Changes", with an ellipsis
+    /// when it asks first.
+    pub(crate) fn discard_title(&self, files: usize) -> String {
+        let title = if files > 1 { format!("Discard {} Selected Changes", crate::formatting::count(files)) } else { "Discard Changes".into() };
+        if files > 1 || self.store.preferences.confirm.discard { format!("{title}…") } else { title }
+    }
+
+    /// Puts files in the commit whole, or leaves them out.
+    pub(crate) fn include_files(&mut self, paths: &[String], include: bool, cx: &mut Context<Self>) {
+        if self.changes.committing || self.is_in_rebase() {
+            return;
+        }
+        for path in paths.iter().filter(|p| !self.changes.uncommittable.contains(*p)) {
+            self.changes.inclusion.insert(path.clone(), if include { Inclusion::All } else { Inclusion::None });
+        }
         cx.notify();
     }
 
@@ -385,6 +486,7 @@ impl MainWindow {
         let files = self.changed_files();
         self.changes.uncommittable = files.iter().filter(|f| submodule_change(f) == Some(SubmoduleChange::Inside)).map(|f| f.path.clone()).collect();
         self.changes.inclusion.retain(|path, _| files.iter().any(|f| &f.path == path));
+        self.changes.chosen.retain(|path| files.iter().any(|f| &f.path == path));
         if self.changes.selected.as_ref().is_none_or(|p| !files.iter().any(|f| &f.path == p)) {
             self.changes.selected = files.first().map(|f| f.path.clone());
         }
@@ -406,7 +508,7 @@ impl MainWindow {
     }
 
     fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.changes.uncommittable.contains(path) {
+        if self.changes.uncommittable.contains(path) || self.is_in_rebase() {
             return;
         }
         let next = match self.changes.check(path) {
@@ -418,6 +520,9 @@ impl MainWindow {
     }
 
     fn toggle_all(&mut self, cx: &mut Context<Self>) {
+        if self.is_in_rebase() {
+            return;
+        }
         let mut files = self.visible_files();
         files.retain(|f| !self.changes.uncommittable.contains(&f.path));
         let all_on = files.iter().all(|f| self.changes.check(&f.path) == Check::On);
@@ -842,7 +947,7 @@ impl MainWindow {
             .items_center()
             .gap(px(CHECKBOX_TITLE_SPACING))
             .child(
-                checkbox(&t, all, !files.is_empty() && !self.changes.committing)
+                checkbox(&t, all, !files.is_empty() && !self.changes.committing && !self.is_in_rebase())
                     .id("include-all")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
             )
@@ -868,7 +973,17 @@ impl MainWindow {
                 range.filter_map(|ix| files.get(ix).map(|f| this.file_row(f, cx))).collect()
             }),
         )
+        .track_scroll(&self.changes_scroll)
         .flex_1();
+        let list = div()
+            .id("changes-list")
+            .track_focus(&self.lists.changes)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.changes_key(event, cx)))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(list);
 
         div()
             .w(px(crate::views::changes_column_width()))
@@ -909,14 +1024,14 @@ impl MainWindow {
     /// and its line counts as pills; the butter highlight when selected.
     fn file_row(&self, file: &WorkingDirectoryFile, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let selected = self.changes.selected.as_deref() == Some(file.path.as_str());
+        let selected = self.changes.selected.as_deref() == Some(file.path.as_str()) || self.changes.chosen.contains(&file.path);
         let (name, dir) = split_path(&file.path);
         let submodule = submodule_change(file);
         let check = match self.changes.check(&file.path) {
             Check::On if submodule == Some(SubmoduleChange::Partly) => Check::Mixed,
             check => check,
         };
-        let can_toggle = !self.changes.committing && submodule != Some(SubmoduleChange::Inside);
+        let can_toggle = !self.changes.committing && !self.is_in_rebase() && submodule != Some(SubmoduleChange::Inside);
         let help = match submodule {
             Some(SubmoduleChange::Inside) => Some("This submodule has uncommitted changes, so its change can't be committed here."),
             Some(SubmoduleChange::Partly) => {
@@ -975,37 +1090,126 @@ impl MainWindow {
             row.hover(|s| s.bg(t.col(t.definition.hover)))
         };
         let menu_path = file.path.clone();
-        let row = row.on_click(cx.listener(move |this, _, _, cx| this.select_change(&select_path, cx))).on_mouse_down(
+        let row = row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            let files = this.visible_files();
+            if let Some(ix) = files.iter().position(|f| f.path == select_path) {
+                let rows = this.change_rows(&files).clicked(ix, crate::selecting::held(event.modifiers()));
+                this.choose_changes(&rows, cx);
+            }
+        })).on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                 use crate::menu::{MenuAction, MenuEntry};
-                let full = this.path.join(menu_path.replace('/', "\\"));
+                // The selection the clicked file is in, or that file.
+                let mut chosen = this.chosen_changes();
+                if !chosen.contains(&menu_path) {
+                    this.select_change(&menu_path, cx);
+                    chosen = vec![menu_path.clone()];
+                }
+                if this.changes.committing {
+                    return;
+                }
+                if chosen.len() > 1 && !this.is_in_rebase() {
+                    let entries = this.several_files_menu(chosen);
+                    this.open_menu(event.position, entries, cx);
+                    return;
+                }
+                let menu_path = chosen[0].clone();
+                let full = this.full_path(&menu_path);
                 if let Some(entries) = conflict_entries.clone() {
                     this.open_menu(event.position, entries, cx);
                     return;
                 }
-                let mut entries = vec![
-                    MenuEntry::item("Discard Changes…", MenuAction::DiscardFiles(vec![menu_path.clone()])),
-                    MenuEntry::item("Discard All Changes…", MenuAction::DiscardAll),
-                    MenuEntry::Separator,
-                ];
+                let mut entries = Vec::new();
+                if this.can_discard(&chosen) {
+                    entries.push(MenuEntry::item(this.discard_title(1), MenuAction::DiscardFiles(chosen)));
+                    entries.push(MenuEntry::Separator);
+                }
                 entries.extend(this.ignore_entries(&menu_path));
                 entries.extend([
                     MenuEntry::item("Copy File Path", MenuAction::Copy(full.display().to_string())),
                     MenuEntry::item("Copy Relative File Path", MenuAction::Copy(menu_path.replace('/', "\\"))),
                     MenuEntry::Separator,
                 ]);
-                let exists = full.exists();
-                let item = |label: String, action| if exists { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
-                entries.push(item("Show in Explorer".into(), MenuAction::ShowInExplorer(full.clone())));
-                if let Some(editor) = this.editor() {
-                    entries.push(item(format!("Open in {}", editor.name), MenuAction::OpenInEditor(full.clone())));
-                }
-                entries.push(item("Open with Default App".into(), MenuAction::OpenFile(full)));
+                entries.extend(this.opening_entries(full));
                 this.open_menu(event.position, entries, cx);
             }),
         );
         div().w_full().px(px(row_inset(&t))).child(row).into_any_element()
+    }
+
+    /// Show in Explorer, Open in the editor and Open with Default App,
+    /// disabled for a deleted file.
+    fn opening_entries(&self, full: std::path::PathBuf) -> Vec<crate::menu::MenuEntry> {
+        use crate::menu::{MenuAction, MenuEntry};
+        let exists = full.exists();
+        let item = |label: String, action| if exists { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
+        let mut entries = vec![item("Show in Explorer".into(), MenuAction::ShowInExplorer(full.clone()))];
+        if let Some(editor) = self.editor() {
+            entries.push(item(format!("Open in {}", editor.name), MenuAction::OpenInEditor(full.clone())));
+        }
+        entries.push(item("Open with Default App".into(), MenuAction::OpenFile(full)));
+        entries
+    }
+
+    /// The menu of several selected files.
+    fn several_files_menu(&self, chosen: Vec<String>) -> Vec<crate::menu::MenuEntry> {
+        use crate::menu::{MenuAction, MenuEntry};
+        let relative = chosen.iter().map(|p| p.replace('/', "\\")).collect::<Vec<_>>().join("\n");
+        let mut entries = vec![MenuEntry::item(self.discard_title(chosen.len()), MenuAction::DiscardFiles(chosen.clone())), MenuEntry::Separator];
+        entries.extend(self.ignore_entries_for(&chosen));
+        entries.extend([
+            MenuEntry::item("Include Selected Files", MenuAction::Include { paths: chosen.clone(), include: true }),
+            MenuEntry::item("Exclude Selected Files", MenuAction::Include { paths: chosen.clone(), include: false }),
+            MenuEntry::Separator,
+            MenuEntry::item("Copy Paths", MenuAction::Copy(self.full_paths(&chosen))),
+            MenuEntry::item("Copy Relative Paths", MenuAction::Copy(relative)),
+            MenuEntry::Separator,
+        ]);
+        entries.extend(self.opening_entries(self.full_path(&chosen[0])));
+        entries
+    }
+
+    /// What the diff's side shows while several files are selected.
+    fn several_files(&self, chosen: &[String], cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let d = &t.definition;
+        let can_include = !self.changes.committing && !self.is_in_rebase();
+        let can_discard = self.can_discard(chosen);
+        let button = |id: &'static str, label: &str, glyph: Icon, enabled: bool| {
+            self.quiet_button(id, "").when(!enabled, |b| b.opacity(0.45)).child(div().flex().items_center().gap(px(6.)).child(icon(glyph, 12., t.col(d.text2))).child(label.to_string()))
+        };
+        let [include, exclude] = [true, false].map(|include| {
+            let paths = chosen.to_vec();
+            cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.include_files(&paths, include, cx))
+        });
+        let paths = chosen.to_vec();
+        let discard = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.request_discard_files(paths.clone(), cx));
+        div().size_full().flex().items_center().justify_center().child(
+            div()
+                .w(px(440.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(icon(Icon::Copy, 44., t.col(d.text3)))
+                .child(sans(div(), &t, 20., 700).pt(px(14.)).child(format!("{} Files Selected", crate::formatting::count(chosen.len()))))
+                .child(
+                    sans(div(), &t, espalier_theme::text_style::BODY, 400)
+                        .pt(px(INSET_SMALL))
+                        .text_center()
+                        .text_color(t.col(d.text2))
+                        .child("Include them in the commit, leave them out, or discard their changes."),
+                )
+                .child(
+                    div()
+                        .pt(px(18.))
+                        .flex()
+                        .gap(px(INSET_SMALL))
+                        .child(button("include-files", "Include", Icon::Check, can_include).on_click(include))
+                        .child(button("exclude-files", "Exclude", Icon::Minimize, can_include).on_click(exclude))
+                        .child(button("discard-files", "Discard Changes…", Icon::Remove, can_discard).on_click(discard)),
+                ),
+        )
     }
 
     /// The row's "+12" and "−4" pills, removed lines last.
@@ -1289,6 +1493,10 @@ impl MainWindow {
 
     fn changes_diff_card(&self, cx: &mut Context<Self>) -> Div {
         let card = self.card().flex_1().min_w_0();
+        let chosen = self.chosen_changes();
+        if chosen.len() > 1 {
+            return card.child(self.several_files(&chosen, cx));
+        }
         let files = self.changed_files();
         let Some(file) = self.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else {
             return card;

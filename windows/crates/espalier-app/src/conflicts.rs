@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use espalier_git::{
-    abort_merge, abort_rebase, commit_merge, continue_rebase, is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase,
+    abort_merge, abort_rebase, commit_merge, continue_rebase, is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts,
     resolve_block_in_file, resolve_with_side, undo_resolution, BlockChoice, ConflictBlock, FileEntry, InProgress, OperationResult, Side,
     WorkingDirectoryFile,
 };
@@ -211,7 +211,7 @@ impl MainWindow {
     }
 
     /// The same as `finish`, from a `run` callback without a context.
-    fn finish_without_cx(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String, up_to_date: String) {
+    pub(crate) fn finish_without_cx(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String, up_to_date: String) {
         match result {
             Ok(OperationResult::Completed) => {
                 self.place = Place::History;
@@ -224,36 +224,6 @@ impl MainWindow {
             }
             Err(error) => self.notice = Some(Notice { message: crate::branches::describe_branch_error(&error), is_error: true }),
         }
-    }
-
-    /// Asks before rebasing onto the branch `reference` names in full: it
-    /// rewrites the current branch's commits.
-    pub(crate) fn request_rebase(&mut self, reference: String, onto: String, cx: &mut Context<Self>) {
-        let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
-        let pushed = self.snapshot.as_ref().ok().and_then(|s| s.branches.iter().find(|b| b.is_current).map(|b| b.upstream.is_some())).unwrap_or(false);
-        let mut message = format!("The commits on {current} that aren't on {onto} will be replayed on top of {onto}.");
-        if pushed {
-            message.push_str(" You'll need to force push afterward.");
-        }
-        self.ask(crate::branches::Question {
-            title: format!("Rebase {current}?"),
-            message,
-            button: "Rebase".into(),
-            action: crate::discarding::Confirmed::Rebase { onto: reference, name: onto },
-        }, cx);
-    }
-
-    pub(crate) fn start_rebase(&mut self, target: String, onto: String, cx: &mut Context<Self>) {
-        let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
-        self.begin_rewrite();
-        self.run(
-            "Rebasing".into(),
-            cx,
-            move |rt, path, opts| rebase(rt, path, &target, opts),
-            move |this, result| {
-                this.finish_without_cx(result, format!("Rebased {current} onto {onto}."), format!("{current} is already up to date with {onto}."));
-            },
-        );
     }
 
     pub(crate) fn abort_operation(&mut self, cx: &mut Context<Self>) {

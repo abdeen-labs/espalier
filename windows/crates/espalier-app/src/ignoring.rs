@@ -48,6 +48,28 @@ impl MainWindow {
         entries
     }
 
+    /// The same for several files at once.
+    pub(crate) fn ignore_entries_for(&self, paths: &[String]) -> Vec<MenuEntry> {
+        let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
+        let ignorable: Vec<String> = paths.iter().filter(|p| name(p) != ".gitignore").cloned().collect();
+        let label = format!("Ignore {} Selected Files (Add to .gitignore)", paths.len());
+        let can_ignore = !ignorable.is_empty();
+        let action = MenuAction::Ignore(Ignore::Files(ignorable));
+        let mut entries = vec![if can_ignore { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) }];
+        let mut extensions: Vec<String> = Vec::new();
+        for found in paths.iter().filter_map(|p| extension(&name(p)).map(str::to_string)) {
+            if !extensions.contains(&found) {
+                extensions.push(found);
+            }
+        }
+        entries.extend(extensions.iter().take(5).map(|extension| {
+            let pattern = format!("*{}", escape_ignore_pattern(extension));
+            MenuEntry::item(format!("Ignore All {extension} Files (Add to .gitignore)"), MenuAction::Ignore(Ignore::Patterns(vec![pattern])))
+        }));
+        entries.push(MenuEntry::Separator);
+        entries
+    }
+
     pub(crate) fn ignore_changes(&mut self, what: Ignore, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
         let tracked: Vec<String> = s.status.files.iter().filter(|f| f.status.kind() != AppFileStatusKind::Untracked).map(|f| f.path.clone()).collect();

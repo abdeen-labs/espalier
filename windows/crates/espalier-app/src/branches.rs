@@ -57,6 +57,7 @@ pub enum Sheet {
     NewTag { name: Entity<TextField>, error: Option<String>, sha: String, label: String },
     /// "Cherry-pick": the commits, and the branch picked to put them on.
     CherryPick { shas: Vec<String>, label: String, target: Option<String> },
+    Squash(Box<crate::rewriting::SquashSheet>),
     /// "Go to Commit".
     GoToCommit(crate::navigation::GoToCommitSheet),
     /// "Compare to Branch".
@@ -290,7 +291,7 @@ impl MainWindow {
             // Removing a missing one to check out its branch always asks.
             Confirmed::RemoveWorktree { for_branch, .. } => confirm.remove_worktree || for_branch.is_some(),
             Confirmed::RemoveRepository(_) => confirm.remove_repository,
-            Confirmed::ForcePush => confirm.force_push,
+            Confirmed::ForcePush | Confirmed::Rewrite { .. } | Confirmed::Amend => confirm.force_push,
             Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
             Confirmed::CommitFiltered => confirm.commit_filtered,
             Confirmed::ReplaceMessage => confirm.override_message,
@@ -352,6 +353,7 @@ impl MainWindow {
                 };
                 self.cherry_pick_onto(shas, target, cx);
             }
+            Some(Sheet::Squash(sheet)) => self.squash_with(&sheet, cx),
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
             Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
             Some(Sheet::CreateFork(crate::protection::ForkStep::Question)) => self.fork_now(cx),
@@ -425,6 +427,7 @@ impl MainWindow {
             Some(Sheet::CreateFork(step)) => *step != crate::protection::ForkStep::Forking,
             Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
             Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
+            Some(Sheet::Squash(sheet)) => sheet.can_squash(cx),
             Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
             Some(Sheet::RepositorySettings(sheet)) => sheet.can_save(cx),
             Some(Sheet::Alias { name, .. }) => !name.read(cx).text().trim().is_empty(),
@@ -877,6 +880,7 @@ impl MainWindow {
                 let content = self.cherry_pick_targets(target.as_deref(), cx);
                 ("Cherry-pick".into(), Some(format!("Choose the branch to copy {label} onto.")), SHEET_COMPACT_WIDTH, "Cherry-pick".into(), Some(content))
             }
+            Sheet::Squash(sheet) => (sheet.title(), None, SHEET_STANDARD_WIDTH, sheet.title(), Some(self.squash_content(sheet, cx))),
             Sheet::GoToCommit(sheet) => ("Go to Commit".into(), None, SHEET_COMPACT_WIDTH, "Go".into(), Some(self.go_to_commit_content(sheet))),
             Sheet::CompareBranch(pick) => {
                 ("Compare to Branch".into(), None, SHEET_STANDARD_WIDTH, "Compare".into(), Some(self.compare_branch_content(pick, cx)))

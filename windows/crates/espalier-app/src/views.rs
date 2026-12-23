@@ -119,6 +119,19 @@ pub struct MainWindow {
     pub(crate) refresh: crate::refreshing::RefreshState,
     pub(crate) upkeep: Option<crate::refreshing::Upkeep>,
     pub(crate) selected_commit: Option<usize>,
+    /// The selected commits' SHAs while there are several, and where a
+    /// range of them starts.
+    pub(crate) chosen_commits: Vec<String>,
+    pub(crate) commit_anchor: Option<String>,
+    /// The commits whose changes the files and diff are, for a range.
+    pub(crate) loaded_range: Option<(String, String)>,
+    /// Commit Reachability is open, on its Reachable tab or the other.
+    pub(crate) reachability: Option<bool>,
+    pub(crate) reorder: Option<crate::rewriting::KeyboardReorder>,
+    pub(crate) lists: crate::rewriting::ListFocus,
+    pub(crate) is_changes_list_focused: bool,
+    pub(crate) files_scroll: gpui::UniformListScrollHandle,
+    pub(crate) changes_scroll: gpui::UniformListScrollHandle,
     /// The selected commit's files, and the selected file's diff.
     pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
     pub(crate) selected_file: Option<usize>,
@@ -198,7 +211,7 @@ impl MainWindow {
     /// Closes the menu, sheet, alert or popover in front, or stops writing
     /// the commit message.
     pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() || self.palette.take().is_some() {
+        if self.menu.take().is_some() || self.palette.take().is_some() || (self.sheet.is_none() && (self.reachability.take().is_some() || self.reorder.take().is_some())) {
         } else if self.sheet.is_some() || self.shows_prompt() {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
@@ -299,6 +312,15 @@ impl MainWindow {
             refresh: Default::default(),
             upkeep: None,
             selected_commit: None,
+            chosen_commits: Vec::new(),
+            commit_anchor: None,
+            loaded_range: None,
+            reachability: None,
+            reorder: None,
+            lists: crate::rewriting::ListFocus::new(cx),
+            is_changes_list_focused: false,
+            files_scroll: gpui::UniformListScrollHandle::new(),
+            changes_scroll: gpui::UniformListScrollHandle::new(),
             changeset: None,
             selected_file: None,
             diff: Default::default(),
@@ -421,6 +443,9 @@ impl MainWindow {
     /// Selects a commit, loads its files, and selects its first.
     pub(crate) fn select_commit(&mut self, ix: usize) {
         self.selected_commit = Some(ix);
+        self.chosen_commits.clear();
+        self.commit_anchor = None;
+        self.reachability = None;
         self.body_expanded = false;
         self.changeset = None;
         self.selected_file = None;
@@ -443,7 +468,10 @@ impl MainWindow {
             return;
         };
         let (Some(commit), Some(file)) = (self.listed_commits(snapshot).get(commit_ix), changeset.files.get(ix)) else { return };
-        let source = DiffSource::Commit { sha: commit.sha.clone(), file: file.clone() };
+        let source = match self.loaded_range.clone().filter(|_| !self.chosen_commits.is_empty()) {
+            Some((base, head)) => DiffSource::Range { base, head, file: file.clone() },
+            None => DiffSource::Commit { sha: commit.sha.clone(), file: file.clone() },
+        };
         self.load_diff(DiffPlace::History, source);
     }
 }
@@ -493,6 +521,8 @@ impl Render for MainWindow {
         self.settle_hook_line();
         self.shown_diff.set(None);
         self.is_diff_focused = self.diff_focus.is_focused(window) && window.is_window_active();
+        self.focus_list(window, cx);
+        self.is_changes_list_focused = self.lists.changes.is_focused(window);
         let t = self.theme;
         let root = div()
             .size_full()
@@ -1193,12 +1223,11 @@ impl MainWindow {
             )
             .track_scroll(&self.history_scroll)
             .flex_1();
-            return card.children(self.base_banner(s, cx)).child(list);
+            return card.children(self.base_banner(s, cx)).child(self.commit_list(cx).child(list).children(self.reorder_hint()));
         }
 
         let commits = self.listed_commits(s).to_vec();
         let changed = s.status.files.len();
-        let selected = self.selected_commit;
         // A comparison lists only its commits, without the working copy.
         let first = usize::from(self.listed_comparison().is_none());
         let graph = Rc::new(self.graph_context(s));
@@ -1215,7 +1244,7 @@ impl MainWindow {
                             this.uncommitted_row(changed, &graph)
                         } else {
                             let commit_ix = ix - first;
-                            this.commit_row(&commits[commit_ix], commit_ix, selected == Some(commit_ix), &graph, cx)
+                            this.commit_row(&commits[commit_ix], commit_ix, this.is_commit_chosen(commit_ix, &commits[commit_ix].sha), &graph, cx)
                         };
                         div().w_full().px(px(8.)).child(row).into_any_element()
                     })
@@ -1226,20 +1255,29 @@ impl MainWindow {
         .flex_1();
 
         card.child(
-            div()
-                .id("history-lines")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
+            self.commit_list(cx)
                 .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| this.graph_pointer(Some(event.position), cx)))
                 .on_hover(cx.listener(|this, is_over: &bool, _, cx| {
                     if !*is_over {
                         this.graph_pointer(None, cx);
                     }
                 }))
-                .child(list),
+                .child(list)
+                .children(self.reorder_hint()),
         )
+    }
+
+    /// The box the commits' list is in, which takes its keys.
+    fn commit_list(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        div()
+            .id("history-lines")
+            .relative()
+            .track_focus(&self.lists.commits)
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.history_key(event, cx)))
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
     }
 
     /// What every row's graph cell shares.
@@ -1326,18 +1364,13 @@ impl MainWindow {
                 if this.click_stub(event.position(), cx) {
                     return;
                 }
-                if this.selected_commit != Some(ix) {
-                    this.select_commit(ix);
-                }
+                this.click_commit(ix, crate::selecting::held(event.modifiers()));
                 cx.notify();
             }))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    if this.selected_commit != Some(ix) {
-                        this.select_commit(ix);
-                    }
-                    let entries = this.commit_menu(ix);
+                    let entries = this.right_click_commit(ix);
                     this.open_menu(event.position, entries, cx);
                 }),
             )
@@ -1398,12 +1431,13 @@ impl MainWindow {
             .gap(px(4.))
             .child(summary.child(espalier_core::rich_text::emojified(&c.summary)))
             .children(is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, t.col(t.definition.palette.accent)))));
-        let drag = crate::commits::CommitDrag { sha: c.sha.clone(), summary: c.summary.clone().into() };
+        let drag = self.commit_drag(c);
         row.relative()
             .on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
             .child(title)
             .child(sans(div().flex_shrink_0().opacity(opacity), t, 12., 400).text_color(t.col(t.definition.text3)).child(short_time(c.author.seconds)))
             .when(cx.has_active_drag() && !is_comparing, |row| row.child(self.drop_zones(ix, history_row_height(&self.theme), cx)))
+            .children(self.insertion_line(ix, graph.layout.rows.len() - usize::from(!is_comparing)))
             .into_any_element()
     }
 }

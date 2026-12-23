@@ -658,7 +658,7 @@ impl MainWindow {
     }
 
     /// A quiet button of the regular height.
-    fn quiet_button(&self, id: &'static str, label: &str) -> Stateful<Div> {
+    pub(crate) fn quiet_button(&self, id: &'static str, label: &str) -> Stateful<Div> {
         self.small_button(id, label).h(px(metrics::control::REGULAR)).text_size(px(text_style::BODY * self.theme.definition.fonts.text_scale))
     }
 

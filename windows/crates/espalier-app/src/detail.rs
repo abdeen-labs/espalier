@@ -148,9 +148,20 @@ impl MainWindow {
             return card.items_center().justify_center().text_color(t.col(t.definition.text2)).child("No Commit Selected");
         };
 
+        let range = self.range_header(cx);
+        if range.is_none() && !self.chosen_commits.is_empty() {
+            return card.child(self.apart_note());
+        }
         let files = self.files_column(cx);
         let diff = self.diff_column(cx);
-        let header = if t.definition.is_frost() {
+        let is_range = range.is_some();
+        let header = if let Some(header) = range.filter(|_| t.definition.is_frost()) {
+            div().px(px(16.)).pt(px(16.)).pb(px(14.)).border_b_1().border_color(t.col(t.definition.line)).child(header)
+        } else if is_range {
+            let header = self.range_header(cx).unwrap_or_else(div);
+            let inner = div().w_full().p(px(CARD_PADDING)).rounded(px(t.definition.radii.card)).bg(t.col(t.definition.quiet)).shadow(card_shadow(t));
+            div().p(px(OUTER_PADDING)).child(inner.child(header))
+        } else if t.definition.is_frost() {
             div()
                 .px(px(16.))
                 .pt(px(16.))
@@ -357,8 +368,19 @@ impl MainWindow {
                     .collect()
             }),
         )
+        .track_scroll(&self.files_scroll)
         .flex_1();
-        column.child(header).child(list)
+        column.child(header).child(
+            div()
+                .id("commit-files-list")
+                .track_focus(&self.lists.files)
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| this.commit_files_key(event, cx)))
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(list),
+        )
     }
 
     /// The selected file's header (its tile, name, folder, and line count

@@ -172,13 +172,13 @@ enum Expansion {
 
 /// What a row of the list is.
 #[derive(Clone, Copy, Debug)]
-struct Row {
+pub(crate) struct Row {
     /// Its place on the line; a merged commit's is its merge's.
-    line: usize,
+    pub(crate) line: usize,
     files: usize,
     is_unpushed: bool,
     /// A commit of an expanded merge, and whether it's the last.
-    merged: Option<bool>,
+    pub(crate) merged: Option<bool>,
 }
 
 /// The list: the line, with the expanded merges' commits under them.
@@ -187,7 +187,7 @@ pub struct SimpleState {
     pub line: Option<Arc<Line>>,
     expansions: HashMap<String, Expansion>,
     pub commits: Vec<Commit>,
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
 }
 
 impl SimpleState {
@@ -292,10 +292,14 @@ impl MainWindow {
         let commits = self.listed_commits(s);
         match sha.and_then(|sha| commits.iter().position(|c| c.sha == sha)) {
             // A commit never changes, so its files and diff stay.
-            Some(ix) if self.changeset.is_some() => self.selected_commit = Some(ix),
+            Some(ix) if self.changeset.is_some() || !self.chosen_commits.is_empty() => {
+                self.selected_commit = Some(ix);
+                self.keep_chosen_commits();
+            }
             ix if !commits.is_empty() => self.select_commit(ix.unwrap_or(0)),
             _ => {
                 self.selected_commit = None;
+                self.chosen_commits.clear();
                 self.changeset = None;
             }
         }
@@ -398,6 +402,15 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Opens or closes the selected merge, as Right and Left do.
+    pub(crate) fn expand_selected_merge(&mut self, opens: bool, cx: &mut Context<Self>) {
+        let Some(ix) = self.selected_commit else { return };
+        let (Some(row), Some(commit)) = (self.simple.rows.get(ix), self.simple.commits.get(ix)) else { return };
+        if row.merged.is_none() && commit.is_merge_commit() && self.simple.is_open(&commit.sha) != opens {
+            self.toggle_merge(ix, cx);
+        }
+    }
+
     /// Changes a merge's rows, keeping the selection on its commit, or on
     /// the merge when its commit goes.
     fn set_expansion(&mut self, merge: String, expansion: Expansion) {
@@ -409,7 +422,10 @@ impl MainWindow {
             match selected.as_deref() {
                 None => {}
                 Some(sha) => match position(sha) {
-                    Some(ix) => self.selected_commit = Some(ix),
+                    Some(ix) => {
+                        self.selected_commit = Some(ix);
+                        self.keep_chosen_commits();
+                    }
                     None => {
                         if let Some(ix) = position(&merge) {
                             self.select_commit(ix);
@@ -483,7 +499,7 @@ impl MainWindow {
         let d = &t.definition;
         let opacity = if self.search.dims(ix) { SEARCH_DIMMING } else { 1. };
         let is_merge = row.merged.is_none() && c.is_merge_commit();
-        let selected = self.selected_commit == Some(ix);
+        let selected = self.is_commit_chosen(ix, &c.sha);
         let height = row_height();
         let base = t.c(d.background);
         let background = if selected { t.c(d.selection).over(base) } else { base };
@@ -568,7 +584,7 @@ impl MainWindow {
                 .into_any_element()
         });
 
-        let drag = crate::commits::CommitDrag { sha: c.sha.clone(), summary: c.summary.clone().into() };
+        let drag = self.commit_drag(c);
         Some(
             div()
                 .id(("simple-commit", ix))
@@ -583,9 +599,7 @@ impl MainWindow {
                 .when(selected, |r| r.bg(t.col(d.selection)))
                 .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    if this.selected_commit != Some(ix) {
-                        this.select_commit(ix);
-                    }
+                    this.click_commit(ix, crate::selecting::held(event.modifiers()));
                     if is_merge && event.click_count() == 2 {
                         this.toggle_merge(ix, cx);
                     }
@@ -594,10 +608,7 @@ impl MainWindow {
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                        if this.selected_commit != Some(ix) {
-                            this.select_commit(ix);
-                        }
-                        let entries = this.commit_menu(ix);
+                        let entries = this.right_click_commit(ix);
                         this.open_menu(event.position, entries, cx);
                     }),
                 )
@@ -608,6 +619,7 @@ impl MainWindow {
                 .child(sans(div().flex_shrink_0().opacity(opacity), t, 12., 400).text_color(t.col(d.text3)).child(short_time(c.author.seconds)))
                 .children(disclosure)
                 .when(cx.has_active_drag(), |r| r.child(self.drop_zones(ix, height, cx)))
+                .children(self.insertion_line(ix, self.simple.commits.len()))
                 .into_any_element(),
         )
     }

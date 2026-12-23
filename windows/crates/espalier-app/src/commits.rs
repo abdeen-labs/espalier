@@ -5,7 +5,7 @@
 // move it. Ported in part from the Mac's CommitContextMenu, HistoryActions
 // and CommitDragging.
 
-use espalier_git::{checkout_commit, cherry_pick, reorder, reset_to, revert, squash, switch_branch, ChangesStrategy, OperationResult};
+use espalier_git::{checkout_commit, cherry_pick, reset_to, revert, switch_branch, ChangesStrategy, OperationResult};
 use gpui::{div, prelude::*, px, Context, Div, SharedString, Window};
 
 use crate::branches::{Notice, Sheet};
@@ -14,10 +14,10 @@ use crate::menu::{MenuAction, MenuEntry};
 use crate::style::{hsla, sans, ThemeExt};
 use crate::views::MainWindow;
 
-/// A commit being dragged in History.
+/// The commits being dragged in History, newest first.
 #[derive(Clone)]
 pub struct CommitDrag {
-    pub sha: String,
+    pub shas: Vec<String>,
     pub summary: SharedString,
 }
 
@@ -30,7 +30,12 @@ impl Render for CommitDrag {
             .bg(gpui::rgb(0x3b5bdb))
             .text_color(gpui::white())
             .text_size(px(12.))
+            .flex()
+            .gap(px(6.))
             .child(self.summary.clone())
+            .children((self.shas.len() > 1).then(|| {
+                div().px(px(6.)).rounded_full().bg(gpui::white()).text_color(gpui::rgb(0x3b5bdb)).child(crate::formatting::count(self.shas.len()))
+            }))
     }
 }
 
@@ -48,38 +53,19 @@ impl MainWindow {
         sha.chars().take(7).collect()
     }
 
-    /// Why the current branch's history can't be rewritten from `sha` on,
-    /// or None: every commit from it to HEAD is on the branch, unpushed,
-    /// and none of them a merge.
-    pub(crate) fn rewrite_refusal(&self, sha: &str, verb: &str) -> Option<String> {
-        let Ok(s) = &self.snapshot else { return Some("The repository couldn't be read.".into()) };
-        if s.status.current_branch.is_none() {
-            return Some(format!("Commits can be {verb} only on a branch."));
+    /// What dragging a commit's row takes: the selection it's in, or it.
+    pub(crate) fn commit_drag(&self, c: &espalier_git::Commit) -> CommitDrag {
+        let shas = if self.chosen_commits.contains(&c.sha) { self.chosen_shas() } else { vec![c.sha.clone()] };
+        CommitDrag { shas, summary: c.summary.clone().into() }
+    }
+
+    /// The menu of a clicked row, which a click outside the selection
+    /// selects.
+    pub(crate) fn right_click_commit(&mut self, ix: usize) -> Vec<MenuEntry> {
+        if !self.commit_rows().chosen.contains(&ix) {
+            self.choose_commits(crate::selecting::Rows::one(ix));
         }
-        if s.in_progress.is_some() {
-            return Some("Finish the operation in progress first.".into());
-        }
-        let Some(tip) = s.status.current_tip.as_deref() else { return Some("There are no commits.".into()) };
-        // From HEAD down its first parents to `sha`.
-        let mut at = tip.to_string();
-        loop {
-            let Some(commit) = s.commits.iter().find(|c| c.sha == at) else {
-                return Some(format!("Only the checked-out branch's commits can be {verb}."));
-            };
-            if !s.local_commits.contains(&commit.sha) {
-                return Some("Commits after this one have been pushed.".into());
-            }
-            if commit.is_merge_commit() {
-                return Some(format!("Commits can't be {verb} across a merge commit."));
-            }
-            if commit.sha == sha {
-                return None;
-            }
-            match commit.parent_shas.first() {
-                Some(parent) => at = parent.clone(),
-                None => return Some(format!("Only the checked-out branch's commits can be {verb}.")),
-            }
-        }
+        self.commit_menu(ix)
     }
 
     /// Whether `sha` is on the current branch's first-parent line.
@@ -102,6 +88,15 @@ impl MainWindow {
         let is_head = snapshot.status.current_tip.as_deref() == Some(sha.as_str());
         let idle = self.busy.is_none() && snapshot.in_progress.is_none();
         let item = |label: &str, action: MenuAction, enabled: bool| if enabled { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
+        let chosen = self.chosen_shas();
+        if chosen.len() > 1 {
+            let n = crate::formatting::count(chosen.len());
+            return vec![
+                item(&format!("Cherry-pick {n} Commits…"), MenuAction::CherryPick(chosen.clone()), idle),
+                item(&format!("Squash {n} Commits…"), MenuAction::Squash { shas: chosen.clone(), onto: Some(sha) }, self.can_squash(&chosen)),
+                item(&format!("Reorder {n} Commits…"), MenuAction::Reorder(chosen.clone()), self.can_reorder(&chosen)),
+            ];
+        }
         let mut entries = Vec::new();
         if is_head {
             entries.push(item(
@@ -115,17 +110,21 @@ impl MainWindow {
         let resettable = !is_head && idle && self.on_current_line(&sha) && self.reset_refusal(&sha).is_none();
         entries.push(item("Reset to Commit…", MenuAction::ResetToCommit(sha.clone()), resettable));
         entries.push(item("Check Out Commit", MenuAction::CheckoutCommit(sha.clone()), idle && !is_head));
+        let one = vec![sha.clone()];
+        entries.push(item("Reorder Commit", MenuAction::Reorder(one.clone()), self.can_reorder(&one)));
         entries.push(item("Revert Changes in Commit", MenuAction::RevertCommit(sha.clone()), idle && self.on_current_line(&sha)));
         entries.push(MenuEntry::Separator);
         entries.push(item("Create Branch from Commit…", MenuAction::BranchFromCommit(sha.clone()), idle));
         entries.push(item("Create Tag…", MenuAction::TagCommit(sha.clone()), idle));
         if !commit.tags.is_empty() {
             entries.push(MenuEntry::Separator);
-            for tag in &commit.tags {
-                entries.push(item(&format!("Delete Tag {tag}…"), MenuAction::DeleteTag(tag.clone()), idle));
-            }
+            let delete = |label: &str, tag: &str| item(label, MenuAction::DeleteTag(tag.to_string()), idle);
+            entries.push(match commit.tags.as_slice() {
+                [tag] => delete(&format!("Delete Tag {tag}…"), tag),
+                tags => MenuEntry::Submenu { label: "Delete Tag".into(), entries: tags.iter().map(|tag| delete(tag, tag)).collect() },
+            });
         }
-        entries.push(item("Cherry-pick…", MenuAction::CherryPick(sha.clone()), idle));
+        entries.push(item("Cherry-pick…", MenuAction::CherryPick(vec![sha.clone()]), idle));
         entries.push(MenuEntry::Separator);
         entries.push(MenuEntry::item("Copy SHA", MenuAction::Copy(sha.clone())));
         entries.push(item(
@@ -268,9 +267,12 @@ impl MainWindow {
         );
     }
 
-    pub(crate) fn open_cherry_pick(&mut self, sha: String, cx: &mut Context<Self>) {
-        let label = format!("commit {}", Self::short(&sha));
-        self.sheet = Some(Sheet::CherryPick { shas: vec![sha], label, target: None });
+    pub(crate) fn open_cherry_pick(&mut self, shas: Vec<String>, cx: &mut Context<Self>) {
+        let label = match shas.as_slice() {
+            [sha] => format!("commit {}", Self::short(sha)),
+            shas => format!("{} commits", crate::formatting::count(shas.len())),
+        };
+        self.sheet = Some(Sheet::CherryPick { shas, label, target: None });
         cx.notify();
     }
 
@@ -344,58 +346,16 @@ impl MainWindow {
 
     // MARK: Dragging
 
-    /// A dragged commit dropped on a row: squashed into it, or moved
-    /// above or below it.
-    pub(crate) fn drop_commit(&mut self, dragged: &CommitDrag, target_ix: usize, zone: DropZone, cx: &mut Context<Self>) {
+    /// Dragged commits dropped on a row: squashed into it, or moved above
+    /// or below it.
+    pub(crate) fn drop_commits(&mut self, dragged: &CommitDrag, target_ix: usize, zone: DropZone, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(s) = &self.snapshot else { return };
-        let Some(target) = self.listed_commits(s).get(target_ix).cloned() else { return };
-        if target.sha == dragged.sha {
-            return;
-        }
-        // Both ends must be rewritable: the older one bounds the rewrite.
-        let older = {
-            let pos = |sha: &str| s.commits.iter().position(|c| c.sha == sha).unwrap_or(0);
-            if pos(&dragged.sha) > pos(&target.sha) { dragged.sha.clone() } else { target.sha.clone() }
-        };
-        let verb = if zone == DropZone::Onto { "squashed" } else { "reordered" };
-        if let Some(reason) = self.rewrite_refusal(&older, verb) {
-            self.notice = Some(Notice { message: format!("Can't {}. {reason}", if zone == DropZone::Onto { "squash" } else { "reorder" }), is_error: true });
-            cx.notify();
-            return;
-        }
-        let sha = dragged.sha.clone();
+        let Some(target) = self.listed_commits(s).get(target_ix).map(|c| c.sha.clone()) else { return };
         match zone {
-            DropZone::Onto => {
-                let summary = target.summary.clone();
-                let onto = target.sha.clone();
-                self.begin_rewrite();
-                self.run(
-                    "Squashing".into(),
-                    cx,
-                    move |rt, path, opts| squash(rt, path, &[sha], &onto, "", opts),
-                    move |this, result| this.report_operation(result, format!("Squashed into {summary}")),
-                );
-            }
-            DropZone::Above | DropZone::Below => {
-                // "Below" a row is just before it in history; above it is
-                // below the row over it, or the top.
-                let before = match zone {
-                    DropZone::Below => Some(target.sha.clone()),
-                    _ => target_ix.checked_sub(1).and_then(|i| self.listed_commits(s).get(i)).map(|c| c.sha.clone()).filter(|c| *c != sha),
-                };
-                let before = match (zone, before) {
-                    (DropZone::Above, None) if target_ix == 0 => None,
-                    (DropZone::Above, None) => return,
-                    (_, b) => b,
-                };
-                self.begin_rewrite();
-                self.run(
-                    "Reordering".into(),
-                    cx,
-                    move |rt, path, opts| reorder(rt, path, &[sha], before.as_deref(), opts),
-                    move |this, result| this.report_operation(result, "Reordered commits".into()),
-                );
-            }
+            DropZone::Onto if dragged.shas.contains(&target) => {}
+            DropZone::Onto => self.request_squash(dragged.shas.clone(), Some(target), window, cx),
+            DropZone::Above => self.move_commits(dragged.shas.clone(), target_ix, cx),
+            DropZone::Below => self.move_commits(dragged.shas.clone(), target_ix + 1, cx),
         }
     }
 
@@ -413,7 +373,7 @@ impl MainWindow {
                 DropZone::Above => el.drag_over::<CommitDrag>(move |s, _, _, _| s.border_t_2().border_color(t.col(accent))),
                 DropZone::Below => el.drag_over::<CommitDrag>(move |s, _, _, _| s.border_b_2().border_color(t.col(accent))),
             };
-            el.on_drop(cx.listener(move |this, dragged: &CommitDrag, _, cx| this.drop_commit(dragged, ix, zone, cx)))
+            el.on_drop(cx.listener(move |this, dragged: &CommitDrag, window, cx| this.drop_commits(dragged, ix, zone, window, cx)))
         };
         let edge = (row_height * 0.25).round();
         div()

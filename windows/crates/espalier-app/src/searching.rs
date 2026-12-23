@@ -354,6 +354,7 @@ impl MainWindow {
     pub(crate) fn reconcile_filter(&mut self) {
         if self.place == Place::Changes {
             let files = self.visible_files();
+            self.changes.chosen.retain(|p| files.iter().any(|f| f.path == *p));
             if !files.iter().any(|f| Some(&f.path) == self.changes.selected.as_ref()) {
                 if let Some(first) = files.first() {
                     self.changes.selected = Some(first.path.clone());

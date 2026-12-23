@@ -135,6 +135,10 @@ impl MainWindow {
         }
         let t = &self.theme;
         let pane = self.card().w(px(metrics::columns::INSPECTOR.ideal)).flex_shrink_0().h_full();
+        if self.chosen_commits.len() > 1 {
+            let note = format!("{} commits selected", crate::formatting::count(self.chosen_commits.len()));
+            return Some(pane.items_center().justify_center().child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(note)));
+        }
         let Some(c) = self.selected_commit_in(s) else {
             let note = if s.status.files.is_empty() || self.selected_commit.is_some() { "No commit selected" } else { "Uncommitted changes have no commit info" };
             return Some(pane.items_center().justify_center().child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(note)));
