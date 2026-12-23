@@ -177,6 +177,11 @@ impl TextField {
         self
     }
 
+    pub fn set_secret(&mut self, is_secret: bool, cx: &mut Context<Self>) {
+        self.is_secret = is_secret;
+        cx.notify();
+    }
+
     /// Where an index of the text is in what's drawn.
     fn shown_index(&self, index: usize) -> usize {
         if self.is_secret { self.content[..index].chars().count() * DOT.len() } else { index }

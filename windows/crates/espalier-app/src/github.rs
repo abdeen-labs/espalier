@@ -377,7 +377,13 @@ impl MainWindow {
     /// Finds or fetches a pull request's branch, then checks it out, or
     /// makes a worktree for it.
     pub(crate) fn check_out_pull_request(&mut self, number: u64, in_worktree: bool, cx: &mut Context<Self>) {
-        let Some(pull) = self.pull_request(number) else { return };
+        if let Some(pull) = self.pull_request(number).cloned() {
+            self.check_out_pull(&pull, in_worktree, cx);
+        }
+    }
+
+    pub(crate) fn check_out_pull(&mut self, pull: &PullRequest, in_worktree: bool, cx: &mut Context<Self>) {
+        let number = pull.number;
         let Some(repo) = pull.head.repo.clone() else {
             let message = format!("Couldn't find the branch {}. The pull request's author may have deleted the branch or the fork.", pull.head.name);
             self.notice = Some(Notice { message, is_error: true });
@@ -393,7 +399,7 @@ impl MainWindow {
             move |this, result| match result {
                 Ok(reference) if in_worktree => this.github.next_worktree = Some(reference),
                 Ok(reference) => this.next_checkout = Some(reference),
-                Err(error) => this.notice = Some(Notice { message: espalier_git::describe_sync_error(&error), is_error: true }),
+                Err(error) => this.notice = Some(Notice { message: espalier_git::describe_error(&error), is_error: true }),
             },
         );
     }

@@ -227,32 +227,6 @@ fn config_value(runtime: &GitRuntime, path: &Path, key: &str, base: &ExecOptions
     Ok((output.exit_code == 0).then(|| output.stdout_text().trim().to_string()))
 }
 
-/// What the user is told when a sync fails, from git's standard error.
-pub fn describe_sync_error(error: &GitError) -> String {
-    let GitError::Failed { stderr, .. } = error else {
-        return error.to_string();
-    };
-    let has = |s: &str| stderr.contains(s);
-    if has("Authentication failed") || has("could not read Username") || has("Permission denied (publickey)") || has("terminal prompts disabled") {
-        "Git couldn't sign in to the remote. Check your credentials and try again.".into()
-    } else if has("[rejected]") && (has("fetch first") || has("non-fast-forward")) {
-        "The remote has commits you don't have. Pull first, then push.".into()
-    } else if has("stale info") {
-        "The remote branch has commits you haven't fetched, so it wasn't overwritten. Fetch, then look at them before you force push.".into()
-    } else if has("CONFLICT") || has("Automatic merge failed") || has("could not apply") {
-        "The pull stopped on conflicts. Resolve them in the files, then commit.".into()
-    } else if has("would be overwritten by merge") {
-        "Your uncommitted changes would be overwritten by the pull. Commit or stash them first.".into()
-    } else if has("Could not resolve host") || has("unable to access") {
-        "The remote couldn't be reached. Check your connection and try again.".into()
-    } else if has("does not appear to be a git repository") || has("Repository not found") {
-        "The remote repository wasn't found.".into()
-    } else {
-        let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Git failed.");
-        last.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

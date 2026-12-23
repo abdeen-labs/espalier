@@ -33,6 +33,8 @@ pub enum Confirmed {
     DeleteRemoteBranch { remote: String, branch: String },
     ResetTo { sha: String },
     CheckOutCommit { sha: String },
+    CheckOutLinkedBranch(String),
+    CheckOutLinkedPull(Box<espalier_github::PullRequest>),
     CommitFiltered,
     /// Commits without the co-authors that weren't found.
     CommitUnknownCoAuthors,
@@ -202,6 +204,8 @@ impl MainWindow {
             Confirmed::ForcePush => self.force_push_now(cx),
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
             Confirmed::CheckOutCommit { sha } => self.checkout_commit_now(sha, cx),
+            Confirmed::CheckOutLinkedBranch(branch) => self.check_out_linked_branch(branch, cx),
+            Confirmed::CheckOutLinkedPull(pull) => self.check_out_pull(&pull, false, cx),
             Confirmed::CommitUnknownCoAuthors => self.commit_after(CommitGate::CoAuthors, cx),
             Confirmed::CommitFiltered => self.commit_after(CommitGate::Filter, cx),
             Confirmed::CommitLargeFiles => self.commit_now(cx),

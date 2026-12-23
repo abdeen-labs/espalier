@@ -28,7 +28,7 @@ $env:RUSTFLAGS = "$flags -C target-feature=+crt-static".Trim()
 $triple = 'x86_64-pc-windows-msvc'
 Push-Location $windows
 try {
-    cargo build --release --locked --package espalier-app --target $triple
+    cargo build --release --locked --package espalier-app --package espalier-cli --package espalier-git --target $triple
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     $metadata = cargo metadata --format-version 1 --locked --filter-platform $triple | ConvertFrom-Json
 } finally {
@@ -43,7 +43,14 @@ if (Test-Path $folder) { Remove-Item -Recurse -Force $folder }
 New-Item -ItemType Directory -Force $folder | Out-Null
 $program = Join-Path $folder 'espalier.exe'
 Copy-Item (Join-Path $env:CARGO_TARGET_DIR "$triple\release\espalier.exe") $program
-if ($SignCommand) { & $SignCommand $program }
+# The command line tool, in a folder of its own that can go in the Path.
+$tool = Join-Path $folder 'bin\espalier.exe'
+New-Item -ItemType Directory -Force (Split-Path $tool) | Out-Null
+Copy-Item (Join-Path $env:CARGO_TARGET_DIR "$triple\release\espalier-cli.exe") $tool
+# What git and ssh ask for credentials through.
+$askpass = Join-Path $folder 'espalier-askpass.exe'
+Copy-Item (Join-Path $env:CARGO_TARGET_DIR "$triple\release\espalier-askpass.exe") $askpass
+if ($SignCommand) { & $SignCommand $program; & $SignCommand $tool; & $SignCommand $askpass }
 Copy-Item -Recurse (Join-Path $root 'Vendor\git-windows') (Join-Path $folder 'git')
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $folder 'LICENSE.txt')
 Copy-Item (Join-Path $root 'LICENSE-THIRD-PARTY') (Join-Path $folder 'LICENSE-THIRD-PARTY.txt')

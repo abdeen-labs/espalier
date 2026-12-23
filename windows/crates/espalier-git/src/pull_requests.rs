@@ -11,7 +11,7 @@ use crate::{ExecOptions, GitError, GitRuntime};
 
 /// The prefix of the remotes Espalier adds for forks, and the variable that
 /// marks one as its own.
-const FORK_REMOTE_PREFIX: &str = "espalier-";
+pub const FORK_REMOTE_PREFIX: &str = "espalier-";
 const FORK_MARK: &str = "espalierFork";
 
 /// The branch a pull request is from.
@@ -124,6 +124,21 @@ pub fn pull_request_branch(
     let name = format!("pr/{}", pull.number);
     create_branch_tracking(runtime, path, &name, &remote_ref, base)?;
     Ok(format!("refs/heads/{name}"))
+}
+
+/// The full ref of the branch named `name`: the local one, else the first
+/// remote's, origin before the others.
+pub fn branch_named(runtime: &GitRuntime, path: &Path, name: &str, base: &ExecOptions) -> Result<Option<String>, GitError> {
+    let mut references = vec![format!("refs/heads/{name}")];
+    let mut remotes: Vec<String> = remote_urls(runtime, path, base)?.into_iter().map(|(remote, _)| remote).collect();
+    remotes.sort_by_key(|remote| remote != "origin");
+    references.extend(remotes.iter().map(|remote| format!("refs/remotes/{remote}/{name}")));
+    for reference in references {
+        if exists(runtime, path, &reference, base)? {
+            return Ok(Some(reference));
+        }
+    }
+    Ok(None)
 }
 
 fn exists(runtime: &GitRuntime, path: &Path, reference: &str, base: &ExecOptions) -> Result<bool, GitError> {

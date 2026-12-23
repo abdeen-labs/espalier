@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use espalier_ai::{plan_commits, repository_instructions, AiError, ChangeUnit, Feature, PlanAnswer, PlanningMode, RetryPolicy, Status};
 use espalier_git::{
-    describe_sync_error, push, split_upstream, AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, CommitOptions, ExecOptions, PlannedCommit,
+    describe_error, push, split_upstream, AssistedError, AssistedProgress, AssistedRun, AssistedSnapshot, AssistedTransaction, CommitOptions, ExecOptions, PlannedCommit,
     ValidPlan,
 };
 use espalier_theme::{metrics, text_style};
@@ -377,7 +377,7 @@ impl MainWindow {
         let path = self.path.clone();
         self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), move |this, result| {
             if this.path == path {
-                this.ai.assisted.state = result.map_or_else(|error| State::PushFailed(describe_sync_error(&error)), |()| State::Idle);
+                this.ai.assisted.state = result.map_or_else(|error| State::PushFailed(describe_error(&error)), |()| State::Idle);
             }
         });
     }

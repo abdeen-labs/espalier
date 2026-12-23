@@ -602,7 +602,7 @@ impl MainWindow {
                     }
                     this.store.save();
                 }
-                Err(error) => this.notice = Some(Notice { message: espalier_git::describe_sync_error(&error), is_error: true }),
+                Err(error) => this.notice = Some(Notice { message: espalier_git::describe_error(&error), is_error: true }),
             },
         );
     }

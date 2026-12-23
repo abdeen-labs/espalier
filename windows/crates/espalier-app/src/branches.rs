@@ -4,7 +4,7 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_sync_error, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
+    create_branch, describe_error, pull, push, split_upstream, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
     SwitchOutcome, SyncAction,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
@@ -266,6 +266,9 @@ impl MainWindow {
 
     /// The sheet's default button.
     pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.shows_prompt() {
+            return self.confirm_prompt(cx);
+        }
         if !self.can_confirm_sheet(cx) {
             return;
         }
@@ -392,6 +395,9 @@ impl MainWindow {
     /// Keeps the keys with a sheet that has no field of its own, and gives
     /// them back to what had them once it closes.
     pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_prompt() {
+            return self.hold_prompt_focus(window, cx);
+        }
         match &self.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
             Some(Sheet::Confirm { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::CherryPick { .. } | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
@@ -420,6 +426,9 @@ impl MainWindow {
     }
 
     pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.shows_prompt() {
+            return self.cancel_prompt(cx);
+        }
         let stays = match &mut self.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
             // GitHub may have created it already.
@@ -457,7 +466,7 @@ impl MainWindow {
         let Some(remote) = remotes.first().cloned() else { return };
         self.run(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
             }
         });
     }
@@ -476,7 +485,7 @@ impl MainWindow {
         let label = if name.is_some() { format!("Pushing {remote}") } else { format!("Publishing {branch}") };
         self.run(label, cx, move |rt, path, opts| push(rt, path, &remote, &branch, name.as_deref(), opts), |this, result| {
             if let Err(error) = result {
-                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
             }
         });
     }
@@ -515,7 +524,7 @@ impl MainWindow {
         self.run(label, cx, job, |this, result| {
             if let Err(error) = result {
                 this.github.creates_after_push = false;
-                this.notice = Some(Notice { message: describe_sync_error(&error), is_error: true });
+                this.notice = Some(Notice { message: describe_error(&error), is_error: true });
             }
         });
     }
@@ -732,6 +741,9 @@ impl MainWindow {
 
     /// The open sheet, over a scrim that covers the window.
     pub(crate) fn sheet_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.shows_prompt() {
+            return self.prompt_layer(cx);
+        }
         let sheet = self.sheet.as_ref()?;
         let parts = self.repository_sheet_parts(cx);
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
@@ -986,7 +998,12 @@ impl MainWindow {
                 header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
             }
         }
-        let alternative = match &self.sheet {
+        let sheet = self.sheet.as_ref().filter(|_| !self.shows_prompt());
+        let alternative = match sheet {
+            None if self.offers_another_account() => {
+                let choose = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose_another_account(cx));
+                Some(self.sheet_button("alternative-sheet", "Choose Another Account".into(), false, choose).into_any_element())
+            }
             Some(Sheet::Confirm { alternative: Some((label, _)), .. }) => {
                 let answer = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
                     if let Some(Sheet::Confirm { alternative: Some((_, action)), .. }) = this.sheet.take() {
@@ -994,11 +1011,11 @@ impl MainWindow {
                     }
                     cx.notify();
                 });
-                Some(self.sheet_button("alternative-sheet", label.clone(), false, answer))
+                Some(self.sheet_button("alternative-sheet", label.clone(), false, answer).into_any_element())
             }
             _ => None,
         };
-        let is_working = match &self.sheet {
+        let is_working = match sheet {
             Some(Sheet::PullRequest(sheet)) => sheet.is_creating(),
             Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
             Some(Sheet::Publish(sheet)) => sheet.is_publishing,
@@ -1159,11 +1176,6 @@ pub(crate) fn describe_branch_error(error: &GitError) -> String {
             }
             message
         }
-        GitError::Failed { stderr, .. } => {
-            let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Git failed.");
-            last.trim_start_matches("fatal: ").trim_start_matches("error: ").to_string()
-        }
-        GitError::Parse(message) => message.clone(),
-        other => other.to_string(),
+        _ => describe_error(error),
     }
 }

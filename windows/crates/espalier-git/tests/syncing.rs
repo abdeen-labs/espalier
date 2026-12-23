@@ -270,7 +270,7 @@ fn publishes_pushes_fetches_and_pulls() {
     mine.write("d.txt", "d\n");
     mine.commit_all("Add d");
     let rejected = push(&env.rt, mine.path(), "origin", "main", Some("main"), &env.opts).unwrap_err();
-    assert_eq!(espalier_git::describe_sync_error(&rejected), "The remote has commits you don't have. Pull first, then push.");
+    assert_eq!(espalier_git::describe_error(&rejected), "The remote has commits you don't have yet. Pull, then push again.");
     pull(&env.rt, mine.path(), "origin", &env.opts).unwrap();
     assert!(mine.path().join("c.txt").exists() && mine.path().join("d.txt").exists());
     assert_eq!(mine.git(&["rev-list", "--parents", "-n", "1", "HEAD"]).split_whitespace().count(), 3, "a merge commit");
@@ -297,19 +297,9 @@ fn a_pull_that_conflicts_says_so_and_loses_nothing() {
     let mine_head = mine.head("HEAD");
 
     let error = pull(&env.rt, mine.path(), "origin", &env.opts).unwrap_err();
-    assert_eq!(espalier_git::describe_sync_error(&error), "The pull stopped on conflicts. Resolve them in the files, then commit.");
+    assert_eq!(espalier_git::describe_error(&error), "The merge has conflicts. Resolve them, then commit the changes.");
     assert_eq!(mine.head("HEAD"), mine_head, "the commit is untouched");
     assert!(mine.read("a.txt").contains("MINE") && mine.read("a.txt").contains("THEIRS"));
-}
-
-#[test]
-fn a_bad_remote_is_described() {
-    let env = Env::new();
-    let repo = Repo::new(&env);
-    let missing = repo.path().join("no-such-remote");
-    repo.git(&["remote", "add", "origin", missing.to_str().unwrap()]);
-    let error = fetch(&env.rt, repo.path(), "origin", &env.opts).unwrap_err();
-    assert_eq!(espalier_git::describe_sync_error(&error), "The remote repository wasn't found.");
 }
 
 #[test]
@@ -471,4 +461,24 @@ fn a_new_pull_request_starts_as_githubs_form_does() {
     repo.git(&["remote", "set-head", "origin", "main"]);
     let names: Vec<String> = branches_on_remote(&env.rt, repo.path(), "origin", &env.opts).unwrap().into_iter().map(|(n, _)| n).collect();
     assert_eq!(names, ["feature/a", "main"]);
+}
+
+#[test]
+fn a_linked_branch_is_the_local_one_first() {
+    let env = Env::new();
+    let source = Repo::new(&env);
+    let bare = remote_from(&source);
+    source.git(&["push", "-q", bare.path().to_str().unwrap(), "main:fix/a"]);
+    let repo = Repo::clone_of(&env, bare.path());
+    let find = |name: &str| espalier_git::branch_named(&env.rt, repo.path(), name, &env.opts).unwrap();
+    assert_eq!(find("fix/a").as_deref(), Some("refs/remotes/origin/fix/a"));
+    // A remote before origin in the alphabet doesn't come before it.
+    repo.git(&["remote", "add", "alpha", &bare.path().to_string_lossy()]);
+    repo.git(&["fetch", "alpha"]);
+    assert_eq!(find("fix/a").as_deref(), Some("refs/remotes/origin/fix/a"));
+    repo.git(&["branch", "fix/a", "origin/fix/a"]);
+    assert_eq!(find("fix/a").as_deref(), Some("refs/heads/fix/a"));
+    // A tag isn't a branch.
+    repo.git(&["tag", "v1"]);
+    assert_eq!(find("v1"), None);
 }

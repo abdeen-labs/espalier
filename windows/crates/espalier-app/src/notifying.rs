@@ -64,7 +64,7 @@ fn register() -> windows::core::Result<()> {
 /// A test run writes its notifications to a file and opens each at once: a
 /// toast shows on the main screen.
 fn is_test() -> bool {
-    cfg!(debug_assertions) && (cfg!(test) || std::env::var_os("ESPALIER_TEST_WINDOW").is_some())
+    cfg!(test) || crate::is_test_run()
 }
 
 /// Whether Windows shows the app's notifications; None when it can't say.

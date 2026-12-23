@@ -42,6 +42,11 @@ Type: filesandordirs; Name: "{app}\git"
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[Registry]
+Root: HKA; Subkey: "Software\Classes\espalier"; ValueType: string; ValueData: "URL:espalier"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\espalier"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\espalier\shell\open\command"; ValueType: string; ValueData: """{app}\espalier.exe"" ""%1"""
+
 [Icons]
 Name: "{autoprograms}\Espalier"; Filename: "{app}\espalier.exe"
 Name: "{autodesktop}\Espalier"; Filename: "{app}\espalier.exe"; Tasks: desktopicon

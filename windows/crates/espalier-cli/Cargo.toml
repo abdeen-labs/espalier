@@ -1,0 +1,11 @@
+[package]
+name = "espalier-cli"
+description = "The espalier command, which opens Espalier."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+# Packaged as bin\espalier.exe, beside the app's espalier.exe.
+[[bin]]
+name = "espalier-cli"
+path = "src/main.rs"

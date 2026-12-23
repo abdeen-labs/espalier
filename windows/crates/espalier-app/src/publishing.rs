@@ -67,7 +67,7 @@ fn publish(runtime: &GitRuntime, path: &std::path::Path, account: &Account, tran
         espalier_git::add_remote(runtime, path, "origin", &created.clone_url, &options).map_err(|e| format!("Couldn't add it as origin: {}", described(&e)))?;
         for branch in branches {
             espalier_git::push(runtime, path, "origin", branch, None, &options)
-                .map_err(|e| format!("Couldn't push {branch}: {}", espalier_git::describe_sync_error(&e)))?;
+                .map_err(|e| format!("Couldn't push {branch}: {}", espalier_git::describe_error(&e)))?;
         }
         Ok::<_, String>(())
     };

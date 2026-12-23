@@ -1,10 +1,11 @@
 // Espalier for Windows: the window, drawn with GPUI from the Mac app's
 // design tokens (espalier-theme) and filled by the bundled git
-// (espalier-git). Usage: `espalier [repository path]`.
+// (espalier-git). Usage: `espalier [repository path or link]`.
 
 // A windowed program, with no console window behind it.
 #![windows_subsystem = "windows"]
 
+mod about;
 mod ai;
 mod all_work;
 mod assisted;
@@ -20,6 +21,7 @@ mod command_palette;
 mod commands;
 mod commit_identities;
 mod commit_message;
+mod credentials;
 mod commits;
 mod conflicts;
 mod custom_tools;
@@ -27,12 +29,17 @@ mod diff_images;
 mod diff_text;
 mod diff_view;
 mod discarding;
+mod external;
 mod formatting;
 mod github;
 mod graph_view;
 mod home;
 mod icons;
+mod instance;
+mod integration;
 mod integrations;
+mod links;
+mod logs;
 mod markdown;
 mod menu;
 mod navigation;
@@ -65,7 +72,6 @@ mod work_view;
 mod worktrees;
 
 use std::borrow::Cow;
-use std::path::PathBuf;
 
 use espalier_git::GitRuntime;
 use espalier_theme::metrics;
@@ -77,7 +83,7 @@ use crate::views::MainWindow;
 fn load_fonts(cx: &App) {
     let fonts = espalier_theme::fonts::BUNDLED.iter().map(|f| Cow::Borrowed(f.bytes)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("Couldn't load the bundled fonts: {error:#}");
+        log::error!("Couldn't load the bundled fonts: {error:#}");
     }
 }
 
@@ -91,19 +97,35 @@ pub(crate) fn hold_size(wanted: gpui::Size<gpui::Pixels>, window: &gpui::Window)
     });
 }
 
+/// A test run of a debug build: its windows open on the leftmost screen,
+/// behind whatever is in use.
+pub(crate) fn is_test_run() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some()
+}
+
+pub(crate) fn leftmost_display(cx: &App) -> Option<gpui::DisplayId> {
+    let displays = cx.displays();
+    displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x))).map(|d| d.id())
+}
+
 fn main() {
-    // A folder named on the command line opens; else the one open last.
-    let path = std::env::args_os().nth(1).map(PathBuf::from);
+    // A folder or link named on the command line opens; else the folder
+    // open last.
+    let named = std::env::args_os().nth(1).map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
+    let named = links::absolute(&named, &std::env::current_dir().unwrap_or_default());
+    let Some(requests) = instance::claim(&named) else { return };
+    logs::start();
+    let (path, request) = match links::Request::parse(&named) {
+        links::Request::Folder(path) => (Some(path), None),
+        links::Request::Show => (None, None),
+        request => (None, Some(request)),
+    };
     let runtime = GitRuntime::locate();
     gpui_platform::application().with_assets(icons::Assets).run(move |cx: &mut App| {
         load_fonts(cx);
         text_field::bind_keys(cx);
-        // Test runs of a debug build open on the leftmost screen, behind
-        // whatever is in use.
-        let is_test = cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some();
-        let displays = cx.displays();
-        let leftmost = displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x)));
-        let display_id = leftmost.filter(|_| is_test).map(|d| d.id());
+        let is_test = is_test_run();
+        let display_id = is_test.then(|| leftmost_display(cx)).flatten();
         let bounds = Bounds::centered(
             display_id,
             size(px(metrics::window::DEFAULT_WIDTH), px(metrics::window::DEFAULT_HEIGHT)),
@@ -125,7 +147,14 @@ fn main() {
             },
             move |window, cx| {
                 hold_size(bounds.size, window);
-                cx.new(|cx| MainWindow::new(runtime.as_ref().ok().cloned(), path.clone(), window, cx))
+                cx.new(|cx| {
+                    let mut main = MainWindow::new(runtime.as_ref().ok().cloned(), path.clone(), window, cx);
+                    main.requests.extend(request);
+                    main.follow_requests(requests, window, cx);
+                    main.answer_git(cx);
+                    main.keep_desktop_links(cx);
+                    main
+                })
             },
         )
         .detach_and_log_err(cx);

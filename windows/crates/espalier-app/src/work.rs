@@ -177,7 +177,7 @@ fn seconds(time: SystemTime) -> Option<i64> {
 /// Git's options in the background, where nothing may ask to sign in.
 fn quiet_options() -> ExecOptions {
     let mut options = ExecOptions::default();
-    options.env.insert("GCM_INTERACTIVE".into(), Some("never".into()));
+    options.is_background = true;
     options
 }
 
@@ -331,12 +331,12 @@ fn push_one(runtime: &GitRuntime, path: &Path) -> Pushed {
             Some((_, behind)) if behind > 0 => not(Some(&target.branch), "It needs a pull first."),
             _ => match espalier_git::push_worktree(runtime, path, &options) {
                 Ok(_) => Pushed::Done,
-                Err(error) => not(Some(&target.branch), &espalier_git::describe_sync_error(&error)),
+                Err(error) => not(Some(&target.branch), &espalier_git::describe_error(&error)),
             },
         },
         Ok(Err(espalier_git::PushRefusal::NoUpstream(branch))) => not(Some(&branch), "It isn't published yet."),
         Ok(Err(refusal)) => not(refusal.branch(), &refusal.message()),
-        Err(error) => not(None, &espalier_git::describe_sync_error(&error)),
+        Err(error) => not(None, &espalier_git::describe_error(&error)),
     }
 }
 
@@ -784,7 +784,7 @@ impl MainWindow {
             let pushed = job.await;
             this.update(cx, |this, cx| {
                 if let Err(error) = pushed {
-                    this.notice = Some(Notice { message: espalier_git::describe_sync_error(&error), is_error: true });
+                    this.notice = Some(Notice { message: espalier_git::describe_error(&error), is_error: true });
                 }
                 this.after_step(&key, cx);
             })
@@ -915,7 +915,7 @@ impl MainWindow {
                 let options = quiet_options();
                 let fetched = espalier_git::get_remotes(&runtime, &path, &options)
                     .and_then(|remotes| espalier_git::fetch_and_fast_forward(&runtime, &path, &remotes, &options))
-                    .map_err(|e| espalier_git::describe_sync_error(&e));
+                    .map_err(|e| espalier_git::describe_error(&e));
                 (path, Some(fetched))
             },
             cx.background_executor(),

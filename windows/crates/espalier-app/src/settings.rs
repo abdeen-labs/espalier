@@ -141,12 +141,10 @@ impl MainWindow {
     pub(crate) fn open_settings(&mut self, pane: Option<Pane>, cx: &mut Context<Self>) {
         let main = cx.entity();
         let existing = self.settings_window;
-        let is_test = cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some();
+        let is_test = crate::is_test_run();
         let width = if self.theme.definition.is_frost() { 720. } else { 760. };
         // Test runs keep to the leftmost screen, as the main window does.
-        let displays = cx.displays();
-        let leftmost = displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x)));
-        let display_id = if is_test { leftmost.map(|d| d.id()) } else { self.display_id };
+        let display_id = if is_test { crate::leftmost_display(cx) } else { self.display_id };
         cx.spawn(async move |this, cx| {
             if let Some(handle) = existing {
                 let shown = handle.update(cx, |settings: &mut SettingsWindow, window, cx| {
@@ -446,6 +444,30 @@ impl SettingsWindow {
         set: impl Fn(&mut Preferences, bool) + 'static,
         cx: &mut Context<Self>,
     ) -> Div {
+        let set = Rc::new(set);
+        self.switch_row(
+            t,
+            title,
+            description,
+            is_on,
+            move |this, on, cx| {
+                let set = set.clone();
+                this.change(move |p| set(p, on), cx);
+            },
+            cx,
+        )
+    }
+
+    /// A switch that `turn` acts on.
+    fn switch_row(
+        &self,
+        t: &Theme,
+        title: &'static str,
+        description: Option<&str>,
+        is_on: bool,
+        turn: impl Fn(&mut Self, bool, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let d = &t.definition;
         let switch = div()
             .id(title)
@@ -457,7 +479,7 @@ impl SettingsWindow {
             .rounded_full()
             .cursor_pointer()
             .bg(t.col(if is_on { d.palette.accent } else { d.line2 }))
-            .on_click(cx.listener(move |this, _, _, cx| this.change(|p| set(p, !is_on), cx)))
+            .on_click(cx.listener(move |this, _, _, cx| turn(this, !is_on, cx)))
             .child(
                 div().size(px(15.)).rounded_full().bg(if is_on { t.col(d.palette.marks) } else { gpui::white() }).shadow(vec![gpui::BoxShadow {
                     color: gpui::black().opacity(0.25),
@@ -715,6 +737,16 @@ impl SettingsWindow {
             branch.push(self.tall_row(t, "Branch name", None, self.field(t, &self.branch, window, cx), note));
         }
         sections.push(self.section(t, Some("Default branch"), branch));
+        let manager = self.preferences(cx).uses_credential_manager;
+        let credentials = self.switch_row(
+            t,
+            "Use Git Credential Manager",
+            Some("Signs you in to private repositories on other hosts, like GitLab, Bitbucket, and Azure DevOps."),
+            manager,
+            |this, on, cx| this.change(|p| p.uses_credential_manager = on, cx),
+            cx,
+        );
+        sections.push(self.section(t, Some("Credentials"), vec![credentials]));
         let edit = self.button(t, "edit-config", "Edit Global Git Config…").on_click(cx.listener(|this, _, _, cx| this.edit_global_config(cx)));
         sections.push(self.section(t, Some("Global config"), vec![self.row(t, "These settings edit your global Git config file", None, edit)]));
         sections
@@ -877,7 +909,7 @@ impl SettingsWindow {
     /// Does something in the main window, where its sheet opens.
     fn in_main_window(&mut self, act: impl FnOnce(&mut MainWindow, &mut Context<MainWindow>), cx: &mut Context<Self>) {
         self.main.update(cx, act);
-        if cfg!(debug_assertions) && std::env::var_os("ESPALIER_TEST_WINDOW").is_some() {
+        if crate::is_test_run() {
             return;
         }
         for window in cx.windows().into_iter().filter_map(|w| w.downcast::<MainWindow>()) {
@@ -1109,6 +1141,15 @@ impl SettingsWindow {
             }
             sections.push(self.section(t, Some(if is_editor { "External editor" } else { "Terminal" }), rows));
         }
+        let links = self.switch_row(
+            t,
+            "Open GitHub Desktop links in Espalier",
+            Some("When you click Open with GitHub Desktop on GitHub, the repository opens here."),
+            p.opens_desktop_links,
+            |this, on, cx| this.in_main_window(move |main, cx| main.set_opens_desktop_links(on, cx), cx),
+            cx,
+        );
+        sections.push(self.section(t, Some("Links"), vec![links]));
         sections
     }
 
@@ -1511,7 +1552,13 @@ impl SettingsWindow {
             |p, on| p.shows_status_icons = on,
             cx,
         );
-        vec![self.section(t, Some("Background updates"), vec![status])]
+        let install = self.button(t, "install-tool", "Install Command Line Tool…").on_click(cx.listener(|this, _, _, cx| this.in_main_window(|main, cx| main.install_command_line_tool(cx), cx)));
+        let logs = self.button(t, "show-logs", "Show Logs in Explorer").on_click(cx.listener(|this, _, _, cx| this.in_main_window(|main, cx| main.show_logs(cx), cx)));
+        let tools = vec![
+            self.row(t, "Command line tool", Some("Open and clone repositories from a terminal with the espalier command."), install),
+            self.row(t, "Logs", Some("Espalier keeps a log of this session in a file, for bug reports."), logs),
+        ];
+        vec![self.section(t, Some("Background updates"), vec![status]), self.section(t, Some("Tools"), tools)]
     }
 
     fn notifications_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {

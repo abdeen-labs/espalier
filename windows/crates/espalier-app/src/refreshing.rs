@@ -167,7 +167,7 @@ impl MainWindow {
         let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, true);
         let path = self.path.clone();
         let mut options = ExecOptions::default();
-        options.env.insert("GCM_INTERACTIVE".into(), Some("never".into()));
+        options.is_background = true;
         Some(move || espalier_git::fetch_and_fast_forward(&runtime, &path, &remotes, &options))
     }
 }

@@ -91,6 +91,7 @@ pub struct MainWindow {
     /// A sheet without a field holds the keys here; what had them before.
     pub(crate) sheet_focus: gpui::FocusHandle,
     /// The sheet that comes back when the one in front closes.
+    pub(crate) prompts: crate::credentials::Prompts,
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
@@ -132,6 +133,9 @@ pub struct MainWindow {
     /// operation is done.
     pub(crate) next_worktree: Option<std::path::PathBuf>,
     pub(crate) next_checkout: Option<String>,
+    /// What other programs asked to open, and a link ready to go on.
+    pub(crate) requests: std::collections::VecDeque<crate::links::Request>,
+    pub(crate) ready_link: Option<crate::external::PendingLink>,
     /// How many commits History loads.
     pub(crate) history_limit: usize,
     /// The sidebar's filter field.
@@ -175,7 +179,7 @@ impl MainWindow {
     /// the commit message.
     pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
         if self.menu.take().is_some() || self.palette.take().is_some() {
-        } else if self.sheet.is_some() {
+        } else if self.sheet.is_some() || self.shows_prompt() {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
@@ -285,6 +289,8 @@ impl MainWindow {
             rewrite: None,
             next_worktree: None,
             next_checkout: None,
+            requests: Default::default(),
+            ready_link: None,
             history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
             display_id: None,
@@ -299,6 +305,7 @@ impl MainWindow {
             simple: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
             trails: Default::default(),
+            prompts: Default::default(),
             sheet_behind: None,
             preview_diff: Default::default(),
             notifying,
@@ -398,6 +405,8 @@ impl Render for MainWindow {
         if let Some(handle) = self.pending_focus.take() {
             window.focus(&handle, cx);
         }
+        self.open_next_request(window, cx);
+        self.follow_prompts(cx);
         self.hold_sheet_focus(window, cx);
         self.follow_merge_message(cx);
         if let Some(message) = self.pending_message.take() {

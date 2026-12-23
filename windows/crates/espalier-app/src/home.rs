@@ -39,6 +39,8 @@ pub struct CloneSheet {
     pub followed: String,
     pub error: Option<String>,
     pub progress: Option<CloneProgress>,
+    /// The link that asked for the clone, gone on with after it.
+    pub link: Option<crate::external::PendingLink>,
 }
 
 /// The Create sheet's state.
@@ -589,7 +591,7 @@ impl MainWindow {
         }
         let handle = url_field.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.sheet = Some(Sheet::CloneRepository(CloneSheet { url: url_field, path: path_field, followed: String::new(), error: None, progress: None }));
+        self.sheet = Some(Sheet::CloneRepository(CloneSheet { url: url_field, path: path_field, followed: String::new(), error: None, progress: None, link: None }));
         cx.notify();
     }
 
@@ -714,16 +716,22 @@ impl MainWindow {
     fn finish_clone(&mut self, result: Result<(), espalier_git::GitError>, path: &Path, cx: &mut Context<Self>) {
         match result {
             Ok(()) => {
-                self.sheet = None;
+                let link = match self.sheet.take() {
+                    // Another repository's address may have been typed.
+                    Some(Sheet::CloneRepository(sheet)) => sheet.link.filter(|l| l.link.url == sheet.url.read(cx).text().trim()),
+                    _ => None,
+                };
                 if let Some(parent) = path.parent() {
                     self.store.last_clone_location = Some(parent.to_path_buf());
                 }
-                self.open_repository(path, cx);
+                if self.open_repository(path, cx) {
+                    self.ready_link = link;
+                }
             }
             Err(error) => {
                 if let Some(Sheet::CloneRepository(sheet)) = &mut self.sheet {
                     sheet.progress = None;
-                    sheet.error = Some(espalier_git::describe_sync_error(&error));
+                    sheet.error = Some(espalier_git::describe_error(&error));
                     for field in [&sheet.url, &sheet.path] {
                         field.update(cx, |f, cx| f.set_read_only(false, cx));
                     }

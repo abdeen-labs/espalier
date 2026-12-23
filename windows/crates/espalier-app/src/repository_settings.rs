@@ -446,7 +446,7 @@ impl MainWindow {
     // MARK: Drawing
 
     /// A line under a row's control, in the controls' column.
-    fn message_under(&self, glyph: Icon, tint: espalier_theme::Dynamic, text: &str) -> Div {
+    pub(crate) fn message_under(&self, glyph: Icon, tint: espalier_theme::Dynamic, text: &str) -> Div {
         let color = if tint == self.theme.definition.delete { tint } else { self.theme.definition.text2 };
         self.form_row("", self.icon_line(glyph, tint, color, text.to_string()))
     }
@@ -656,7 +656,7 @@ impl MainWindow {
     }
 
     /// Two or more choices as flat rows split by lines (RadioList.swift).
-    fn radio_row(&self, id: &'static str, title: &str, is_chosen: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
+    pub(crate) fn radio_row(&self, id: impl Into<gpui::ElementId>, title: &str, is_chosen: bool, on_click: impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static) -> impl IntoElement {
         let t = &self.theme;
         let d = &t.definition;
         let mark = div().size(px(16.)).flex_shrink_0().rounded_full().flex().items_center().justify_center();

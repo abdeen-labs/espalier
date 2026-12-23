@@ -86,6 +86,9 @@ pub enum Command {
     ViewCommitOnGitHub,
     ReportIssue,
     KeyboardShortcuts,
+    InstallCommandLineTool,
+    ShowLogs,
+    About,
     Home,
     WatchFolder,
     CommandPalette,
@@ -125,6 +128,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::CloneRepository, "ctrl-shift-o"),
             LINE,
             keyed(C::Settings, "ctrl-,"),
+            row(C::InstallCommandLineTool),
             LINE,
             row(C::Quit),
         ],
@@ -237,7 +241,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             row(C::ViewCommitOnGitHub),
         ],
     ),
-    ("Help", &[row(C::ReportIssue), row(C::KeyboardShortcuts)]),
+    ("Help", &[row(C::ReportIssue), row(C::KeyboardShortcuts), row(C::ShowLogs), LINE, row(C::About)]),
 ];
 
 #[derive(Clone, PartialEq, gpui::Action)]
@@ -346,6 +350,9 @@ impl Command {
             C::CreatePullRequest => "Create Pull Request…",
             C::ReportIssue => "Report Issue…",
             C::KeyboardShortcuts => "Keyboard Shortcuts…",
+            C::InstallCommandLineTool => "Install Command Line Tool…",
+            C::ShowLogs => "Show Logs in Explorer",
+            C::About => "About Espalier",
             C::Home => "Home",
             C::WatchFolder => "Watch Folder…",
             C::CommandPalette => "Command Palette…",
@@ -397,7 +404,7 @@ impl MainWindow {
                 let _ = handle.update(cx, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
                         // A sheet or an alert has the window to itself.
-                        if this.sheet.is_none() && this.command_action(command).is_some() {
+                        if this.sheet.is_none() && !this.shows_prompt() && this.command_action(command).is_some() {
                             this.menu = None;
                             if command != C::CommandPalette {
                                 this.palette = None;
@@ -545,7 +552,7 @@ impl MainWindow {
         let is_general = matches!(
             command,
             C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::WatchFolder | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::CommandPalette
-                | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ImageDiff(_) | C::Bigger | C::Smaller | C::ActualSize
+                | C::InstallCommandLineTool | C::ShowLogs | C::About | C::KeyboardShortcuts | C::ToggleSidebar | C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ImageDiff(_) | C::Bigger | C::Smaller | C::ActualSize
         );
         if self.is_on_home() && !is_general {
             return None;
@@ -572,7 +579,7 @@ impl MainWindow {
                 Some(pull) => page(self.pull_request_url(pull.number)),
                 None => done(idle && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
             },
-            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts | C::WatchFolder => {
+            C::NewRepository | C::AddLocalRepository | C::CloneRepository | C::Settings | C::Quit | C::SwitchRepository | C::ReportIssue | C::KeyboardShortcuts | C::WatchFolder | C::InstallCommandLineTool | C::ShowLogs | C::About => {
                 done(true)
             }
             C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ToggleSidebar | C::ImageDiff(_) => done(true),
@@ -769,6 +776,9 @@ impl MainWindow {
             C::CommandPalette => self.toggle_palette(window, cx),
             C::WatchFolder => self.choose_watched_folder(cx),
             C::KeyboardShortcuts => self.sheet = Some(Sheet::KeyboardShortcuts),
+            C::InstallCommandLineTool => self.install_command_line_tool(cx),
+            C::ShowLogs => self.show_logs(cx),
+            C::About => self.open_about(cx),
             _ => {}
         }
         cx.notify();

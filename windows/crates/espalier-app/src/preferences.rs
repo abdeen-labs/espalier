@@ -81,6 +81,11 @@ pub struct Preferences {
     pub sidebar_style: crate::rail::SidebarStyle,
     /// Links in messages and comments are underlined, not only colored.
     pub underlines_links: bool,
+    /// GitHub Desktop's links open here, and the commands that had them.
+    /// Git Credential Manager signs in to servers that aren't GitHub.
+    pub uses_credential_manager: bool,
+    pub opens_desktop_links: bool,
+    pub previous_link_apps: std::collections::BTreeMap<String, String>,
     pub confirm: Confirmations,
     pub changes_strategy: ChangesStrategy,
     pub warns_of_long_summaries: bool,
@@ -125,6 +130,9 @@ impl Default for Preferences {
             always_shows_worktrees: false,
             sidebar_style: Default::default(),
             underlines_links: true,
+            uses_credential_manager: false,
+            opens_desktop_links: false,
+            previous_link_apps: Default::default(),
             confirm: Confirmations::default(),
             changes_strategy: ChangesStrategy::Ask,
             warns_of_long_summaries: false,

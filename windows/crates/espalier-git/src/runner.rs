@@ -7,6 +7,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use crate::credentials::{unauthenticated, Credentials};
 use crate::identities::{CommitIdentities, IdentitySource};
 use crate::GitError;
 
@@ -18,12 +19,13 @@ pub const OVERRIDE_VARIABLE: &str = "ESPALIER_GIT_DIR";
 pub struct GitRuntime {
     git_dir: PathBuf,
     identities: CommitIdentities,
+    pub(crate) credentials: Credentials,
 }
 
 impl GitRuntime {
     /// A runtime for the dugite-native folder at `git_dir`.
     pub fn new(git_dir: impl Into<PathBuf>) -> Self {
-        Self { git_dir: git_dir.into(), identities: CommitIdentities::default() }
+        Self { git_dir: git_dir.into(), identities: CommitIdentities::default(), credentials: Credentials::default() }
     }
 
     /// The repositories whose commits get an identity of their own, for
@@ -117,6 +119,10 @@ pub struct ExecOptions {
     pub stdin: Option<Vec<u8>>,
     /// Exit codes that count as success. Empty means only 0.
     pub success_exit_codes: Vec<i32>,
+    /// For work the user didn't ask for: nothing is asked of them.
+    pub is_background: bool,
+    /// Signs in with the credential helpers of the user's configuration.
+    pub uses_own_helpers: bool,
 }
 
 /// What a run of git returned.
@@ -151,6 +157,9 @@ impl GitRuntime {
                 None => command.env_remove(key),
             };
         }
+        if options.is_background {
+            command.env("GCM_INTERACTIVE", "never");
+        }
         command.envs(self.identities.environment(args, cwd, options)?);
         #[cfg(windows)]
         {
@@ -175,6 +184,8 @@ impl GitRuntime {
     ) -> Result<GitOutput, GitError> {
         use std::io::Read;
         let mut command = self.command(args, cwd, options)?;
+        let credentials = self.begin_credentials(&mut command, cwd, options);
+        let started = std::time::Instant::now();
         command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().map_err(|source| GitError::Spawn { name: name.into(), source })?;
         let mut stdout = child.stdout.take().expect("stdout is piped");
@@ -212,8 +223,12 @@ impl GitRuntime {
         let exit_code = status.code().unwrap_or(-1);
         let result = GitOutput { stdout, stderr: all, exit_code };
         let accepted = if options.success_exit_codes.is_empty() { exit_code == 0 } else { options.success_exit_codes.contains(&exit_code) };
+        log::info!("{name} ended with {exit_code} in {} ms", started.elapsed().as_millis());
+        let was_refused = credentials.is_some_and(|c| c.finish(accepted, &result.stderr_text()));
         if accepted {
             Ok(result)
+        } else if was_refused {
+            Err(unauthenticated(name, exit_code))
         } else {
             Err(GitError::Failed { name: name.into(), exit_code, stderr: result.stderr_text() })
         }
@@ -223,6 +238,8 @@ impl GitRuntime {
     /// of `options.success_exit_codes`. `name` names the call in errors.
     pub fn git(&self, args: &[&str], cwd: &Path, name: &str, options: &ExecOptions) -> Result<GitOutput, GitError> {
         let mut command = self.command(args, cwd, options)?;
+        let credentials = self.begin_credentials(&mut command, cwd, options);
+        let started = std::time::Instant::now();
         command
             .stdin(if options.stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
@@ -246,8 +263,13 @@ impl GitRuntime {
         } else {
             options.success_exit_codes.contains(&exit_code)
         };
+        // Only the call's name: arguments and output may be private.
+        log::info!("{name} ended with {exit_code} in {} ms", started.elapsed().as_millis());
+        let was_refused = credentials.is_some_and(|c| c.finish(accepted, &result.stderr_text()));
         if accepted {
             Ok(result)
+        } else if was_refused {
+            Err(unauthenticated(name, exit_code))
         } else {
             Err(GitError::Failed {
                 name: name.into(),

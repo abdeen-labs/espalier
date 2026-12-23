@@ -1079,6 +1079,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "jiff",
+ "log",
  "notify",
  "pulldown-cmark",
  "serde",
@@ -1089,6 +1090,10 @@ dependencies = [
  "windows-registry",
  "winresource",
 ]
+
+[[package]]
+name = "espalier-cli"
+version = "0.1.0"
 
 [[package]]
 name = "espalier-core"
@@ -1103,8 +1108,13 @@ dependencies = [
 name = "espalier-git"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
+ "log",
+ "regex",
+ "sha2",
  "tempfile",
  "thiserror",
+ "url",
  "windows-sys 0.61.2",
 ]
 
