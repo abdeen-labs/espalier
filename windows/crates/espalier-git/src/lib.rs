@@ -9,6 +9,7 @@ pub mod changes;
 mod config;
 mod credentials;
 mod describe;
+mod expansion;
 pub mod diffs;
 pub mod discard;
 pub mod identities;
@@ -31,6 +32,7 @@ pub mod working;
 mod worktrees;
 
 pub use describe::describe_error;
+pub use expansion::{split_lines, Direction, Expandable, Expanded, Expansion, EXPANSION_STEP};
 pub use credentials::{Answer, Ask, Keeper, Login};
 pub use identities::IdentitySource;
 pub use shared_identities::{

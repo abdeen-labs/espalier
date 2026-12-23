@@ -222,6 +222,11 @@ pub(crate) fn range_diff_output(
     runtime.git(&args, path, "getBranchMergeBaseDiff", &ExecOptions::default())
 }
 
+/// Whether `text` has invisible characters that change the order it's read in.
+pub(crate) fn contains_hidden_bidi_chars(text: &str) -> bool {
+    !text.is_ascii() && text.contains(is_hidden_bidi_char)
+}
+
 /// An invisible character that changes the order text is read in.
 fn is_hidden_bidi_char(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
@@ -281,7 +286,7 @@ pub fn parse_unified_diff(text: &str) -> FileDiff {
         if kind != DiffLineKind::Delete {
             new += 1;
         }
-        diff.has_hidden_bidi_chars |= !rest.is_ascii() && rest.contains(is_hidden_bidi_char);
+        diff.has_hidden_bidi_chars |= contains_hidden_bidi_chars(rest);
         diff.lines.push(DiffLine { kind, text: rest.into(), old_number, new_number, no_trailing_newline: false });
     }
     diff
