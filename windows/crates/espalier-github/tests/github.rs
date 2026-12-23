@@ -397,3 +397,119 @@ fn an_accounts_emails_are_told_from_others() {
     assert!(!espalier_github::is_email_of(&mine, "2+octo@users.noreply.github.com"));
     assert!(!espalier_github::is_email_of(&mine, ""));
 }
+
+/// Answers by the request's path, so the order of the calls doesn't matter.
+#[derive(Default)]
+struct Pages(Mutex<std::collections::HashMap<String, String>>);
+
+impl Pages {
+    fn set(&self, path: &str, body: impl Into<String>) {
+        self.0.lock().unwrap().insert(path.into(), body.into());
+    }
+}
+
+impl Transport for Pages {
+    fn send(&self, r: Request) -> Result<Response, TransportError> {
+        let path = r.url.trim_start_matches("https://api.github.com/repos/o/r/").split('?').next().unwrap().to_string();
+        let body = self.0.lock().unwrap().get(&path).cloned();
+        Ok(Response { status: if body.is_some() { 200 } else { 500 }, body: body.unwrap_or_default().into_bytes(), ..Default::default() })
+    }
+}
+
+fn watched_pull(updated: &str, state: &str) -> String {
+    format!(
+        r#"{{"number":5,"title":"Tides","state":"{state}","created_at":"2026-01-01T00:00:00Z","updated_at":"{updated}","user":{{"login":"Octo"}},
+        "head":{{"ref":"t","sha":"abcdef0123","repo":null}},"base":{{"ref":"main","sha":"b","repo":null}}}}"#
+    )
+}
+
+fn run(id: u64, suite: u64, conclusion: &str) -> String {
+    let (status, conclusion) = if conclusion.is_empty() { ("in_progress", "null".into()) } else { ("completed", format!("\"{conclusion}\"")) };
+    format!(r#"{{"id":{id},"name":"c{id}","status":"{status}","conclusion":{conclusion},"check_suite":{{"id":{suite}}},"app":{{"name":"CI"}},"html_url":"","output":{{"title":null}}}}"#)
+}
+
+/// One look at pull request 5 by @octo, whose email is a@x.com.
+fn look(watcher: &mut Watcher, pages: &Pages, author: Option<&str>) -> Vec<Notification> {
+    let mut me = account("octo", DOT_COM_API, "t");
+    me.emails = vec!["A@x.com".into()];
+    let api = Api { endpoint: DOT_COM_API, token: "t", transport: pages };
+    let pull = serde_json::from_str(&watched_pull("", "open")).unwrap();
+    watcher.look(&api, ("o", "r"), &me, &[pull], &|_| author.map(String::from))
+}
+
+fn watched_pages() -> Pages {
+    let pages = Pages::default();
+    pages.set("pulls/5", watched_pull("2026-01-02T00:00:00Z", "open"));
+    for list in ["pulls/5/reviews", "issues/5/comments", "pulls/5/comments"] {
+        pages.set(list, "[]");
+    }
+    let commit = "commits/refs%2Fpull%2F5%2Fhead";
+    pages.set(&format!("{commit}/status"), r#"{"state":"success","total_count":0,"statuses":[]}"#);
+    pages.set(&format!("{commit}/check-runs"), r#"{"total_count":0,"check_runs":[]}"#);
+    pages
+}
+
+#[test]
+fn reviews_and_comments_by_others_notify_once() {
+    let (pages, mut watcher) = (watched_pages(), Watcher::default());
+    let review = |id: u64, login: &str, state: &str| {
+        format!(r#"{{"id":{id},"user":{{"login":"{login}"}},"body":"Nice","html_url":"u","submitted_at":"2026-01-03T00:00:00Z","state":"{state}"}}"#)
+    };
+    let comment = |id: u64, login: &str, at: &str| format!(r#"{{"id":{id},"user":{{"login":"{login}"}},"body":"c{id}","html_url":"u","created_at":"{at}"}}"#);
+    // What was there already says nothing.
+    pages.set("pulls/5/reviews", format!("[{}]", review(1, "ann", "APPROVED")));
+    assert_eq!(look(&mut watcher, &pages, None), []);
+
+    // Changed, but the reviews can't be read: nothing is lost.
+    pages.set("pulls/5", watched_pull("2026-01-03T00:00:00Z", "open"));
+    let reviews = [review(1, "ann", "APPROVED"), review(2, "bo", "CHANGES_REQUESTED"), review(3, "octo", "COMMENTED"), review(4, "cy", "PENDING"), review(5, "cy", "DISMISSED")];
+    pages.set("pulls/5/reviews", "nonsense");
+    assert_eq!(look(&mut watcher, &pages, None), []);
+    pages.set("pulls/5/reviews", format!("[{}]", reviews.join(",")));
+    // The review's own line comment comes with it.
+    pages.set("pulls/5/comments", format!("[{}]", comment(9, "bo", "2026-01-03T00:00:00Z")));
+    let found = look(&mut watcher, &pages, None);
+    assert_eq!(found.iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["@bo requested changes on your pull request"]);
+    assert_eq!(found[0].body, "Tides #5\nNice");
+    assert_eq!(look(&mut watcher, &pages, None), []);
+
+    // Several comments: the latest, and none that's only been edited.
+    pages.set("pulls/5", watched_pull("2026-01-04T00:00:00Z", "open"));
+    let comments = [comment(20, "ann", "2026-01-03T05:00:00Z"), comment(21, "bo", "2026-01-03T06:00:00Z"), comment(22, "OCTO", "2026-01-03T07:00:00Z"), comment(3, "ann", "2025-12-01T00:00:00Z")];
+    pages.set("issues/5/comments", format!("[{}]", comments.join(",")));
+    let found = look(&mut watcher, &pages, None);
+    assert_eq!(found.len(), 1);
+    assert_eq!((found[0].title.as_str(), found[0].event.as_ref().unwrap().body.as_str()), ("@bo commented on your pull request", "c21"));
+
+    // One that closed says nothing more.
+    pages.set("pulls/5", watched_pull("2026-01-05T00:00:00Z", "closed"));
+    pages.set("issues/5/comments", format!("[{}]", comment(30, "ann", "2026-01-04T05:00:00Z")));
+    assert_eq!(look(&mut watcher, &pages, None), []);
+}
+
+#[test]
+fn failed_checks_notify_when_a_suite_of_the_users_commit_finishes() {
+    let pages = watched_pages();
+    let set = |runs: &[String]| pages.set("commits/refs%2Fpull%2F5%2Fhead/check-runs", format!(r#"{{"total_count":{},"check_runs":[{}]}}"#, runs.len(), runs.join(",")));
+    let mine = Some("a@X.com");
+    set(&[run(1, 1, "failure")]);
+    let mut watcher = Watcher::default();
+    assert_eq!(look(&mut watcher, &pages, mine), []);
+    // A failure in a suite that's still running waits for the rest.
+    set(&[run(1, 1, "failure"), run(2, 2, "failure"), run(3, 2, "")]);
+    assert_eq!(look(&mut watcher, &pages, mine), []);
+    set(&[run(1, 1, "failure"), run(2, 2, "failure"), run(3, 2, "success")]);
+    let found = look(&mut watcher, &pages, mine);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].body, "Tides #5 (abcdef0)\n2 checks failed.");
+    assert_eq!(look(&mut watcher, &pages, mine), []);
+
+    // Someone else's commit, or one that isn't here.
+    for author in [Some("b@x.com"), None] {
+        let mut watcher = Watcher::default();
+        set(&[run(1, 1, "success")]);
+        look(&mut watcher, &pages, author);
+        set(&[run(2, 2, "failure")]);
+        assert_eq!(look(&mut watcher, &pages, author), []);
+    }
+}

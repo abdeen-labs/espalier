@@ -37,6 +37,7 @@ pub enum Pane {
     Git,
     Integrations,
     Appearance,
+    Notifications,
     Prompts,
     Ai,
     Home,
@@ -44,7 +45,7 @@ pub enum Pane {
 }
 
 impl Pane {
-    const ALL: [Self; 8] = [Self::Accounts, Self::Git, Self::Integrations, Self::Home, Self::Appearance, Self::Prompts, Self::Ai, Self::Advanced];
+    const ALL: [Self; 9] = [Self::Accounts, Self::Git, Self::Integrations, Self::Home, Self::Appearance, Self::Notifications, Self::Prompts, Self::Ai, Self::Advanced];
 
     fn title(self) -> &'static str {
         match self {
@@ -52,6 +53,7 @@ impl Pane {
             Self::Git => "Git",
             Self::Integrations => "Integrations",
             Self::Appearance => "Appearance",
+            Self::Notifications => "Notifications",
             Self::Prompts => "Prompts",
             Self::Ai => "AI",
             Self::Home => "Home",
@@ -67,6 +69,7 @@ impl Pane {
             Self::Git => Icon::Branch,
             Self::Integrations => Icon::Integrations,
             Self::Appearance => Icon::Appearance,
+            Self::Notifications => Icon::Notifications,
             Self::Prompts => Icon::Prompts,
             Self::Ai => Icon::Sparkles,
         }
@@ -78,6 +81,7 @@ impl Pane {
             Self::Git => Dynamic::fixed(0xF0862A, 0xD9741A),
             Self::Integrations => Dynamic::fixed(0xE0A21B, 0xC48A10),
             Self::Appearance => Dynamic::fixed(0xD34B8E, 0xBA3D7C),
+            Self::Notifications => Dynamic::fixed(0xE0533D, 0xC8432F),
             Self::Prompts => Dynamic::fixed(0x1C9C9A, 0x178685),
             Self::Home => Dynamic::fixed(0x3E9A57, 0x338448),
             Self::Advanced => Dynamic::fixed(0x6B7A90, 0x5B6A80),
@@ -1467,6 +1471,30 @@ impl SettingsWindow {
         vec![self.section(t, Some("Background updates"), vec![status])]
     }
 
+    fn notifications_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+        let d = &t.definition;
+        let is_on = self.preferences(cx).notifies;
+        let about = "When something important happens in the current repository: checks failing, or a review or comment on your pull request.";
+        let mut rows = vec![self.toggle_row(t, "Enable notifications", Some(about), is_on, |p, on| p.notifies = on, cx)];
+        if let Some(is_allowed) = crate::notifying::is_allowed().filter(|_| is_on) {
+            let (glyph, color, text) = if is_allowed {
+                (Icon::StatusClean, d.add, "Notifications are allowed. You can change how they look in Windows Settings.")
+            } else {
+                (Icon::StatusWarning, d.modified, "Espalier isn't allowed to show notifications. Turn them on in Windows Settings.")
+            };
+            let message = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .gap(px(6.))
+                .child(div().pt(px(1.)).flex_shrink_0().child(icon(glyph, 13., t.col(color))))
+                .child(sans(div().flex_1().min_w_0(), t, 12., 400).text_color(t.col(d.text2)).child(text));
+            let open = self.button(t, "notifications-settings", "Open Notifications Settings…").flex_shrink_0().on_click(cx.listener(|_, _, _, cx| cx.open_url("ms-settings:notifications")));
+            rows.push(div().min_h(px(ROW_HEIGHT)).py(px(ROW_PADDING)).flex().items_center().gap(px(ROW_SPACING)).child(message).child(open));
+        }
+        vec![self.section(t, None, rows)]
+    }
+
     fn prompts_pane(&self, t: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
         let p = self.preferences(cx);
         type Flag = fn(&mut Confirmations) -> &mut bool;
@@ -1589,6 +1617,7 @@ impl Render for SettingsWindow {
             Pane::Git => self.git_pane(&t, window, cx),
             Pane::Integrations => self.integrations_pane(&t, cx),
             Pane::Appearance => self.appearance_pane(&t, cx),
+            Pane::Notifications => self.notifications_pane(&t, cx),
             Pane::Prompts => self.prompts_pane(&t, cx),
             Pane::Ai => self.ai_pane(&t, cx),
             Pane::Home => self.home_pane(&t, cx),

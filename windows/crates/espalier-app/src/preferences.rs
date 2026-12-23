@@ -81,6 +81,8 @@ pub struct Preferences {
     pub confirm: Confirmations,
     pub changes_strategy: ChangesStrategy,
     pub warns_of_long_summaries: bool,
+    /// Shows what happens on the open repository's pull requests.
+    pub notifies: bool,
     /// Off hides every AI feature and sends nothing.
     pub ai_enabled: bool,
     pub always_uses_ai_for_conflicts: bool,
@@ -115,6 +117,7 @@ impl Default for Preferences {
             confirm: Confirmations::default(),
             changes_strategy: ChangesStrategy::Ask,
             warns_of_long_summaries: false,
+            notifies: true,
             ai_enabled: true,
             always_uses_ai_for_conflicts: false,
             editor: None,

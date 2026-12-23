@@ -35,6 +35,7 @@ mod markdown;
 mod menu;
 mod navigation;
 mod new_pull_request;
+mod notifying;
 mod preferences;
 mod provider_sheet;
 mod publishing;

@@ -128,6 +128,7 @@ icons! {
     Settings => "settings", "gearshape";
     Appearance => "paintbrush", "paintbrush.fill";
     Sparkles => "sparkles", "sparkles";
+    Notifications => "bell", "bell.fill";
     Prompts => "message-square-text", "text.bubble.fill";
     Integrations => "hammer", "hammer.fill";
     Terminal => "terminal", "terminal";

@@ -94,6 +94,7 @@ pub struct MainWindow {
     pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     /// Preview Pull Request's diff.
     pub(crate) preview_diff: crate::diff_view::DiffPane,
+    pub(crate) notifying: crate::notifying::Notifying,
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
@@ -227,6 +228,7 @@ impl MainWindow {
         .detach();
         cx.subscribe(&sidebar_filter, |_, _, _, cx| cx.notify()).detach();
         let missing_git = runtime.is_none();
+        let notifying = crate::notifying::Notifying::new(window, cx);
         let mut this = Self {
             theme,
             system_appearance,
@@ -277,6 +279,7 @@ impl MainWindow {
             trails: Default::default(),
             sheet_behind: None,
             preview_diff: Default::default(),
+            notifying,
             pending_message: None,
             store,
             work: crate::work::WorkState::load(),
@@ -378,6 +381,7 @@ impl Render for MainWindow {
         }
         self.follow_place(cx);
         self.follow_github(cx);
+        self.follow_notifications(cx);
         self.window_width = window.viewport_size().width.into();
         self.window_height = window.viewport_size().height.into();
         if let Place::PullRequest(number) = self.place {
