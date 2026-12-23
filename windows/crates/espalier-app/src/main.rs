@@ -19,6 +19,7 @@ mod detail;
 mod command_palette;
 mod commands;
 mod commit_identities;
+mod commit_message;
 mod commits;
 mod conflicts;
 mod custom_tools;
@@ -38,6 +39,7 @@ mod navigation;
 mod new_pull_request;
 mod notifying;
 mod preferences;
+mod rail;
 mod provider_sheet;
 mod publishing;
 mod pull_request_preview;
@@ -79,6 +81,16 @@ fn load_fonts(cx: &App) {
     }
 }
 
+/// Opens at `wanted` whatever the screens' scales: Windows makes a window
+/// on one screen and moves it to another, and scales it between them.
+pub(crate) fn hold_size(wanted: gpui::Size<gpui::Pixels>, window: &gpui::Window) {
+    window.on_next_frame(move |window, _| {
+        if (window.viewport_size().width - wanted.width).abs() > px(2.) && !window.is_maximized() {
+            window.resize(wanted);
+        }
+    });
+}
+
 fn main() {
     // A folder named on the command line opens; else the one open last.
     let path = std::env::args_os().nth(1).map(PathBuf::from);
@@ -111,7 +123,10 @@ fn main() {
                 window_min_size: Some(size(px(metrics::window::MINIMUM_WIDTH), px(metrics::window::MINIMUM_HEIGHT))),
                 ..Default::default()
             },
-            move |window, cx| cx.new(|cx| MainWindow::new(runtime.as_ref().ok().cloned(), path.clone(), window, cx)),
+            move |window, cx| {
+                hold_size(bounds.size, window);
+                cx.new(|cx| MainWindow::new(runtime.as_ref().ok().cloned(), path.clone(), window, cx))
+            },
         )
         .detach_and_log_err(cx);
         if !is_test {

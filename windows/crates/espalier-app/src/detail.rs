@@ -73,6 +73,11 @@ pub(crate) fn split_path(path: &str) -> (&str, &str) {
     }
 }
 
+/// The message's body, less its co-authors' lines.
+fn message_body(c: &Commit) -> String {
+    espalier_git::split_co_authors(&c.body).0.trim().to_string()
+}
+
 impl MainWindow {
     /// A file's status tile: its letter, bold in the code face, on a tint
     /// of its color.
@@ -152,9 +157,9 @@ impl MainWindow {
                 .pb(px(14.))
                 .border_b_1()
                 .border_color(t.col(t.definition.line))
-                .child(self.plain_commit_header(commit))
+                .child(self.plain_commit_header(commit, cx))
         } else {
-            div().p(px(OUTER_PADDING)).child(self.commit_header(commit))
+            div().p(px(OUTER_PADDING)).child(self.commit_header(commit, cx))
         };
         card.child(header.w_full().flex_shrink_0())
             .child(
@@ -169,13 +174,13 @@ impl MainWindow {
             )
     }
 
-    fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
+    pub(crate) fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
         self.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
     }
 
     /// Frost's header, straight on the pane: the title, who wrote it and
     /// when beside the SHA's chip, then the body.
-    fn plain_commit_header(&self, c: &Commit) -> Div {
+    fn plain_commit_header(&self, c: &Commit, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let d = &t.definition;
         let sha = c.sha.clone();
@@ -201,26 +206,24 @@ impl MainWindow {
             .child(self.avatar(&c.author.name, &c.author.email, 18.))
             .child(sans(div().flex_shrink_0(), t, 12., 500).child(c.author.name.clone()))
             .child(sans(div().min_w_0().truncate(), t, 12., 400).text_color(t.col(d.text3)).child(format!("authored {}", relative_time(c.author.seconds))))
-            .children(c.tags.iter().map(|tag| self.capsule(&crate::views::Capsule::Tag(tag.clone()))))
+            .children(self.header_tags(c))
             .child(div().flex_1())
             .child(chip);
         let title = sans(div(), t, d.commit_title_size, d.commit_title_weight).w_full().line_clamp(3);
-        let title = if c.summary.is_empty() { title.text_color(t.col(d.text3)).child("Empty commit message") } else { title.child(c.summary.clone()) };
-        let body = c.body.trim();
-        div().w_full().flex().flex_col().child(title).child(metadata.pt(px(8.))).children((!body.is_empty()).then(|| {
-            sans(div().w_full().mt(px(10.)), t, 12., 400)
-                .line_height(px(18.))
-                .max_h(px(36.))
-                .overflow_hidden()
-                .text_color(t.col(d.text2))
-                .line_clamp(2)
-                .child(body.to_string())
-        }))
+        let title = if c.summary.is_empty() { title.text_color(t.col(d.text3)).child("Empty commit message") } else { title.child(self.rich_text("commit-title", &c.summary)) };
+        let body = message_body(c);
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(title)
+            .child(metadata.pt(px(8.)))
+            .children((!body.is_empty()).then(|| div().w_full().mt(px(10.)).flex().child(self.commit_body(&body, cx))))
     }
 
     /// The header card: avatar, title and byline, the SHA pill, then the
     /// body indented under the title.
-    fn commit_header(&self, c: &Commit) -> Div {
+    fn commit_header(&self, c: &Commit, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let byline = div()
             .w_full()
@@ -234,7 +237,13 @@ impl MainWindow {
         let title = sans(div(), t, t.definition.commit_title_size, t.definition.commit_title_weight)
             .w_full()
             .line_clamp(3)
-            .child(if c.summary.is_empty() { "No message".to_string() } else { c.summary.clone() });
+            .map(|title| {
+                if c.summary.is_empty() {
+                    title.text_color(t.col(t.definition.text3)).child("Empty commit message")
+                } else {
+                    title.child(self.rich_text("commit-title", &c.summary))
+                }
+            });
         let sha = c.sha.clone();
         let sha_pill = mono(div(), t, 11.0, 600)
             .id("copy-sha")
@@ -270,22 +279,17 @@ impl MainWindow {
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(TITLE_SPACING)).child(title).child(byline))
                     .child(sha_pill),
             );
-        let body = c.body.trim();
+        let indent = || div().w(px(AVATAR_SIZE + AVATAR_SPACING)).flex_shrink_0();
+        let tags = self.header_tags(c);
+        if !tags.is_empty() {
+            header = header.child(div().w_full().pt(px(BODY_SPACING)).flex().child(indent()).child(div().flex_1().min_w_0().flex().flex_wrap().gap(px(4.)).children(tags)));
+        }
+        let body = message_body(c);
         if !body.is_empty() {
-            // Two lines until expanded.
             // The indent is a spacer beside the text, so the text wraps at
             // its own width.
             header = header.child(
-                div().w_full().pt(px(BODY_SPACING)).flex().child(div().w(px(AVATAR_SIZE + AVATAR_SPACING)).flex_shrink_0()).child(
-                    // 18-point lines, two of them until expanded.
-                    sans(div().flex_1().min_w_0(), t, 12.0, 400)
-                        .line_height(px(18.))
-                        .max_h(px(36.))
-                        .overflow_hidden()
-                        .text_color(t.col(t.definition.text2))
-                        .line_clamp(2)
-                        .child(body.to_string()),
-                ),
+                div().w_full().pt(px(BODY_SPACING)).flex().child(indent()).child(self.commit_body(&body, cx)),
             );
         }
         header

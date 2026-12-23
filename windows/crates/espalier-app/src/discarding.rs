@@ -351,7 +351,7 @@ impl MainWindow {
                         .flex_col()
                         .gap(px(2.))
                         .child(sans(div(), &t, 11.0, 400).text_color(t.col(d.text3)).child(format!("Committed {}", crate::formatting::relative_time(commit.author.seconds))))
-                        .child(sans(div().truncate(), &t, text_style::BODY, if is_card { 600 } else { 500 }).text_color(t.col(d.text)).child(commit.summary.clone())),
+                        .child(sans(div().truncate(), &t, text_style::BODY, if is_card { 600 } else { 500 }).text_color(t.col(d.text)).child(espalier_core::rich_text::emojified(&commit.summary))),
                 )
                 .child(undo)
                 .when(!is_card, |r| r.pl(px(0.)).pr(px(0.)).py(px(0.)).gap(px(8.)).bg(gpui::transparent_black()))

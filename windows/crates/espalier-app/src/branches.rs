@@ -703,7 +703,7 @@ impl MainWindow {
         Some(
             div()
                 .absolute()
-                .left(px(espalier_theme::metrics::columns::SIDEBAR.ideal))
+                .left(px(if self.is_sidebar_hidden() || self.shows_rail() { 0. } else { espalier_theme::metrics::columns::SIDEBAR.ideal }))
                 .right_0()
                 .bottom(px(24. + LIP))
                 .flex()

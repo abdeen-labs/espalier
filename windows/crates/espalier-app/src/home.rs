@@ -425,7 +425,7 @@ impl MainWindow {
             .id("repository-popover")
             .absolute()
             .top(px(46.))
-            .left(px(crate::views::popover_left()))
+            .left(px(self.popover_left()))
             .w(px(POPOVER_WIDTH))
             .flex()
             .flex_col()

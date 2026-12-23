@@ -27,6 +27,7 @@ pub enum Command {
     NextPlace,
     PreviousPlace,
     ToggleSidebar,
+    ToggleInspector,
     FilterSidebar,
     Search,
     NextMatch,
@@ -137,6 +138,7 @@ const MENUS: [(&str, &[Row]); 7] = [
             keyed(C::PreviousPlace, "ctrl-shift-tab"),
             LINE,
             keyed(C::ToggleSidebar, "ctrl-s"),
+            keyed(C::ToggleInspector, "ctrl-alt-i"),
             keyed(C::FilterSidebar, "ctrl-alt-j"),
             keyed(C::Search, "ctrl-alt-f"),
             keyed(C::CommandPalette, "ctrl-k"),
@@ -288,6 +290,7 @@ impl Command {
             C::NextPlace => "Next Place",
             C::PreviousPlace => "Previous Place",
             C::ToggleSidebar => "Show Sidebar",
+            C::ToggleInspector => "Show Inspector",
             C::FilterSidebar => "Filter Sidebar",
             C::Search => "Search",
             C::NextMatch => "Find Next",
@@ -452,7 +455,8 @@ impl MainWindow {
     fn command_title(&self, command: Command) -> String {
         let named = |tool: Option<integrations::Tool>| tool.map(|t| format!("Open in {}", t.name));
         match command {
-            C::ToggleSidebar if !self.store.sidebar_hidden => Some("Hide Sidebar".into()),
+            C::ToggleInspector if self.shows_commit_info => Some("Hide Inspector".into()),
+            C::ToggleSidebar if !self.is_sidebar_hidden() => Some("Hide Sidebar".into()),
             C::Amend if self.changes.amending.is_some() => Some("Stop Amending".into()),
             C::DiscardAll if !self.store.preferences.confirm.discard && self.changed_count() < 2 => Some("Discard All Changes".into()),
             C::CreatePullRequest if self.current_pull_request().is_some() => Some("View Pull Request on GitHub".into()),
@@ -592,7 +596,8 @@ impl MainWindow {
             C::Home => done(self.store.preferences.shows_home && !self.store.repositories.is_empty()),
             C::Search => done(snapshot.is_some()),
             C::NextMatch | C::PreviousMatch => done(self.search.is_on()),
-            C::FilterSidebar => done(snapshot.is_some() && !self.store.sidebar_hidden),
+            C::FilterSidebar => done(snapshot.is_some()),
+            C::ToggleInspector => done(snapshot.is_some() && self.place_shows_commits()),
             C::OpenWith => done(snapshot.is_some()),
             C::OpenInEditor => done(snapshot.is_some() && self.editor().is_some()),
             C::OpenInTerminal => done(snapshot.is_some() && self.shell().is_some()),
@@ -674,11 +679,9 @@ impl MainWindow {
             C::ShowHistory => self.show_place(Place::History, cx),
             C::NextPlace => self.step_place(true, cx),
             C::PreviousPlace => self.step_place(false, cx),
-            C::ToggleSidebar => {
-                self.store.sidebar_hidden = !self.store.sidebar_hidden;
-                self.store.save();
-            }
-            C::FilterSidebar => self.pending_focus = Some(self.sidebar_filter.read(cx).focus_handle(cx)),
+            C::ToggleSidebar => self.toggle_sidebar(),
+            C::ToggleInspector => self.shows_commit_info = !self.shows_commit_info,
+            C::FilterSidebar => self.filter_sidebar(cx),
             C::Search => self.pending_focus = Some(self.search_field.read(cx).focus_handle(cx)),
             C::NextMatch | C::PreviousMatch => self.step_match(command == C::NextMatch, cx),
             C::SplitDiff => self.change_diff_preferences(|p| p.is_split = !p.is_split, cx),

@@ -78,6 +78,9 @@ pub struct Preferences {
     pub time_format: Option<String>,
     pub number_format: Option<NumberFormat>,
     pub always_shows_worktrees: bool,
+    pub sidebar_style: crate::rail::SidebarStyle,
+    /// Links in messages and comments are underlined, not only colored.
+    pub underlines_links: bool,
     pub confirm: Confirmations,
     pub changes_strategy: ChangesStrategy,
     pub warns_of_long_summaries: bool,
@@ -120,6 +123,8 @@ impl Default for Preferences {
             time_format: None,
             number_format: None,
             always_shows_worktrees: false,
+            sidebar_style: Default::default(),
+            underlines_links: true,
             confirm: Confirmations::default(),
             changes_strategy: ChangesStrategy::Ask,
             warns_of_long_summaries: false,
@@ -214,6 +219,7 @@ impl MainWindow {
     /// Draws in the settings' look and formats.
     pub(crate) fn apply_preferences(&mut self, cx: &mut Context<Self>) {
         formatting::set_current(self.store.preferences.formatting());
+        crate::markdown::UNDERLINES_LINKS.store(self.store.preferences.underlines_links, std::sync::atomic::Ordering::Relaxed);
         let theme = self.store.preferences.theme(self.system_appearance);
         if theme != self.theme {
             let recolors = theme.definition != self.theme.definition;

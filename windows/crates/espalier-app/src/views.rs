@@ -136,6 +136,19 @@ pub struct MainWindow {
     pub(crate) history_limit: usize,
     /// The sidebar's filter field.
     pub(crate) sidebar_filter: gpui::Entity<crate::text_field::TextField>,
+    /// The screen the window is on, where Settings opens.
+    pub(crate) display_id: Option<gpui::DisplayId>,
+    /// The full sidebar's column shows; each window opens without it.
+    pub(crate) shows_sidebar: bool,
+    /// Commit Info's column shows.
+    pub(crate) shows_commit_info: bool,
+    /// The selected commit's description shows whole.
+    pub(crate) body_expanded: bool,
+    /// Where a commit's description was last drawn to.
+    pub(crate) body_width: std::rc::Rc<std::cell::Cell<f32>>,
+    pub(crate) rail_popover: Option<crate::rail::RailSection>,
+    /// Where the location control was last drawn.
+    location_left: std::rc::Rc<std::cell::Cell<f32>>,
     /// The toolbar's search field, and what it found.
     pub(crate) search_field: gpui::Entity<crate::text_field::TextField>,
     pub(crate) search: crate::searching::SearchState,
@@ -166,7 +179,7 @@ impl MainWindow {
             self.cancel_sheet(cx);
         } else if self.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
+        } else if self.notice.take_if(|n| n.is_error).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() {
         } else {
             self.cancel_generation(cx);
             self.cancel_assisted();
@@ -175,12 +188,12 @@ impl MainWindow {
     }
 }
 
-/// Where popovers under the location control start.
-pub(crate) fn popover_left() -> f32 {
-    metrics::columns::SIDEBAR.ideal
-}
-
 impl MainWindow {
+    /// Where popovers under the location control start.
+    pub(crate) fn popover_left(&self) -> f32 {
+        self.location_left.get()
+    }
+
     /// The operation the toolbar shows. The composer shows a commit.
     fn toolbar_operation(&self) -> Option<&String> {
         self.busy.as_ref().filter(|_| !self.changes.committing)
@@ -191,6 +204,7 @@ impl MainWindow {
         let system_appearance = crate::preferences::appearance_of(window.appearance());
         let theme = store.preferences.theme(system_appearance);
         crate::formatting::set_current(store.preferences.formatting());
+        crate::markdown::UNDERLINES_LINKS.store(store.preferences.underlines_links, std::sync::atomic::Ordering::Relaxed);
         cx.observe_window_appearance(window, |this, window, cx| {
             this.system_appearance = crate::preferences::appearance_of(window.appearance());
             this.apply_preferences(cx);
@@ -273,6 +287,13 @@ impl MainWindow {
             next_checkout: None,
             history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
+            display_id: None,
+            shows_sidebar: false,
+            shows_commit_info: false,
+            body_expanded: false,
+            body_width: std::rc::Rc::new(std::cell::Cell::new(400.)),
+            rail_popover: None,
+            location_left: Default::default(),
             search_field,
             search: Default::default(),
             simple: Default::default(),
@@ -345,6 +366,7 @@ impl MainWindow {
     /// Selects a commit, loads its files, and selects its first.
     pub(crate) fn select_commit(&mut self, ix: usize) {
         self.selected_commit = Some(ix);
+        self.body_expanded = false;
         self.changeset = None;
         self.selected_file = None;
         self.diff.clear();
@@ -386,6 +408,7 @@ impl Render for MainWindow {
         self.follow_notifications(cx);
         self.follow_identities(cx);
         self.window_width = window.viewport_size().width.into();
+        self.display_id = window.display(cx).map(|d| d.id());
         self.window_height = window.viewport_size().height.into();
         if let Place::PullRequest(number) = self.place {
             self.load_pull_request_changes(number, cx);
@@ -440,7 +463,11 @@ impl Render for MainWindow {
                 return root
                     .relative()
                     .child(self.toolbar(None, cx))
-                    .child(body)
+                    .child(if self.is_on_home() && self.shows_rail() {
+                        div().flex_1().min_h_0().flex().child(self.icon_rail(None, cx)).child(div().flex_1().min_w_0().flex().flex_col().child(body)).into_any_element()
+                    } else {
+                        body
+                    })
                     .children(toast)
                     .children(popover)
                     .children(palette)
@@ -456,13 +483,15 @@ impl Render for MainWindow {
             Place::Changes => self.changes_place(window, cx),
             Place::History | Place::Tag(_) | Place::Branch(_) => {
                 let (history, detail) = (self.history_card(&snapshot, cx), self.detail_card(&snapshot, cx));
-                self.panes(vec![history, detail])
+                let info = self.commit_info(&snapshot, cx);
+                self.panes([history, detail].into_iter().chain(info).collect())
             }
         };
         let toast = self.toast_layer(cx);
         let alert = self.alert_layer(cx);
         let popover = self.popover_layer(cx);
         let palette = self.palette_layer(cx);
+        let rail_popover = self.rail_popover_layer(&snapshot, cx);
         let ai_conflicts = self.ai_conflicts_layer(cx);
         let sheet = self.sheet_layer(cx);
         let menu = self.menu_layer(window, cx);
@@ -474,7 +503,14 @@ impl Render for MainWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .map(|row| if self.store.sidebar_hidden { row.pl(px(if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR })) } else { row.child(self.sidebar(&snapshot, cx)) })
+                    .map(|row| {
+                        if self.shows_sidebar && !self.shows_rail() && !self.is_sidebar_hidden() {
+                            row.child(self.sidebar(&snapshot, cx))
+                        } else {
+                            let edge = if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR };
+                            row.map(|row| if self.shows_rail() { row.child(self.icon_rail(Some(&snapshot), cx)) } else { row.pl(px(edge)) })
+                        }
+                    })
                     .child(match self.shelf(cx) {
                         Some(shelf) => div().flex_1().min_w_0().flex().flex_col().child(shelf).child(div().flex_1().min_h_0().flex().child(content)),
                         None => content,
@@ -482,6 +518,7 @@ impl Render for MainWindow {
             )
             .children(toast)
             .children(popover)
+            .children(rail_popover)
             .children(palette)
             .children(self.checks_popover(window, cx))
             .children(self.sparkle_popover(window, cx))
@@ -587,7 +624,7 @@ impl MainWindow {
     }
 
     /// A ref tag's box: a capsule, or Frost's small rounded rectangle.
-    fn tag_shape(&self, glyph: Option<Icon>, label: impl Into<SharedString>, fill: gpui::Hsla, text: gpui::Hsla) -> Div {
+    pub(crate) fn tag_shape(&self, glyph: Option<Icon>, label: impl Into<SharedString>, fill: gpui::Hsla, text: gpui::Hsla) -> Div {
         let t = &self.theme;
         let pill = div()
             .flex_shrink_0()
@@ -713,6 +750,7 @@ impl MainWindow {
 
     fn toolbar(&self, snapshot: Option<&RepoSnapshot>, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
+        let shows_column = self.shows_sidebar && self.store.preferences.sidebar_style == crate::rail::SidebarStyle::Hidden;
         let mut bar = div()
             .h(px(metrics::toolbar::HEIGHT))
             .flex_shrink_0()
@@ -720,14 +758,16 @@ impl MainWindow {
             .items_center()
             .pl(px(WINDOW_EDGE))
             .child(
-                // The sidebar's width, where the Mac's window buttons sit.
+                // The sidebar's width while it shows, where the Mac's window
+                // buttons sit.
                 div()
-                    .w(px(metrics::columns::SIDEBAR.ideal - WINDOW_EDGE))
+                    .when(shows_column, |lead| lead.w(px(metrics::columns::SIDEBAR.ideal - WINDOW_EDGE)))
                     .flex_shrink_0()
                     .h_full()
                     .flex()
                     .items_center()
-                    .pr(px(14.))
+                    .pr(px(8.))
+                    .gap(px(8.))
                     .child(
                         div()
                             .id("app-menu")
@@ -744,14 +784,26 @@ impl MainWindow {
                             }))
                             .child(icon(Icon::Menu, 17., t.col(t.definition.text2))),
                     )
-                    .child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag))
-                    .child(
-                        div()
-                            .id("toggle-sidebar")
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleSidebar, window, cx)))
-                            .child(icon(Icon::Sidebar, 17., t.col(t.definition.text3))),
-                    ),
+                    .when(shows_column, |lead| lead.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag)))
+                    // The rail has no button; View shows and hides it.
+                    .when(self.store.preferences.sidebar_style == crate::rail::SidebarStyle::Hidden, |lead| {
+                        let title = if self.is_sidebar_hidden() { "Show Sidebar" } else { "Hide Sidebar" };
+                        lead.child(
+                            div()
+                                .id("toggle-sidebar")
+                                .size(px(metrics::control::TOOLBAR))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(t.col(t.definition.quiet_control))
+                                .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
+                                .tooltip(crate::tooltip::tooltip(t, format!("{title} (Ctrl+S)")))
+                                .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleSidebar, window, cx)))
+                                .child(icon(Icon::Sidebar, 15., t.col(t.definition.text2))),
+                        )
+                    }),
             );
 
         let t2 = self.theme;
@@ -766,7 +818,10 @@ impl MainWindow {
             .cursor_pointer()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
             .child(icon(if self.is_on_home() { Icon::House } else { Icon::Folder }, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
+        let left = self.location_left.clone();
         let location = div()
+            .relative()
+            .child(gpui::canvas(move |bounds, _, _| left.set(f32::from(bounds.origin.x)), |_, _, _, _| {}).absolute().inset_0())
             .min_w_0()
             .mr(px(metrics::toolbar::SEARCH_SPACING))
             .h(px(metrics::control::TOOLBAR))
@@ -840,7 +895,11 @@ impl MainWindow {
         };
         bar = bar.children(self.home_button(cx)).child(location);
 
-        bar = bar.child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag));
+        let drag = || div().flex_1().h_full().window_control_area(WindowControlArea::Drag);
+        bar = bar.child(drag());
+        if let Some(s) = snapshot.filter(|_| self.is_sidebar_hidden()) {
+            bar = bar.child(self.place_switcher(s, cx)).child(drag());
+        }
 
         if self.is_on_home() {
             bar = bar.child(self.jump_field(cx));
@@ -938,8 +997,16 @@ impl MainWindow {
                 .children(fetched.filter(|_| !has_chip || self.window_width >= FETCHED_WIDTH))
                 .child(push)
                 .child(div().w(px(14.)))
-                .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
-                .child(div().w(px(12.)))
+                .children(self.place_shows_commits().then(|| {
+                    let title = if self.shows_commit_info { "Hide Inspector" } else { "Show Inspector" };
+                    div()
+                        .id("commit-info-button")
+                        .mr(px(12.))
+                        .cursor_pointer()
+                        .tooltip(crate::tooltip::tooltip(t, title))
+                        .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleInspector, window, cx)))
+                        .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
+                }))
                 .child(icon(Icon::More, 17., t.col(t.definition.text2)))
                 .child(div().w(px(WINDOW_EDGE)));
         }
@@ -1232,7 +1299,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(4.))
-            .child(summary.child(c.summary.clone()))
+            .child(summary.child(espalier_core::rich_text::emojified(&c.summary)))
             .children(is_unpushed.then(|| div().flex_shrink_0().child(icon(Icon::ArrowUp, UNPUSHED_GLYPH_SIZE, t.col(t.definition.palette.accent)))));
         let drag = crate::commits::CommitDrag { sha: c.sha.clone(), summary: c.summary.clone().into() };
         row.relative()

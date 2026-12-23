@@ -2,6 +2,8 @@
 // MarkdownView). Links open in the browser; images show as links, and raw
 // HTML is left out.
 
+use std::sync::atomic::Ordering::Relaxed;
+
 use std::ops::Range;
 
 use gpui::{div, prelude::*, px, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, StrikethroughStyle, StyledText};
@@ -195,6 +197,14 @@ fn web_link(url: &str) -> Option<String> {
     ["https://", "http://", "mailto:"].iter().any(|s| lower.starts_with(s)).then(|| url.trim().to_string())
 }
 
+/// Settings ▸ Appearance ▸ Underline links.
+pub static UNDERLINES_LINKS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn link_style(color: gpui::Hsla) -> HighlightStyle {
+    let underline = UNDERLINES_LINKS.load(Relaxed).then(|| gpui::UnderlineStyle { thickness: px(1.), ..Default::default() });
+    HighlightStyle { color: Some(color), underline, ..Default::default() }
+}
+
 fn text(t: &Theme, id: String, text: &Text) -> impl IntoElement {
     let accent = t.col(t.definition.palette.accent);
     let field = t.col(t.definition.field);
@@ -211,6 +221,7 @@ fn text(t: &Theme, id: String, text: &Text) -> impl IntoElement {
             font_weight: span.bold.then_some(FontWeight(700.)),
             font_style: span.italic.then_some(FontStyle::Italic),
             background_color: span.code.then_some(field),
+            underline: span.link.as_ref().and(link_style(accent).underline),
             strikethrough: span.struck.then(|| StrikethroughStyle { thickness: px(1.), color: None }),
             ..Default::default()
         };

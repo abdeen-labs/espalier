@@ -95,6 +95,10 @@ impl MainWindow {
 
     /// Whether a section shows its rows.
     pub(crate) fn section_is_open(&self, id: &str, by_default: bool) -> bool {
+        // A section in the rail's popover is always open.
+        if self.rail_popover.is_some() && matches!(id, "branches" | "pull-requests" | "tags" | "stashes") {
+            return true;
+        }
         self.store.sidebar_expanded.get(id).copied().unwrap_or(by_default)
     }
 
@@ -108,13 +112,15 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(6.))
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.store.sidebar_expanded.insert(id.into(), !open);
-                this.store.save();
-                cx.notify();
-            }))
-            .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(d.text3)))
+            .when(self.rail_popover.is_none(), |head| {
+                head.cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.store.sidebar_expanded.insert(id.into(), !open);
+                        this.store.save();
+                        cx.notify();
+                    }))
+                    .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(d.text3)))
+            })
             .child(if d.is_frost() {
                 sans(div(), t, d.section_label_size, d.section_label_weight).text_color(t.col(d.text2)).child(title.to_string())
             } else {
@@ -195,8 +201,6 @@ impl MainWindow {
     pub(crate) fn sidebar(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let filter = self.sidebar_filter.read(cx).text().trim().to_lowercase();
-        let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
-
         let changes = s.status.files.len();
         let changes_count = (changes > 0).then(|| {
             mono(div(), t, 11.0, 500)
@@ -220,18 +224,64 @@ impl MainWindow {
             )
             .child(self.place_row("place-History".into(), Icon::History, None, "History".into(), Place::History, cx));
 
-        let open_branches = self.section_is_open("branches", true);
-        let content = Content::of(s, &filter);
-        let is_filtering = !filter.is_empty();
-        let mut column = div().id("sidebar-sections").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().pb(px(8.)).child(places).child(
-            self.section_header("branches", "Branches", content.branch_count(), open_branches, cx).child(
+        let column = div()
+            .id("sidebar-sections")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .pb(px(8.))
+            .child(places)
+            .children(self.branches_section(s, &filter, cx))
+            .children(self.pull_requests_section(&filter, cx))
+            .children(self.tags_section(s, &filter, cx))
+            .children(self.stashes_section(s, &filter, cx));
+        div().w(px(metrics::columns::SIDEBAR.ideal)).flex_shrink_0().flex().flex_col().child(column).child(self.sidebar_filter_field(cx))
+    }
+
+    pub(crate) fn sidebar_filter_field(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let t = &self.theme;
+        let filter = self.sidebar_filter.read(cx).text().trim().to_string();
+        div()
+            .id("sidebar-filter")
+            .mx(px(WINDOW_EDGE - 2.))
+            .mt(px(8.))
+            .mb(px(WINDOW_EDGE))
+            .flex_shrink_0()
+            .h(px(metrics::control::REGULAR))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .rounded_full()
+            .bg(t.col(t.definition.quiet_control))
+            .child(icon(Icon::Filter, 14., t.col(t.definition.text3)))
+            .child(div().flex_1().min_w_0().child(self.sidebar_filter.clone()))
+            .children((!filter.is_empty()).then(|| {
                 div()
-                    .id("new-branch")
+                    .id("clear-sidebar-filter")
                     .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| this.open_new_branch(window, cx)))
-                    .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
-            ),
+                    .on_click(cx.listener(|this, _, _, cx| this.sidebar_filter.update(cx, |f, cx| f.set_text("", cx))))
+                    .child(icon(Icon::Close, 12., t.col(t.definition.text3)))
+            }))
+    }
+
+    /// The Branches section: its header and, while it's open, its rows.
+    pub(crate) fn branches_section(&self, s: &RepoSnapshot, filter: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let t = &self.theme;
+        let matches = |name: &str| filter.is_empty() || name.to_lowercase().contains(filter);
+        let open_branches = self.section_is_open("branches", true);
+        let content = Content::of(s, filter);
+        let is_filtering = !filter.is_empty();
+        let header = self.section_header("branches", "Branches", content.branch_count(), open_branches, cx).child(
+            div()
+                .id("new-branch")
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, window, cx| this.open_new_branch(window, cx)))
+                .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
         );
+        let mut section = vec![header.into_any_element()];
         if open_branches {
             let mut rows: Vec<AnyElement> = Vec::new();
             match (&s.status.current_branch, &s.status.current_tip) {
@@ -280,50 +330,31 @@ impl MainWindow {
                     }
                 }
             }
-            column = column.children(rows);
+            section.extend(rows);
         }
+        section
+    }
 
-        column = column.children(self.pull_requests_section(&filter, cx));
-        if !s.tags.is_empty() {
-            let tags: Vec<&(String, String)> = s.tags.iter().filter(|(name, _)| matches(name)).collect();
-            let open = self.section_is_open("tags", false);
-            column = column.child(self.section_header("tags", "Tags", tags.len(), open, cx));
-            for (name, sha) in tags.into_iter().filter(|_| open) {
-                column = column.child(self.tag_row(name, sha, cx));
-            }
+    pub(crate) fn tags_section(&self, s: &RepoSnapshot, filter: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if s.tags.is_empty() {
+            return Vec::new();
         }
-        if !s.stashes.is_empty() {
-            let stashes: Vec<_> = s.stashes.iter().filter(|e| matches(e.title())).collect();
-            let open = self.section_is_open("stashes", true);
-            column = column.child(self.section_header("stashes", "Stashes", stashes.len(), open, cx));
-            for entry in stashes.into_iter().filter(|_| open) {
-                column = column.child(self.stash_row(entry, cx));
-            }
-        }
+        let tags: Vec<&(String, String)> = s.tags.iter().filter(|(name, _)| filter.is_empty() || name.to_lowercase().contains(filter)).collect();
+        let open = self.section_is_open("tags", false);
+        let mut section = vec![self.section_header("tags", "Tags", tags.len(), open, cx).into_any_element()];
+        section.extend(tags.into_iter().filter(|_| open).map(|(name, sha)| self.tag_row(name, sha, cx).into_any_element()));
+        section
+    }
 
-        let filter = div()
-            .id("sidebar-filter")
-            .mx(px(WINDOW_EDGE - 2.))
-            .mt(px(8.))
-            .mb(px(WINDOW_EDGE))
-            .flex_shrink_0()
-            .h(px(metrics::control::REGULAR))
-            .px(px(12.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .rounded_full()
-            .bg(t.col(t.definition.quiet_control))
-            .child(icon(Icon::Filter, 14., t.col(t.definition.text3)))
-            .child(div().flex_1().min_w_0().child(self.sidebar_filter.clone()))
-            .children((!filter.is_empty()).then(|| {
-                div()
-                    .id("clear-sidebar-filter")
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.sidebar_filter.update(cx, |f, cx| f.set_text("", cx))))
-                    .child(icon(Icon::Close, 12., t.col(t.definition.text3)))
-            }));
-        div().w(px(metrics::columns::SIDEBAR.ideal)).flex_shrink_0().flex().flex_col().child(column).child(filter)
+    pub(crate) fn stashes_section(&self, s: &RepoSnapshot, filter: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if s.stashes.is_empty() {
+            return Vec::new();
+        }
+        let stashes: Vec<_> = s.stashes.iter().filter(|e| filter.is_empty() || e.title().to_lowercase().contains(filter)).collect();
+        let open = self.section_is_open("stashes", true);
+        let mut section = vec![self.section_header("stashes", "Stashes", stashes.len(), open, cx).into_any_element()];
+        section.extend(stashes.into_iter().filter(|_| open).map(|entry| self.stash_row(entry, cx).into_any_element()));
+        section
     }
 
     fn push_nodes(&self, s: &RepoSnapshot, nodes: &[Node], depth: usize, is_filtering: bool, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {

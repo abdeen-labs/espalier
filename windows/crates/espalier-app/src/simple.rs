@@ -517,7 +517,7 @@ impl MainWindow {
                 title.child(gpui::StyledText::new(text).with_highlights((end > split).then_some((split..end, faint))))
             }
             None if c.summary.is_empty() => title.text_color(t.col(d.text3)).child("Empty commit message"),
-            None => title.child(c.summary.clone()),
+            None => title.child(espalier_core::rich_text::emojified(&c.summary)),
         };
         let files = if row.files == 1 { "1 file".to_string() } else { format!("{} files", count(row.files)) };
         let meta = if c.author.name.is_empty() { files } else { format!("{} \u{b7} {files}", c.author.name) };

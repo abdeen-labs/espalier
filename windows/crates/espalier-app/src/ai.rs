@@ -141,7 +141,7 @@ impl MainWindow {
             _ => None,
         };
         if let Some(popover) = missing {
-            let at = self.ai.clicked.unwrap_or_else(|| gpui::point(px(crate::views::popover_left() + 30.), px(self.window_height - 90.)));
+            let at = self.ai.clicked.unwrap_or_else(|| gpui::point(px(self.popover_left() + 30.), px(self.window_height - 90.)));
             self.ai.popover = Some((at, popover, FEATURE));
             return;
         }

@@ -15,6 +15,7 @@ use gpui::{
     Point, SharedString, Stateful, TitlebarOptions, Window, WindowBounds, WindowControlArea, WindowOptions,
 };
 
+use crate::rail::SidebarStyle;
 use crate::formatting::{self, NumberFormat, DATE_FORMATS, TIME_FORMATS};
 use crate::icons::{icon, Icon};
 use crate::preferences::{AppAppearance, ChangesStrategy, Confirmations, Preferences};
@@ -145,7 +146,7 @@ impl MainWindow {
         // Test runs keep to the leftmost screen, as the main window does.
         let displays = cx.displays();
         let leftmost = displays.iter().min_by(|a, b| f32::from(a.bounds().origin.x).total_cmp(&f32::from(b.bounds().origin.x)));
-        let display_id = leftmost.filter(|_| is_test).map(|d| d.id());
+        let display_id = if is_test { leftmost.map(|d| d.id()) } else { self.display_id };
         cx.spawn(async move |this, cx| {
             if let Some(handle) = existing {
                 let shown = handle.update(cx, |settings: &mut SettingsWindow, window, cx| {
@@ -167,7 +168,10 @@ impl MainWindow {
                 titlebar: Some(TitlebarOptions { title: Some("Settings".into()), appears_transparent: true, traffic_light_position: None }),
                 ..Default::default()
             });
-            let opened = cx.open_window(options, move |window, cx| cx.new(|cx| SettingsWindow::new(main, pane.unwrap_or(Pane::Git), window, cx))).await;
+            let opened = cx.open_window(options, move |window, cx| {
+                crate::hold_size(size(px(width), px(HEIGHT)), window);
+                cx.new(|cx| SettingsWindow::new(main, pane.unwrap_or(Pane::Git), window, cx))
+            }).await;
             if let Ok(handle) = opened {
                 let _ = this.update(cx, |this, _| this.settings_window = Some(handle));
             }
@@ -1192,19 +1196,45 @@ impl SettingsWindow {
             self.row(t, "Time format", None, times),
             self.row(t, "Number format", None, numbers),
         ];
-        let sidebar = vec![self.toggle_row(
+        let accessibility = vec![self.toggle_row(
             t,
-            "Always show worktree list",
-            Some("Shows Worktrees in the sidebar even when a repository has just one."),
-            p.always_shows_worktrees,
-            |p, on| p.always_shows_worktrees = on,
+            "Underline links",
+            Some("Underlines links in commit messages, comments, and other text, so they're easier to tell apart."),
+            p.underlines_links,
+            |p, on| p.underlines_links = on,
             cx,
         )];
+        let style = match p.sidebar_style {
+            SidebarStyle::Hidden => "Windows open without the sidebar, with Changes and History in the toolbar. View ▸ Show Sidebar shows it.",
+            SidebarStyle::Icons => "A narrow bar of icons. Branches, pull requests, tags, and stashes open beside it.",
+        };
+        let styles = [("Hidden", SidebarStyle::Hidden), ("Icons", SidebarStyle::Icons)];
+        // Either style starts with the column hidden.
+        let choose_style = |this: &mut Self, value, cx: &mut Context<Self>| {
+            this.change(|p| p.sidebar_style = value, cx);
+            this.main.update(cx, |main, cx| {
+                main.shows_sidebar = false;
+                main.close_rail_popover(cx);
+                cx.notify();
+            });
+        };
+        let sidebar = vec![
+            self.row(t, "Style", Some(style), self.segments(t, "sidebar-style", p.sidebar_style, &styles, choose_style, cx)),
+            self.toggle_row(
+                t,
+                "Always show worktree list",
+                Some("Shows Worktrees in the sidebar even when a repository has just one."),
+                p.always_shows_worktrees,
+                |p, on| p.always_shows_worktrees = on,
+                cx,
+            ),
+        ];
         vec![
             self.section(t, Some("Look"), vec![theme_row]),
             self.section(t, Some("Colors"), colors),
             self.section(t, Some("Code"), code),
             self.section(t, Some("Dates and numbers"), formats),
+            self.section(t, Some("Accessibility"), accessibility),
             self.section(t, Some("Sidebar"), sidebar),
         ]
     }
