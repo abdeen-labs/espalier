@@ -1,12 +1,11 @@
 // Home's look, value-driven (`HomeContent`): the heading with Fetch All and
 // Push All, Needs You's cards (or, where the theme draws plainly, its rows),
-// In Progress's rows, and the Quiet line with the quiet repositories'
-// groups under it; or, with status off, why Home
-// can't say anything. It scrolls when it doesn't fit, pinned against the
-// overscroll bug. One card has the focus: its button is the prominent one,
-// Return takes it, and the arrow keys move the focus. Counts roll, and
-// cards and rows arrive and leave with the app's motion; under Reduce
-// Motion nothing animates.
+// In Progress's rows, and Quiet with the quiet repositories' groups; or,
+// with status off, why Home can't say anything. It scrolls when it doesn't
+// fit, pinned against the overscroll bug. One card has the focus: its
+// button is the prominent one, Return takes it, and the arrow keys move the
+// focus. Counts roll, and cards and rows arrive and leave with the app's
+// motion; under Reduce Motion nothing animates.
 
 import EspalierCore
 import GitKit
@@ -38,7 +37,6 @@ struct HomeViewActions {
 /// Home's screen, from values.
 struct HomeView: View {
     let content: HomeContent
-    @Binding var isQuietOpen: Bool
     var actions = HomeViewActions()
     /// How many columns of cards fit, for the arrow keys.
     @State private var columns = 1
@@ -79,7 +77,6 @@ struct HomeView: View {
                 if !content.quiet.isEmpty {
                     HomeQuietSection(
                         content: content,
-                        isOpen: $isQuietOpen,
                         openRepository: actions.openRepository,
                         showDismissed: actions.showDismissed
                     )

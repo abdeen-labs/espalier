@@ -130,8 +130,6 @@ struct HomeProgressRow: Equatable, Identifiable {
 struct HomeQuietRepository: Equatable, Identifiable {
     let id: RepositoryID
     var title: String
-    /// The owner (or folder) when another repository has the same title.
-    var owner: String?
     /// What its group is named: its owner on GitHub, else the folder it's
     /// in.
     var group: String
@@ -255,7 +253,6 @@ extension HomeContent {
             HomeQuietRepository(
                 id: repository.id,
                 title: repository.title,
-                owner: owner(repository.record, repository.needsDisambiguation),
                 group: RepositoryRowContent.disambiguation(for: repository.record),
                 branch: quietBranch(repository, isDefault: isDefaultBranch, color: branchColor),
                 lastChanged: repository.lastChanged,

@@ -1,10 +1,9 @@
 // Home: the full board (six pieces of work that need the user, each with
 // its own headline and peek (the push card its commits), the first focused
 // and unseen; In Progress with work
-// changing now and work waiting on checks; Quiet closed), Quiet open (its
-// repositories grouped by owner, under the board and alone in a wide
-// window), the board at two columns and at one, nothing needing the user,
-// status off, a
+// changing now and work waiting on checks; Quiet, its repositories grouped
+// by owner), Quiet alone in a wide window and a narrow one, the board at two
+// columns and at one, nothing needing the user, status off, a
 // long repository and branch name, Fetch All running, and a card whose Push
 // runs. The board is made from plain values through `makePiecesOfWork` and
 // `makeBoard`, as the app makes it, drawn on the backdrop the window shows
@@ -24,17 +23,16 @@ struct HomeCaptures {
     /// The detail area at the mockup's window size, under the toolbar.
     private let wide = CGSize(width: 1216, height: 820)
 
-    @Test("the full board: six headlines, the first focused and unseen; In Progress; Quiet closed")
+    @Test("the full board: six headlines, the first focused and unseen; In Progress; Quiet, grouped by owner")
     func board() {
-        draw(HomeCaptureBoard.full().content(), named: "board", size: wide)
+        draw(HomeCaptureBoard.full().content(), named: "board", size: CGSize(width: wide.width, height: 1320))
     }
 
-    @Test("Quiet open, its repositories grouped by owner: under the board, and alone in a wide window and a narrow one")
-    func quietOpen() {
-        draw(HomeCaptureBoard.full().content(), named: "quiet-open", size: CGSize(width: wide.width, height: 1320), isQuietOpen: true)
+    @Test("Quiet alone, its repositories grouped by owner, in a wide window and a narrow one")
+    func quiet() {
         let quiet = HomeCaptureBoard.full(needsYou: false, inProgress: false).content()
-        draw(quiet, named: "quiet-open-wide", size: CGSize(width: 1790, height: 520), isQuietOpen: true)
-        draw(quiet, named: "quiet-open-narrow", size: CGSize(width: 520, height: 1180), isQuietOpen: true)
+        draw(quiet, named: "quiet-wide", size: CGSize(width: 1790, height: 520))
+        draw(quiet, named: "quiet-narrow", size: CGSize(width: 520, height: 1180))
     }
 
     @Test("the board at two columns and at one")
@@ -103,9 +101,9 @@ struct HomeCaptures {
         draw(board.content(running: running, focus: board.pushKey), named: "push-focused-push-all", size: CGSize(width: wide.width, height: 520))
     }
 
-    private func draw(_ content: HomeContent, named name: String, size: CGSize, isQuietOpen: Bool = false) {
+    private func draw(_ content: HomeContent, named name: String, size: CGSize) {
         capture(
-            HomeView(content: content, isQuietOpen: .constant(isQuietOpen), hasKeyboardFocus: true)
+            HomeView(content: content, hasKeyboardFocus: true)
                 .background(Color(nsColor: InsetCard.isOn ? Theme.current.cardFill : Theme.current.backdrop)),
             named: name,
             area: area,

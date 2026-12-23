@@ -12,7 +12,6 @@ public struct QuietRepository: Sendable, Equatable, Identifiable {
     public let record: RepositoryRecord
     /// As its pieces of work have it (`PieceOfWork.title`).
     public let title: String
-    public let needsDisambiguation: Bool
     /// Where the HEAD of the worktree its record points at is; nil until a
     /// status has told.
     public let head: RepositoryIndicator.Head?
@@ -124,7 +123,6 @@ private func quietRepositories(_ work: [PieceOfWork]) -> [QuietRepository] {
             QuietRepository(
                 record: first.record,
                 title: first.title,
-                needsDisambiguation: first.needsDisambiguation,
                 head: current.head,
                 lastChanged: all.compactMap(\.lastChanged).max(),
                 isDismissed: all.contains(where: \.isDismissed)

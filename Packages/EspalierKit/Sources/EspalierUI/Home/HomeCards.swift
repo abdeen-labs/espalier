@@ -1,8 +1,8 @@
 // Home's pieces: a card of Needs You (its head with Dismiss, headline with
 // its time, peek, and the next step beside the pending counts), the same as
-// a plain row where the theme draws plainly, In Progress's rows, and the
-// Quiet line that opens into the quiet repositories, a group for each
-// owner, the ones with dismissed work saying so.
+// a plain row where the theme draws plainly, In Progress's rows, and
+// Quiet's repositories, a group for each owner, the ones with dismissed
+// work saying so.
 
 import EspalierCore
 import EspalierSupport
@@ -617,13 +617,11 @@ struct HomeProgressRowView: View {
 
 // MARK: - Quiet
 
-/// The Quiet line: the chevron, "Quiet", how many repositories are clean
-/// and in sync and how many are dismissed, and their names trailing off;
-/// open, the repositories in groups, one for each owner
-/// (`HomeQuietGroups`).
+/// The Quiet section: "Quiet" with how many repositories are clean and in
+/// sync and how many are dismissed, over the repositories in groups, one for
+/// each owner (`HomeQuietGroups`).
 struct HomeQuietSection: View {
     let content: HomeContent
-    @Binding var isOpen: Bool
     let openRepository: (RepositoryID) -> Void
     var showDismissed: (RepositoryID) -> Void = { _ in }
     @Environment(\.numberFormat) private var numberFormat
@@ -631,55 +629,23 @@ struct HomeQuietSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.insetSmall) {
-            Button {
-                withMotion(motion, Motion.arrive) {
-                    isOpen.toggle()
-                }
-            } label: {
-                HStack(spacing: Metrics.insetSmall) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.text3)
-                        .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: Metrics.symbolWidth)
-                    Text("Quiet")
-                        .font(Typography.row.weight(.bold))
-                        .foregroundStyle(.text)
-                    Text(content.quietSummary(numberFormat))
-                        .font(Typography.row)
-                        .foregroundStyle(.text2)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                        .contentTransition(motion.animates ? .numericText() : .identity)
-                        .motion(Motion.kindChange, value: content.quietSummary(numberFormat))
-                    if !isOpen {
-                        Text(content.quiet.map(\.name).joined(separator: ", "))
-                            .font(Typography.row)
-                            .foregroundStyle(.text3)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.leading, Metrics.grid)
-                            .transition(motion.animates ? .opacity : .identity)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: Metrics.ListRow.height, alignment: .leading)
-                .contentShape(Rectangle())
+            HStack(spacing: Metrics.insetSmall) {
+                Text("Quiet")
+                    .font(Typography.row.weight(.bold))
+                    .foregroundStyle(.text)
+                Text(content.quietSummary(numberFormat))
+                    .font(Typography.row)
+                    .foregroundStyle(.text2)
+                    .lineLimit(1)
+                    .contentTransition(motion.animates ? .numericText() : .identity)
+                    .motion(Motion.kindChange, value: content.quietSummary(numberFormat))
             }
-            .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
-            .accessibilityValue(isOpen ? "Open" : "Closed")
+            .frame(maxWidth: .infinity, minHeight: Metrics.ListRow.height, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, Metrics.Home.labelInset)
-            if isOpen {
-                HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository, showDismissed: showDismissed)
-                    .transition(motion.animates ? .opacity : .identity)
-            }
+            HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository, showDismissed: showDismissed)
         }
-    }
-}
-
-extension HomeQuietRepository {
-    /// Its title, with its owner where the title is ambiguous.
-    var name: String {
-        owner.map { "\(title) (\($0))" } ?? title
     }
 }
 

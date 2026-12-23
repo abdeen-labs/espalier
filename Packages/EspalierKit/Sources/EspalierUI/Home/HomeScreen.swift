@@ -42,12 +42,10 @@ extension WindowContext {
 /// Home's screen.
 struct HomeScreen: View {
     @Environment(WindowContext.self) private var context
-    /// Whether the Quiet line is open, remembered.
-    @AppStorage("home.quiet-open") private var isQuietOpen = false
 
     var body: some View {
         let model = context.homeModel
-        HomeView(content: content(model), isQuietOpen: $isQuietOpen, actions: actions(model))
+        HomeView(content: content(model), actions: actions(model))
     }
 
     /// The content of the board now.
