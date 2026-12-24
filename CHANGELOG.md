@@ -16,6 +16,13 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8.4] - 2026-12-23
+
+### Fixed
+
+- On Home, Control-clicking a repository under Quiet did nothing unless it had dismissed work. Every repository there has a menu now, with the same commands as the rest of Home: pin or unpin it, copy its path, show it in the Finder, open its settings, remove it, and more.
+- When Git failed while you were adding a repository, Espalier said the folder wasn't a repository and offered to create one there. It shows Git's error now.
+
 ## [1.8.3] - 2026-12-23
 
 ### Changed
@@ -399,7 +406,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...HEAD
+[1.8.4]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...v1.8.4
 [1.8.3]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...v1.8.2
 [1.8.1]: https://github.com/abdeen-labs/espalier/compare/v1.8...v1.8.1
