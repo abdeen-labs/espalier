@@ -238,12 +238,12 @@ impl MainWindow {
 
     /// Reads what the sheet shows, then opens it.
     pub(crate) fn open_repository_settings(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !same_path(&path, &self.path) && !self.open_repository(&path, cx) {
+        if !same_path(&path, &self.repo.path) && !self.open_repository(&path, cx) {
             return;
         }
         self.popover = None;
         let Some(runtime) = self.runtime.clone() else { return };
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         let task = cx.background_executor().spawn({
             let path = path.clone();
             async move {
@@ -258,7 +258,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let (remotes, ignore, author) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.sheet.is_some() || !same_path(&this.path, &path) {
+                if this.repo.sheet.is_some() || !same_path(&this.repo.path, &path) {
                     return;
                 }
                 let mut errors = Vec::new();
@@ -266,7 +266,7 @@ impl MainWindow {
                     errors.push(format!("Couldn't read the remotes: {}", described(&error)));
                     Vec::new()
                 });
-                let current = this.snapshot.as_ref().ok().and_then(|s| match s.status.current_upstream_branch.as_deref() {
+                let current = this.repo.snapshot.as_ref().ok().and_then(|s| match s.status.current_upstream_branch.as_deref() {
                     Some(upstream) => Some(espalier_git::split_upstream(upstream, &s.remotes).0),
                     None => s.remotes.first().cloned(),
                 });
@@ -303,7 +303,7 @@ impl MainWindow {
                     None => this.github.link.as_ref().and_then(|l| l.account.as_ref()).map(Account::key),
                 };
                 let fork = this.github.link.as_ref().and_then(crate::github::Link::fork_names);
-                this.sheet = Some(Sheet::RepositorySettings(Box::new(RepositorySettingsSheet {
+                this.repo.sheet = Some(Sheet::RepositorySettings(Box::new(RepositorySettingsSheet {
                     path,
                     pane: SettingsPane::Remotes,
                     remotes,
@@ -330,7 +330,7 @@ impl MainWindow {
     }
 
     fn settings_sheet(&mut self) -> Option<&mut RepositorySettingsSheet> {
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::RepositorySettings(sheet)) if !sheet.is_saving => Some(sheet),
             _ => None,
         }
@@ -368,9 +368,9 @@ impl MainWindow {
     // MARK: Saving
 
     pub(crate) fn save_repository_settings(&mut self, mut sheet: Box<RepositorySettingsSheet>, cx: &mut Context<Self>) {
-        let Some(runtime) = self.runtime.clone().filter(|_| self.busy.is_none()) else {
+        let Some(runtime) = self.runtime.clone().filter(|_| self.repo.busy.is_none()) else {
             sheet.errors = vec!["Another operation is running. Try again when it's done.".into()];
-            self.sheet = Some(Sheet::RepositorySettings(sheet));
+            self.repo.sheet = Some(Sheet::RepositorySettings(sheet));
             return;
         };
         let changes = sheet.changes(cx);
@@ -385,23 +385,23 @@ impl MainWindow {
         }
         sheet.is_saving = true;
         sheet.errors.clear();
-        self.sheet = Some(Sheet::RepositorySettings(sheet));
-        self.busy = Some("Saving Repository Settings".into());
-        let task = cx.background_executor().spawn({
+        self.repo.sheet = Some(Sheet::RepositorySettings(sheet));
+        self.repo.busy = Some("Saving Repository Settings".into());
+        let task = self.locked(path.clone(), cx, {
             let path = path.clone();
-            async move { changes.save(&runtime, &path, &ExecOptions::default()) }
+            move || changes.save(&runtime, &path, &ExecOptions::default())
         });
         cx.spawn(async move |this, cx| {
             let saved = task.await;
-            let _ = this.update(cx, |this, cx| this.take_saved_settings(saved, cx));
+            let _ = this.update(cx, |this, cx| this.in_repository(&path, cx, |this, cx| this.take_saved_settings(saved, cx)));
         })
         .detach();
         cx.notify();
     }
 
     fn take_saved_settings(&mut self, saved: Saved, cx: &mut Context<Self>) {
-        self.busy = None;
-        if let Some(Sheet::RepositorySettings(sheet)) = &mut self.sheet {
+        self.repo.busy = None;
+        if let Some(Sheet::RepositorySettings(sheet)) = &mut self.repo.sheet {
             sheet.is_saving = false;
             sheet.removed.retain(|name| !saved.removed.contains(name));
             for ix in saved.added {
@@ -416,14 +416,14 @@ impl MainWindow {
                 sheet.author = saved.author;
             }
             if saved.errors.is_empty() {
-                self.sheet = None;
+                self.repo.sheet = None;
             } else {
                 sheet.errors = saved.errors;
             }
         }
         // The account, the fork's use or the remotes may be others now.
         self.github.accounts_changed();
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
@@ -433,7 +433,7 @@ impl MainWindow {
         self.popover = None;
         let field = self.plain_field("Alias", &self.store.display_name(&path), cx);
         self.pending_focus = Some(field.focus_handle(cx));
-        self.sheet = Some(Sheet::Alias { name: field, path });
+        self.repo.sheet = Some(Sheet::Alias { name: field, path });
         cx.notify();
     }
 
@@ -578,7 +578,7 @@ impl MainWindow {
         let mut form = div().flex().flex_col().gap(px(8.));
         if sheet.remotes.is_empty() && sheet.removed.is_empty() {
             let publish = self.small_button("publish-remote", "Publish").on_click(cx.listener(|this, _, _, cx| {
-                this.sheet = None;
+                this.repo.sheet = None;
                 this.open_publish_sheet(cx);
             }));
             let buttons = div().flex().gap(px(8.)).child(publish).child(add("add-first-remote", cx));

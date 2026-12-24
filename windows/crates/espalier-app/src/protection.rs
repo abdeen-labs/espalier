@@ -169,22 +169,23 @@ impl MainWindow {
     pub(crate) fn follow_protection(&mut self, cx: &mut Context<Self>) {
         self.follow_upstream_remote(cx);
         let next = self.protection_to_read();
-        if self.protection.shown == next {
+        if self.repo.protection.shown == next {
             return;
         }
-        let is_same = matches!((&self.protection.shown, &next), (Some(a), Some(b)) if Shown { round: b.round, ..a.clone() } == *b);
-        self.protection.shown = next.clone();
-        self.protection.task = None;
+        let is_same = matches!((&self.repo.protection.shown, &next), (Some(a), Some(b)) if Shown { round: b.round, ..a.clone() } == *b);
+        self.repo.protection.shown = next.clone();
+        self.repo.protection.task = None;
         if !is_same {
-            self.protection.current = Protection::default();
+            self.repo.protection.current = Protection::default();
         }
         let (Some(shown), Some(runtime)) = (next.filter(|s| s.is_writable), self.runtime.clone()) else { return };
         let Some((link, account)) = self.github.link.clone().and_then(|l| l.account.clone().map(|a| (l, a))) else { return };
-        if self.protection.page != shown.page {
-            self.protection.page = shown.page.clone();
-            self.protection.rulesets.clear();
+        if self.repo.protection.page != shown.page {
+            self.repo.protection.page = shown.page.clone();
+            self.repo.protection.rulesets.clear();
         }
-        let mut rulesets = self.protection.rulesets.clone();
+        let mut rulesets = self.repo.protection.rulesets.clone();
+        let path = shown.path.clone();
         let transport = self.github.transport.clone();
         let task = cx.background_executor().spawn(async move {
             let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
@@ -199,12 +200,14 @@ impl MainWindow {
             });
             (Protection { is_protected, rules }, rulesets)
         });
-        self.protection.task = Some(cx.spawn(async move |this, cx| {
+        self.repo.protection.task = Some(cx.spawn(async move |this, cx| {
             let (current, rulesets) = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.protection.current = current;
-                this.protection.rulesets = rulesets;
-                cx.notify();
+                this.in_repository(&path, cx, |this, cx| {
+                    this.repo.protection.current = current;
+                    this.repo.protection.rulesets = rulesets;
+                    cx.notify();
+                });
             });
         }));
     }
@@ -212,7 +215,7 @@ impl MainWindow {
     fn protection_to_read(&self) -> Option<Shown> {
         let link = self.github.link.as_ref()?;
         let account = link.account.as_ref()?.key();
-        let snapshot = self.snapshot.as_ref().ok()?;
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
         let branch = snapshot.status.current_branch.clone()?;
         // A branch that tracks another remote's goes by its own name here.
         let upstream = snapshot.status.current_upstream_branch.as_deref().map(|u| espalier_git::split_upstream(u, &snapshot.remotes));
@@ -222,7 +225,7 @@ impl MainWindow {
         };
         // Before GitHub has told of the repository, there's nothing to say.
         (self.github.round > 0).then(|| Shown {
-            path: self.path.clone(),
+            path: self.repo.path.clone(),
             branch,
             remote_branch,
             page: link.web.clone(),
@@ -239,30 +242,30 @@ impl MainWindow {
         if has_changes && !link.is_writable {
             return Some((CommitWarning::NoWriteAccess, link.own.1.clone()));
         }
-        let status = &self.snapshot.as_ref().ok()?.status;
+        let status = &self.repo.snapshot.as_ref().ok()?.status;
         let branch = status.current_branch.clone()?;
-        self.protection.current.warning(&branch, status.ahead_behind.is_some(), has_changes).map(|w| (w, branch))
+        self.repo.protection.current.warning(&branch, status.ahead_behind.is_some(), has_changes).map(|w| (w, branch))
     }
 
     /// Why the branch's rules refuse a commit made now.
     pub(crate) fn rule_refusal(&self, cx: &Context<Self>) -> Option<String> {
-        let snapshot = self.snapshot.as_ref().ok()?;
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
         let status = &snapshot.status;
         let branch = status.current_branch.clone().unwrap_or_default();
         let email = snapshot.author.as_ref().map(|(_, email)| email.as_str());
-        self.protection.current.refusal(&branch, status.ahead_behind.is_some(), &self.typed_message(cx), email)
+        self.repo.protection.current.refusal(&branch, status.ahead_behind.is_some(), &self.typed_message(cx), email)
     }
 
     fn typed_message(&self, cx: &Context<Self>) -> String {
         let (_, placeholder, summary) = self.composer_facts(cx);
-        let description = self.changes.description.read(cx).text().to_string();
+        let description = self.repo.changes.description.read(cx).text().to_string();
         let summary = if summary.is_empty() && description.is_empty() { placeholder.unwrap_or_default() } else { summary };
-        let trailers = if self.takes_co_authors() { self.changes.co_authors.trailers() } else { Vec::new() };
+        let trailers = if self.takes_co_authors() { self.repo.changes.co_authors.trailers() } else { Vec::new() };
         formatted(&summary, &description, &trailers)
     }
 
     fn message_failures(&self, cx: &Context<Self>) -> Option<RuleFailures> {
-        let rules = self.protection.current.rules.as_ref().filter(|r| r.has_message_rules())?;
+        let rules = self.repo.protection.current.rules.as_ref().filter(|r| r.has_message_rules())?;
         Some(rules.message_failures(&self.typed_message(cx))).filter(|f| f.count() > 0)
     }
 
@@ -271,30 +274,30 @@ impl MainWindow {
     /// What GitHub's rules say of a branch's name, once they've been asked,
     /// and whether it's only a warning.
     pub(crate) fn branch_name_rule(&self, name: &str) -> Option<(String, bool)> {
-        self.protection.name.as_ref().filter(|(asked, _)| asked == name)?.1.clone()
+        self.repo.protection.name.as_ref().filter(|(asked, _)| asked == name)?.1.clone()
     }
 
     /// Asks about the name in the open sheet, once typing pauses.
     pub(crate) fn follow_branch_name(&mut self, cx: &mut Context<Self>) {
-        let (Some(Sheet::NewBranch { name, .. }) | Some(Sheet::RenameBranch { name, .. })) = &self.sheet else {
-            if self.protection.name.take().is_some() {
-                self.protection.name_task = None;
+        let (Some(Sheet::NewBranch { name, .. }) | Some(Sheet::RenameBranch { name, .. })) = &self.repo.sheet else {
+            if self.repo.protection.name.take().is_some() {
+                self.repo.protection.name_task = None;
             }
             return;
         };
         let name = espalier_git::sanitized_ref_name(name.read(cx).text());
-        if self.protection.name.as_ref().is_some_and(|(asked, _)| *asked == name) {
+        if self.repo.protection.name.as_ref().is_some_and(|(asked, _)| *asked == name) {
             return;
         }
-        self.protection.name = Some((name.clone(), None));
-        self.protection.name_task = None;
+        self.repo.protection.name = Some((name.clone(), None));
+        self.repo.protection.name_task = None;
         let Some((link, account)) = self.github.link.clone().and_then(|l| l.account.clone().map(|a| (l, a))) else { return };
         if name.is_empty() || has_no_rules(&link, &account) {
             return;
         }
         let transport = self.github.transport.clone();
-        let mut rulesets = if self.protection.page == link.web { self.protection.rulesets.clone() } else { HashMap::new() };
-        self.protection.name_task = Some(cx.spawn(async move |this, cx| {
+        let mut rulesets = if self.repo.protection.page == link.web { self.repo.protection.rulesets.clone() } else { HashMap::new() };
+        self.repo.protection.name_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
             let asked = name.clone();
             let task = cx.background_executor().spawn(async move {
@@ -310,7 +313,7 @@ impl MainWindow {
             });
             let said = task.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some((_, answer)) = this.protection.name.as_mut().filter(|(asked, _)| *asked == name) {
+                if let Some((_, answer)) = this.repo.protection.name.as_mut().filter(|(asked, _)| *asked == name) {
                     *answer = said;
                     cx.notify();
                 }
@@ -323,28 +326,26 @@ impl MainWindow {
     /// Adds a fork's upstream remote, once GitHub has told of its parent.
     fn follow_upstream_remote(&mut self, cx: &mut Context<Self>) {
         let Some(url) = self.github.link.as_ref().and_then(|l| l.parent_url.clone()) else { return };
-        let looked_at = Some((self.path.clone(), url.clone()));
-        if self.protection.upstream == looked_at || self.busy.is_some() {
+        let looked_at = Some((self.repo.path.clone(), url.clone()));
+        if self.repo.protection.upstream == looked_at || self.repo.busy.is_some() {
             return;
         }
-        self.protection.upstream = looked_at;
-        if self.store.record(&self.path).is_some_and(|r| r.ignores_upstream) {
+        self.repo.protection.upstream = looked_at;
+        if self.store.record(&self.repo.path).is_some_and(|r| r.ignores_upstream) {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
-        let path = self.path.clone();
-        let task = cx.background_executor().spawn({
+        let path = self.repo.path.clone();
+        let task = self.locked(path.clone(), cx, {
             let (path, url) = (path.clone(), url.clone());
-            async move { espalier_git::add_upstream_remote(&runtime, &path, &url, &ExecOptions { is_background: true, ..Default::default() }) }
+            move || espalier_git::add_upstream_remote(&runtime, &path, &url, &ExecOptions { is_background: true, ..Default::default() })
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(UpstreamRemote::Matches) => {}
                 Ok(UpstreamRemote::Added) => {
-                    if same_path(&this.path, &path) {
-                        this.refresh(cx);
-                    }
+                    this.in_repository(&path, cx, |this, cx| this.refresh(cx));
                 }
                 Ok(UpstreamRemote::Elsewhere(current)) => this.ask_about_upstream(path, &current, url, cx),
                 Err(error) => log::warn!("Adding the upstream remote failed: {}", describe_error(&error)),
@@ -355,9 +356,9 @@ impl MainWindow {
 
     /// "Upstream Already Exists": the remote isn't the fork's parent.
     fn ask_about_upstream(&mut self, path: PathBuf, current: &str, expected: String, cx: &mut Context<Self>) {
-        let Some((parent, _)) = self.github.link.as_ref().filter(|_| same_path(&self.path, &path)).and_then(Link::fork_names) else { return };
+        let Some((parent, _)) = self.github.link.as_ref().filter(|_| same_path(&self.repo.path, &path)).and_then(Link::fork_names) else { return };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.waiting_sheets.push(Sheet::Confirm {
+        self.repo.waiting_sheets.push(Sheet::Confirm {
             title: "Upstream Already Exists".into(),
             message: format!(
                 "The repository {name} is a fork of {parent}, but its upstream remote points elsewhere.\n\nCurrent: {current}\nExpected: {expected}\n\nWould you like to update the remote to use the expected URL?"
@@ -395,7 +396,7 @@ impl MainWindow {
         let is_refused = matches!(error, espalier_git::GitError::Failed { stderr, .. } if stderr.contains("403") || stderr.contains("Permission to ") || stderr.contains("Authentication failed"));
         let can_fork = self.github.link.as_ref().is_some_and(|l| !l.is_writable && l.account.is_some());
         if is_refused && can_fork {
-            self.sheet = Some(Sheet::CreateFork(ForkStep::Question));
+            self.repo.sheet = Some(Sheet::CreateFork(ForkStep::Question));
         }
         is_refused && can_fork
     }
@@ -442,21 +443,21 @@ impl MainWindow {
     /// Forks on GitHub, then points the remotes at the fork.
     pub(crate) fn fork_now(&mut self, cx: &mut Context<Self>) {
         let Some((link, account)) = self.github.link.clone().and_then(|l| l.account.clone().map(|a| (l, a))) else {
-            self.sheet = None;
+            self.repo.sheet = None;
             return;
         };
-        let Some(runtime) = self.runtime.clone().filter(|_| self.busy.is_none()) else {
-            self.sheet = Some(Sheet::CreateFork(ForkStep::Failed("Another operation is running. Try again when it's done.".into())));
+        let Some(runtime) = self.runtime.clone().filter(|_| self.repo.busy.is_none()) else {
+            self.repo.sheet = Some(Sheet::CreateFork(ForkStep::Failed("Another operation is running. Try again when it's done.".into())));
             return;
         };
-        self.sheet = Some(Sheet::CreateFork(ForkStep::Forking));
-        self.busy = Some("Creating fork".into());
+        self.repo.sheet = Some(Sheet::CreateFork(ForkStep::Forking));
+        self.repo.busy = Some("Creating fork".into());
         cx.notify();
         let transport = self.github.transport.clone();
-        let path = self.path.clone();
-        let task = cx.background_executor().spawn({
+        let path = self.repo.path.clone();
+        let task = self.locked(path.clone(), cx, {
             let path = path.clone();
-            async move {
+            move || {
                 let options = ExecOptions::default();
                 espalier_git::check_can_fork(&runtime, &path, &options).map_err(|e| describe_error(&e))?;
                 let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
@@ -474,9 +475,9 @@ impl MainWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = None;
-                let is_open = matches!(this.sheet, Some(Sheet::CreateFork(_)));
+            let _ = this.update(cx, |this, cx| this.in_repository(&path.clone(), cx, |this, cx| {
+                this.repo.busy = None;
+                let is_open = matches!(this.repo.sheet, Some(Sheet::CreateFork(_)));
                 match result {
                     Ok((fork, elsewhere)) => {
                         if let Some(record) = this.store.record_mut(&path) {
@@ -486,7 +487,7 @@ impl MainWindow {
                         let own = format!("{}/{}", fork.repository.owner.login, fork.repository.name);
                         let parent = fork.parent.as_ref().map(|p| format!("{}/{}", p.owner.login, p.name));
                         if is_open {
-                            this.sheet = parent.map(|parent| Sheet::ForkUse {
+                            this.repo.sheet = parent.map(|parent| Sheet::ForkUse {
                                 is_for_fork: this.store.record(&path).is_some_and(|r| r.contributes_to_fork),
                                 path,
                                 parent,
@@ -495,16 +496,16 @@ impl MainWindow {
                         }
                         if elsewhere.is_some() {
                             // Asked about once GitHub has told of the parent.
-                            this.protection.upstream = None;
+                            this.repo.protection.upstream = None;
                         }
                         this.github.accounts_changed();
-                        this.reload();
+                        this.reload(cx);
                     }
-                    Err(message) if is_open => this.sheet = Some(Sheet::CreateFork(ForkStep::Failed(message))),
-                    Err(message) => this.notice = Some(Notice::error(message)),
+                    Err(message) if is_open => this.repo.sheet = Some(Sheet::CreateFork(ForkStep::Failed(message))),
+                    Err(message) => this.repo.notice = Some(Notice::error(message)),
                 }
                 cx.notify();
-            });
+            }));
         })
         .detach();
     }
@@ -540,7 +541,7 @@ impl MainWindow {
             this.update(cx, |this, cx| match go {
                 Go::Page(url) => cx.open_url(&url),
                 Go::CreateFork => {
-                    this.sheet = Some(Sheet::CreateFork(ForkStep::Question));
+                    this.repo.sheet = Some(Sheet::CreateFork(ForkStep::Question));
                     cx.notify();
                 }
                 Go::SwitchBranches => this.toggle_branch_popover(None, window, cx),
@@ -606,9 +607,9 @@ impl MainWindow {
                 .flex_shrink_0()
                 .cursor_pointer()
                 .child(icon(glyph, 14., t.col(tint)))
-                .when(self.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, help)))
+                .when(self.repo.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, help)))
                 .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                    this.protection.popover = Some((event.position(), Popover::MessageRules));
+                    this.repo.protection.popover = Some((event.position(), Popover::MessageRules));
                     cx.notify();
                 }))
                 .into_any_element(),
@@ -629,13 +630,13 @@ impl MainWindow {
                 (author.name, author.email) = (name.clone(), Some(email.clone()));
                 author.account = Some(from);
             }
-            None => match self.snapshot.as_ref().ok().and_then(|s| s.author.clone()) {
+            None => match self.repo.snapshot.as_ref().ok().and_then(|s| s.author.clone()) {
                 Some((name, email)) => (author.name, author.email) = (name, Some(email)),
                 None => return author,
             },
         }
         let email = author.email.clone().unwrap_or_default();
-        let failures = self.protection.current.rules.as_ref().map(|r| r.author_failures(&email)).filter(|f| f.count() > 0);
+        let failures = self.repo.protection.current.rules.as_ref().map(|r| r.author_failures(&email)).filter(|f| f.count() > 0);
         author.warning = match (failures, account) {
             (Some(failures), _) => Some(EmailWarning::Disallowed { failures }),
             (None, Some(account)) if !is_email_of(account, &email) => Some(EmailWarning::Misattributed { is_enterprise: !is_dot_com(&account.endpoint) }),
@@ -676,25 +677,25 @@ impl MainWindow {
             .flex_shrink_0()
             .cursor_pointer()
             .child(self.author_avatar(&author, AVATAR))
-            .when(self.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, author.title())))
+            .when(self.repo.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, author.title())))
             .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                this.protection.email = None;
-                this.protection.popover = Some((event.position(), Popover::Author));
+                this.repo.protection.email = None;
+                this.repo.protection.popover = Some((event.position(), Popover::Author));
                 cx.notify();
             }))
             .into_any_element()
     }
 
     pub(crate) fn close_composer_popover(&mut self) -> bool {
-        self.protection.popover.take().is_some()
+        self.repo.protection.popover.take().is_some()
     }
 
     pub(crate) fn choose_author_email(&mut self, email: String) {
-        self.protection.email = Some(email);
+        self.repo.protection.email = Some(email);
     }
 
     pub(crate) fn composer_popover(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, popover) = self.protection.popover?;
+        let (at, popover) = self.repo.protection.popover?;
         let content = match popover {
             Popover::Author => self.author_popover(cx),
             Popover::MessageRules => self.message_rules_popover(&self.message_failures(cx)?, cx),
@@ -716,7 +717,7 @@ impl MainWindow {
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(content);
         let close = cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| {
-            this.protection.popover = None;
+            this.repo.protection.popover = None;
             cx.notify();
         });
         Some(div().id("composer-popover-layer").absolute().inset_0().occlude().on_mouse_down(gpui::MouseButton::Left, close).child(card).into_any_element())
@@ -741,7 +742,7 @@ impl MainWindow {
         if let Some(warning) = author.warning_text() {
             content = content.child(self.icon_line(Icon::StatusWarning, d.modified, d.text, warning));
             if !author.emails.is_empty() {
-                let chosen = self.protection.email.clone().unwrap_or(author.preferred.clone());
+                let chosen = self.repo.protection.email.clone().unwrap_or(author.preferred.clone());
                 let entries = author.emails.iter().map(|email| {
                     MenuEntry::choice(email, "", *email == chosen, MenuAction::ChooseInRepositorySheet(RepositoryChoice::AuthorEmail(email.clone())))
                 });
@@ -776,13 +777,13 @@ impl MainWindow {
         }
         let settings = author.account.is_none().then(|| {
             self.small_button("author-repository-settings", "Repository Settings…").on_click(cx.listener(|this, _, _, cx| {
-                this.protection.popover = None;
-                this.open_repository_settings(this.path.clone(), cx);
+                this.repo.protection.popover = None;
+                this.open_repository_settings(this.repo.path.clone(), cx);
                 cx.notify();
             }))
         });
         let git = self.small_button("author-git-settings", "Git Settings…").on_click(cx.listener(|this, _, _, cx| {
-            this.protection.popover = None;
+            this.repo.protection.popover = None;
             this.open_settings(Some(crate::settings::Pane::Git), cx);
             cx.notify();
         }));
@@ -792,7 +793,7 @@ impl MainWindow {
     /// Changes the address the author's popover warns about: the account's
     /// where it commits as its account, else git's global one.
     fn update_author_email(&mut self, email: &str, cx: &mut Context<Self>) {
-        self.protection.popover = None;
+        self.repo.protection.popover = None;
         if let Some(key) = self.identity_key() {
             let email = email.to_string();
             self.change_preferences(
@@ -804,7 +805,7 @@ impl MainWindow {
                 cx,
             );
         } else if let Some(runtime) = &self.runtime {
-            match espalier_git::set_global_value(runtime, &self.path, "user.email", email, &ExecOptions::default()) {
+            match espalier_git::set_global_value(runtime, &self.repo.path, "user.email", email, &ExecOptions::default()) {
                 Ok(()) => self.refresh(cx),
                 Err(error) => self.fail(&error, None),
             }
@@ -815,7 +816,7 @@ impl MainWindow {
     fn message_rules_popover(&self, failures: &RuleFailures, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let link = self.github.link.as_ref();
-        let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
+        let branch = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         let list = |ids: &'static str, title: &'static str, rules: &[(String, u64)], cx: &mut Context<Self>| {
             (!rules.is_empty()).then(|| {
                 let mut list = div().flex().flex_col().gap(px(4.)).child(sans(div(), &t, 11., 600).child(title));

@@ -77,7 +77,7 @@ pub(crate) struct Completions {
 
 impl MainWindow {
     fn message_field(&self, is_summary: bool) -> Entity<TextField> {
-        if is_summary { self.changes.summary.clone() } else { self.changes.description.clone() }
+        if is_summary { self.repo.changes.summary.clone() } else { self.repo.changes.description.clone() }
     }
 
     fn message_token(&self, is_summary: bool, cx: &Context<Self>) -> Option<Token> {
@@ -88,12 +88,12 @@ impl MainWindow {
 
     /// Looks up the word at the caret after typing.
     pub(crate) fn message_typed(&mut self, is_summary: bool, cx: &mut Context<Self>) {
-        if self.changes.completions.is_inserting {
+        if self.repo.changes.completions.is_inserting {
             return;
         }
         let Some(token) = self.message_token(is_summary, cx) else { return self.close_completions(cx) };
-        let path = self.path.clone();
-        let still = move |this: &Self, token: &Token, cx: &Context<Self>| this.path == path && this.message_token(is_summary, cx).as_ref() == Some(token);
+        let path = self.repo.path.clone();
+        let still = move |this: &Self, token: &Token, cx: &Context<Self>| this.repo.path == path && this.message_token(is_summary, cx).as_ref() == Some(token);
         match token.trigger {
             Trigger::User => self.with_people(cx, move |this, people, cx| {
                 if !still(this, &token, cx) {
@@ -120,7 +120,7 @@ impl MainWindow {
 
     fn show_issues(&mut self, is_summary: bool, token: &Token, cx: &mut Context<Self>) {
         let target = self.github.link.as_ref().map(|l| &l.target);
-        let found = match &self.changes.completions.issues {
+        let found = match &self.repo.changes.completions.issues {
             Some((of, _, issues)) if Some(of) == target => {
                 issues.matching(&token.query).into_iter().map(|i| (format!("#{}", i.number), Some(i.title.clone()))).collect()
             }
@@ -132,13 +132,13 @@ impl MainWindow {
     /// Reads the issues that changed, unless they were just read.
     fn read_issues(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
         let Some((target, account)) = self.github.link.as_ref().and_then(|l| Some((l.target.clone(), l.account.clone()?))) else { return };
-        let known = match &self.changes.completions.issues {
+        let known = match &self.repo.changes.completions.issues {
             Some((of, at, _)) if *of == target && at.elapsed() < ISSUES_LAST => return,
             Some((of, _, issues)) if *of == target => issues.clone(),
             _ => OpenIssues::default(),
         };
         let since = known.latest().map(str::to_string);
-        self.changes.completions.issues = Some((target.clone(), Instant::now(), known));
+        self.repo.changes.completions.issues = Some((target.clone(), Instant::now(), known));
         let transport = self.github.transport.clone();
         let of = target.clone();
         let read = cx.background_executor().spawn(async move {
@@ -147,7 +147,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let Ok(read) = read.await else { return };
             this.update(cx, |this, cx| {
-                if let Some((_, _, issues)) = this.changes.completions.issues.as_mut().filter(|(of, ..)| *of == target) {
+                if let Some((_, _, issues)) = this.repo.changes.completions.issues.as_mut().filter(|(of, ..)| *of == target) {
                     issues.update(read);
                     then(this, cx);
                 }
@@ -161,7 +161,7 @@ impl MainWindow {
         if suggestions.is_empty() {
             return self.close_completions(cx);
         }
-        let c = &mut self.changes.completions;
+        let c = &mut self.repo.changes.completions;
         // The highlight stays with its suggestion.
         let old = c.open.and(c.suggestions.get(c.highlighted)).map(|(title, _)| title.clone());
         c.highlighted = suggestions.iter().position(|(title, _)| Some(title) == old.as_ref()).unwrap_or(0);
@@ -172,8 +172,8 @@ impl MainWindow {
     }
 
     pub(crate) fn close_completions(&mut self, cx: &mut Context<Self>) {
-        if let Some((is_summary, _)) = self.changes.completions.open.take() {
-            self.changes.completions.suggestions.clear();
+        if let Some((is_summary, _)) = self.repo.changes.completions.open.take() {
+            self.repo.changes.completions.suggestions.clear();
             self.message_field(is_summary).update(cx, |f, _| f.set_completing(false));
             cx.notify();
         }
@@ -182,7 +182,7 @@ impl MainWindow {
     /// Closes the list once the caret leaves its word or the field loses
     /// focus.
     pub(crate) fn follow_completions(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some((is_summary, start)) = self.changes.completions.open else { return };
+        let Some((is_summary, start)) = self.repo.changes.completions.open else { return };
         let is_focused = self.message_field(is_summary).read(cx).focus_handle(cx).is_focused(window);
         if !is_focused || self.message_token(is_summary, cx).is_none_or(|t| t.range.start != start) {
             self.close_completions(cx);
@@ -192,39 +192,39 @@ impl MainWindow {
     }
 
     pub(crate) fn completions_key(&mut self, key: ListKey, cx: &mut Context<Self>) {
-        let c = &mut self.changes.completions;
+        let c = &mut self.repo.changes.completions;
         match key {
             ListKey::Down => c.highlighted = (c.highlighted + 1).min(c.suggestions.len().saturating_sub(1)),
             ListKey::Up => c.highlighted = c.highlighted.saturating_sub(1),
             ListKey::Close => self.close_completions(cx),
-            ListKey::Accept | ListKey::Tab => self.accept_completion(self.changes.completions.highlighted, cx),
+            ListKey::Accept | ListKey::Tab => self.accept_completion(self.repo.changes.completions.highlighted, cx),
         }
         cx.notify();
     }
 
     fn accept_completion(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some((is_summary, _)) = self.changes.completions.open else { return };
-        let Some((title, _)) = self.changes.completions.suggestions.get(ix).cloned() else { return };
+        let Some((is_summary, _)) = self.repo.changes.completions.open else { return };
+        let Some((title, _)) = self.repo.changes.completions.suggestions.get(ix).cloned() else { return };
         if let Some(token) = self.message_token(is_summary, cx) {
             self.message_field(is_summary).update(cx, |f, cx| f.replace(token.range, &title, cx));
             // Its change arrives after this returns.
-            self.changes.completions.is_inserting = true;
+            self.repo.changes.completions.is_inserting = true;
             let this = cx.entity();
-            cx.defer(move |cx| this.update(cx, |this, _| this.changes.completions.is_inserting = false));
+            cx.defer(move |cx| this.update(cx, |this, _| this.repo.changes.completions.is_inserting = false));
         }
         self.close_completions(cx);
     }
 
     /// The list, under its word.
     pub(crate) fn completions_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let c = &self.changes.completions;
+        let c = &self.repo.changes.completions;
         let (is_summary, start) = c.open?;
         let origin = self.message_field(is_summary).read(cx).origin_below(start)?;
         let card = self.suggestions_card(
             "message-completions",
             &c.suggestions,
             c.highlighted,
-            |this, ix| std::mem::replace(&mut this.changes.completions.highlighted, ix) != ix,
+            |this, ix| std::mem::replace(&mut this.repo.changes.completions.highlighted, ix) != ix,
             |this, ix, cx| this.accept_completion(ix, cx),
             cx,
         );

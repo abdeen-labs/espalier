@@ -28,7 +28,7 @@ const FORCE_PUSH_WARNING: &str = "Force pushing rewrites the branch's history on
 #[derive(Default)]
 pub struct Syncing {
     /// The running fetch, pull or push, to stop it.
-    stop: Option<Stop>,
+    pub(crate) stop: Option<Stop>,
     /// Why the last background fetch of a repository failed.
     failure: Option<(PathBuf, String)>,
     /// Where its details were asked for, while they show.
@@ -36,7 +36,7 @@ pub struct Syncing {
 }
 
 /// "main to origin, mirror, and backup".
-fn listed(names: &[String]) -> String {
+pub(crate) fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -50,13 +50,13 @@ impl MainWindow {
 
     /// "Pull origin", or with Rebase where the repository's set to.
     pub(crate) fn pull_title(&self, remote: &str) -> String {
-        let rebases = self.snapshot.as_ref().is_ok_and(|s| s.pull_rebases);
+        let rebases = self.repo.snapshot.as_ref().is_ok_and(|s| s.pull_rebases);
         if rebases { format!("Pull {remote} with Rebase") } else { format!("Pull {remote}") }
     }
 
     /// The other remotes a push can go to too, and whether it does.
     pub(crate) fn push_destinations(&self) -> Vec<(String, bool)> {
-        let Ok(s) = &self.snapshot else { return Vec::new() };
+        let Ok(s) = &self.repo.snapshot else { return Vec::new() };
         let upstream = s.status.current_upstream_branch.as_deref().map(|u| split_upstream(u, &s.remotes).0);
         let current = upstream.or_else(|| s.remotes.first().cloned());
         s.push_remotes.iter().filter(|(name, _)| Some(name) != current.as_ref()).cloned().collect()
@@ -75,7 +75,7 @@ impl MainWindow {
 
     /// What the sync button does now.
     pub(crate) fn sync_action(&self) -> Option<SyncAction> {
-        let snapshot = self.snapshot.as_ref().ok()?;
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
         let action = SyncAction::for_status(&snapshot.status, &snapshot.remotes);
         // Diverged only because the app rewrote what was pushed.
         if let SyncAction::Pull { remote, ahead: ahead @ 1.., behind } = &action {
@@ -97,7 +97,7 @@ impl MainWindow {
 
     /// The tags made here that aren't on the remote yet.
     pub(crate) fn tags_to_push(&self) -> &[String] {
-        self.store.record(&self.path).map_or(&[], |r| &r.tags_to_push)
+        self.store.record(&self.repo.path).map_or(&[], |r| &r.tags_to_push)
     }
 
     pub(crate) fn is_waiting_to_be_pushed(&self, tag: &str) -> bool {
@@ -106,7 +106,7 @@ impl MainWindow {
 
     /// The commit's arrow says what: itself, or its tags.
     pub(crate) fn unpushed_tooltip(&self, sha_is_local: bool, tags: &[String]) -> Option<String> {
-        if self.snapshot.as_ref().is_ok_and(|s| s.remotes.is_empty()) {
+        if self.repo.snapshot.as_ref().is_ok_and(|s| s.remotes.is_empty()) {
             return None;
         }
         if sha_is_local {
@@ -123,7 +123,7 @@ impl MainWindow {
         if self.is_waiting_to_be_pushed(&name) {
             return;
         }
-        if let Some(record) = self.store.record_mut(&self.path.clone()) {
+        if let Some(record) = self.store.record_mut(&self.repo.path.clone()) {
             record.tags_to_push.push(name);
             self.store.save();
         }
@@ -142,9 +142,9 @@ impl MainWindow {
 
     /// Forgets waiting tags the repository no longer has.
     pub(crate) fn reconcile_tags(&mut self) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let gone: Vec<String> = self.tags_to_push().iter().filter(|t| !s.tags.iter().any(|(name, _)| name == *t)).cloned().collect();
-        self.unqueue_tags(&self.path.clone(), &gone);
+        self.unqueue_tags(&self.repo.path.clone(), &gone);
     }
 
     // MARK: Running it
@@ -158,11 +158,12 @@ impl MainWindow {
         job: impl FnOnce(&GitRuntime, &std::path::Path, &ExecOptions) -> Result<T, GitError> + Send + 'static,
         done: impl FnOnce(&mut Self, Result<T, GitError>) + 'static,
     ) {
-        if self.busy.is_some() || self.runtime.is_none() {
+        if self.repo.busy.is_some() || self.runtime.is_none() {
             return;
         }
         let stop = Stop::default();
-        self.syncing.stop = Some(stop.clone());
+        self.repo.syncing.stop = Some(stop.clone());
+        let watched = self.repo.path.clone();
         cx.spawn({
             let stop = stop.clone();
             async move |this, cx| loop {
@@ -171,15 +172,15 @@ impl MainWindow {
                     let stop = stop.clone();
                     cx.background_executor().spawn(async move { stop.is_hanging() }).await
                 };
-                let goes_on = this.update(cx, |this, cx| {
-                    let is_running = this.busy.is_some() && this.syncing.stop.is_some();
-                    if is_running && this.offers_stop != hanging {
-                        this.offers_stop = hanging;
+                let goes_on = this.update(cx, |this, cx| this.in_repository(&watched, cx, |this, cx| {
+                    let is_running = this.repo.busy.is_some() && this.repo.syncing.stop.is_some();
+                    if is_running && this.repo.offers_stop != hanging {
+                        this.repo.offers_stop = hanging;
                         cx.notify();
                     }
                     is_running
-                });
-                if !goes_on.unwrap_or(false) {
+                }));
+                if !goes_on.ok().flatten().unwrap_or(false) {
                     return;
                 }
             }
@@ -190,39 +191,47 @@ impl MainWindow {
             cx,
             move |rt, path, opts| job(rt, path, &ExecOptions { stop: Some(stop), ..opts.clone() }),
             move |this, result| {
-                this.syncing.stop = None;
-                this.offers_stop = false;
+                this.repo.syncing.stop = None;
+                this.repo.offers_stop = false;
                 let was_stopped = matches!(result, Err(GitError::Stopped));
                 done(this, result);
                 if was_stopped {
-                    this.notice.take_if(|n| n.is_error());
+                    this.repo.notice.take_if(|n| n.is_error());
                 }
             },
         );
     }
 
     pub(crate) fn stop_sync(&mut self, cx: &mut Context<Self>) {
-        if let Some(stop) = &self.syncing.stop {
+        if let Some(stop) = &self.repo.syncing.stop {
             stop.stop();
-            self.offers_stop = false;
+            self.repo.offers_stop = false;
             cx.notify();
+        }
+    }
+
+    /// Stops the fetch or push of every repository, as the app quits.
+    pub(crate) fn stop_every_sync(&mut self, cx: &mut Context<Self>) {
+        self.stop_sync(cx);
+        for stop in self.parked_stops() {
+            stop.stop();
         }
     }
 
     /// Fetches the current branch's remote, or the default one.
     pub(crate) fn fetch_now(&mut self, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, false);
         let Some(remote) = remotes.first().cloned() else { return };
         self.run_sync_job(format!("Fetching {remote}"), cx, move |rt, path, opts| espalier_git::fetch_and_fast_forward(rt, path, &remotes, opts), |this, result| match result {
-            Ok(()) => this.syncing.failure = None,
+            Ok(()) => this.repo.syncing.failure = None,
             Err(error) => this.fail(&error, Some(Rc::new(Self::fetch_now))),
         });
     }
 
     /// The push of the current branch to its upstream, or to publish it.
     pub(crate) fn push_request(&self) -> Option<PushRequest> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let branch = s.status.current_branch.clone()?;
         let upstream = s.status.current_upstream_branch.as_deref().filter(|_| s.status.ahead_behind.is_some());
         let (remote, remote_branch) = match upstream.map(|u| split_upstream(u, &s.remotes)) {
@@ -239,7 +248,7 @@ impl MainWindow {
             Some(_) => format!("Pushing to {}", request.remote),
             None => format!("Publishing {}", request.branch),
         };
-        let (path, sent) = (self.path.clone(), request.clone());
+        let (path, sent) = (self.repo.path.clone(), request.clone());
         self.run_sync_job(label, cx, move |rt, path, opts| push_all(rt, path, &request, opts), move |this, result| {
             let result = result.map(|pushed| {
                 this.unqueue_tags(&path, &sent.tags);
@@ -254,18 +263,18 @@ impl MainWindow {
         let taken: Vec<String> = pushed.others.iter().filter(|(_, failure)| failure.is_none()).map(|(name, _)| name.clone()).collect();
         if !taken.is_empty() {
             let names: Vec<String> = [remote.to_string()].into_iter().chain(taken).collect();
-            self.notice = Some(Notice::done(format!("Pushed {branch} to {}", listed(&names))));
+            self.repo.notice = Some(Notice::done(format!("Pushed {branch} to {}", listed(&names))));
         }
         let failures = pushed.others.into_iter().filter_map(|(name, failure)| Some(format!("Couldn't push to {name}. {}", describe_error(&failure?))));
         let failed_fetch = pushed.fetch_failure.filter(|e| !matches!(e, GitError::Stopped)).map(|e| describe_error(&e));
         let problems: Vec<String> = failures.chain(failed_fetch).collect();
         if !problems.is_empty() {
-            self.notice = Some(Notice::error(problems.join("\n\n")));
+            self.repo.notice = Some(Notice::error(problems.join("\n\n")));
         }
     }
 
     fn push_failed(&mut self, error: GitError, retry: crate::failures::Retry) {
-        self.github.creates_after_push = false;
+        self.repo.creates_pull_request = false;
         if !self.offer_bypass(&error) && !self.offer_fork(&error) {
             self.fail(&error, Some(retry));
         }
@@ -274,7 +283,7 @@ impl MainWindow {
     /// Pushes the current branch after a commit, publishing one that isn't
     /// on a remote yet.
     pub(crate) fn push_commits(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot.as_ref().map_or(true, |s| s.status.current_branch.is_none()) {
+        if self.repo.snapshot.as_ref().map_or(true, |s| s.status.current_branch.is_none()) {
             return;
         }
         match self.push_request() {
@@ -283,7 +292,7 @@ impl MainWindow {
                     this.push_failed(error, Rc::new(Self::push_commits));
                 }
             }),
-            None => self.notice = Some(Notice::error("The commit wasn't pushed: this repository has no remote.".into())),
+            None => self.repo.notice = Some(Notice::error("The commit wasn't pushed: this repository has no remote.".into())),
         }
     }
 
@@ -298,7 +307,7 @@ impl MainWindow {
                 let Some(request) = self.push_request() else { return };
                 self.run_sync_job(format!("Pulling {}", request.remote), cx, move |rt, path, opts| pull(rt, path, &request.remote, opts), |this, result| {
                     if let Err(error) = result {
-                        this.github.creates_after_push = false;
+                        this.repo.creates_pull_request = false;
                         this.fail(&error, Some(Rc::new(Self::run_sync)));
                     }
                 });
@@ -308,7 +317,7 @@ impl MainWindow {
     }
 
     pub(crate) fn request_force_push(&mut self, cx: &mut Context<Self>) {
-        let Some(upstream) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_upstream_branch.clone()) else { return };
+        let Some(upstream) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_upstream_branch.clone()) else { return };
         self.ask(Question {
             title: "Force Push?".into(),
             message: format!("Force pushing rewrites the history of {upstream}. Anyone working on this branch will need to reset their local branch to match it."),
@@ -321,7 +330,7 @@ impl MainWindow {
         let Some(request) = self.push_request().filter(|r| r.remote_branch.is_some()) else { return };
         // The commit History shows as the upstream's, not one fetched since.
         let lease = self.upstream_tip(&request.branch);
-        let (branch, path) = (request.branch.clone(), self.path.clone());
+        let (branch, path) = (request.branch.clone(), self.repo.path.clone());
         self.push_with(PushRequest { force: true, lease, ..request }, cx, move |this, result| match result {
             Ok(()) => {
                 if let Some(record) = this.store.record_mut(&path) {
@@ -346,19 +355,19 @@ impl MainWindow {
     /// The button's tooltip and its menu's heading; while something runs,
     /// what it is and git's step.
     pub(crate) fn sync_detail(&self) -> String {
-        if let Some(label) = &self.busy {
-            let step = self.syncing.stop.as_ref().and_then(|s| s.says());
+        if let Some(label) = &self.repo.busy {
+            let step = self.repo.syncing.stop.as_ref().and_then(|s| s.says());
             return format!("{label}\n{}", step.as_deref().unwrap_or("Hang on…"));
         }
         match self.sync_action() {
             Some(SyncAction::NoRemote) => "Publish this repository to GitHub".into(),
             Some(SyncAction::DetachedHead) => {
-                let rebases = self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. })));
+                let rebases = self.repo.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. })));
                 if rebases { "Rebase in progress".into() } else { "Can't publish a detached HEAD".into() }
             }
             Some(SyncAction::PublishBranch { .. }) if self.github.link.is_some() => "Publish this branch to GitHub".into(),
             Some(SyncAction::PublishBranch { .. }) => "Publish this branch to the remote".into(),
-            Some(_) => match self.snapshot.as_ref().ok().and_then(|s| crate::views::last_fetched(&s.git_dir)) {
+            Some(_) => match self.repo.snapshot.as_ref().ok().and_then(|s| crate::views::last_fetched(&s.git_dir)) {
                 Some(seconds) => format!("Last fetched {}", crate::formatting::relative_time(seconds)),
                 None => "Never fetched".into(),
             },
@@ -418,24 +427,24 @@ impl MainWindow {
 
     /// Why this repository's last background fetch failed.
     pub(crate) fn fetch_failure(&self) -> Option<&str> {
-        self.syncing.failure.as_ref().filter(|(path, _)| same_path(path, &self.path)).map(|(_, why)| why.as_str())
+        self.repo.syncing.failure.as_ref().filter(|(path, _)| same_path(path, &self.repo.path)).map(|(_, why)| why.as_str())
     }
 
     pub(crate) fn background_fetch_ended(&mut self, path: PathBuf, result: Result<(), GitError>) {
-        self.syncing.failure = result.err().map(|error| (path, describe_error(&error)));
+        self.repo.syncing.failure = result.err().map(|error| (path, describe_error(&error)));
     }
 
     pub(crate) fn show_fetch_failure(&mut self, window: &Window) {
         // Under the button, at the toolbar's end.
-        self.syncing.failure_at = Some(gpui::point(window.viewport_size().width - px(120.), px(metrics::toolbar::HEIGHT)));
+        self.repo.syncing.failure_at = Some(gpui::point(window.viewport_size().width - px(120.), px(metrics::toolbar::HEIGHT)));
     }
 
     pub(crate) fn close_fetch_failure(&mut self) -> bool {
-        self.syncing.failure_at.take().is_some()
+        self.repo.syncing.failure_at.take().is_some()
     }
 
     pub(crate) fn fetch_failure_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (at, why) = (self.syncing.failure_at?, self.fetch_failure()?.to_string());
+        let (at, why) = (self.repo.syncing.failure_at?, self.fetch_failure()?.to_string());
         let t = self.theme;
         let d = &t.definition;
         let left = (at.x - px(POPOVER_WIDTH)).min(window.viewport_size().width - px(POPOVER_WIDTH + 12.)).max(px(12.));

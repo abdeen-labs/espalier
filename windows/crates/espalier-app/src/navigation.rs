@@ -89,7 +89,7 @@ fn is_commit_id(text: &str) -> bool {
 
 impl MainWindow {
     fn commit_at_row(&self, row: usize) -> Option<&Commit> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let first = usize::from(self.listed_comparison().is_none());
         self.listed_commits(s).get(row.checked_sub(first)?)
     }
@@ -97,7 +97,7 @@ impl MainWindow {
     /// The history's row at a point of the window, the line there, and a
     /// stub whose end is there.
     fn graph_hit(&self, at: Point<Pixels>) -> Option<(usize, Option<usize>, Option<GraphEdge>)> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let layout = self.listed_comparison().map_or(&s.graph, |c| &c.graph);
         let height = crate::views::history_row_height(&self.theme);
         let geometry = crate::graph_view::Geometry::new(&self.theme, layout.lane_count, height);
@@ -174,7 +174,7 @@ impl MainWindow {
             Some(row) => self.commit_at_row(row).map(|c| c.sha.clone()),
             // Not loaded yet: going there loads it. A parent that isn't in
             // the history has nowhere to go.
-            None if self.snapshot.as_ref().is_ok_and(|s| s.is_complete) => None,
+            None if self.repo.snapshot.as_ref().is_ok_and(|s| s.is_complete) => None,
             None => self.commit_at_row(row).and_then(|c| c.parent_shas.get(edge.parent_index)).cloned(),
         };
         if let Some(sha) = target {
@@ -193,14 +193,14 @@ impl MainWindow {
         };
         let named = |row: usize| self.commit_at_row(row).map(|c| format!(": {} {}", c.sha.get(..7).unwrap_or(&c.sha), describe(c))).unwrap_or_default();
         let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", crate::formatting::count(n)) };
-        let is_complete = self.snapshot.as_ref().is_ok_and(|s| s.is_complete);
+        let is_complete = self.repo.snapshot.as_ref().is_ok_and(|s| s.is_complete);
         let text = |edge: Option<GraphEdge>| -> String {
             const NOT_SHOWN: &str = "This commit's parent isn't in the history shown.";
             let Some(edge) = edge else {
                 let Some(commit) = self.commit_at_row(row) else {
                     return if graph.working_copy_is_dirty { "Uncommitted Changes" } else { "No Uncommitted Changes" }.into();
                 };
-                let refs = self.snapshot.as_ref().ok().and_then(|s| s.refs.get(&commit.sha)).into_iter().flatten();
+                let refs = self.repo.snapshot.as_ref().ok().and_then(|s| s.refs.get(&commit.sha)).into_iter().flatten();
                 let names: Vec<String> = refs.map(|r| r.name.clone()).chain(commit.tags.iter().cloned()).collect();
                 return if names.is_empty() { describe(commit) } else { format!("{}\n{}", describe(commit), names.join(", ")) };
             };
@@ -235,7 +235,7 @@ impl MainWindow {
 
     /// The line of development a listed commit is on.
     pub(crate) fn listed_track(&self, ix: usize) -> Option<usize> {
-        let layout = self.listed_comparison().map_or(&self.snapshot.as_ref().ok()?.graph, |c| &c.graph);
+        let layout = self.listed_comparison().map_or(&self.repo.snapshot.as_ref().ok()?.graph, |c| &c.graph);
         layout.rows.get(layout.row_for_commit(ix)).map(|r| r.track).filter(|_| !self.is_simple())
     }
 
@@ -250,36 +250,36 @@ impl MainWindow {
 
     /// The selected commit's parent, when older commits may hold it.
     pub(crate) fn unloaded_parent(&self, index: usize) -> Option<String> {
-        let s = self.snapshot.as_ref().ok()?;
-        let commit = self.listed_commits(s).get(self.selected_commit?)?;
+        let s = self.repo.snapshot.as_ref().ok()?;
+        let commit = self.listed_commits(s).get(self.repo.selected_commit?)?;
         commit.parent_shas.get(index).filter(|_| !s.is_complete && self.listed_comparison().is_none()).cloned()
     }
 
     /// Whether the place shown lists commits, as Go's commands need.
     pub(crate) fn shows_commits(&self) -> bool {
-        self.snapshot.is_ok() && matches!(self.place, Place::History | Place::Branch(_) | Place::Tag(_))
+        self.repo.snapshot.is_ok() && matches!(self.repo.place, Place::History | Place::Branch(_) | Place::Tag(_))
     }
 
     pub(crate) fn can_step_trail(&self, forward: bool) -> bool {
-        self.shows_commits() && self.trails.get(&self.path).is_some_and(|t| !if forward { &t.forward } else { &t.back }.is_empty())
+        self.shows_commits() && self.trails.get(&self.repo.path).is_some_and(|t| !if forward { &t.forward } else { &t.back }.is_empty())
     }
 
     pub(crate) fn step_trail(&mut self, forward: bool) {
         let current = self.selected_sha();
-        let Some(target) = self.trails.get_mut(&self.path).and_then(|t| t.step(forward, current)) else { return };
+        let Some(target) = self.trails.get_mut(&self.repo.path).and_then(|t| t.step(forward, current)) else { return };
         let name = target.get(..7).unwrap_or(&target).to_string();
         self.reveal(&target, &name);
     }
 
     pub(crate) fn record_jump(&mut self, origin: Option<String>) {
         if let Some(origin) = origin {
-            self.trails.entry(self.path.clone()).or_default().record(origin);
+            self.trails.entry(self.repo.path.clone()).or_default().record(origin);
         }
     }
 
     /// Goes from the selected commit to another listed one.
     pub(crate) fn go_to_commit(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some((sha, name)) = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| (c.sha.clone(), c.summary.clone())) else { return };
+        let Some((sha, name)) = self.repo.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| (c.sha.clone(), c.summary.clone())) else { return };
         self.record_jump(self.selected_sha());
         self.reveal(&sha, &name);
         cx.notify();
@@ -289,7 +289,7 @@ impl MainWindow {
         if let Some(field) = self.name_field("Commit SHA", window, cx) {
             let family = self.theme.definition.fonts.code_family;
             field.update(cx, |field, _| field.set_family(family));
-            self.sheet = Some(Sheet::GoToCommit(GoToCommitSheet { field, problem: None }));
+            self.repo.sheet = Some(Sheet::GoToCommit(GoToCommitSheet { field, problem: None }));
             cx.notify();
         }
     }
@@ -309,13 +309,13 @@ impl MainWindow {
                 Some((false, "That commit isn't on the branches the history shows. Choose All Branches to see more.".into()))
             }
         };
-        self.sheet = Some(Sheet::GoToCommit(sheet));
+        self.repo.sheet = Some(Sheet::GoToCommit(sheet));
         cx.notify();
     }
 
     fn find_commit(&self, typed: &str) -> Option<String> {
         let args = ["rev-parse", "--verify", "--quiet", &format!("{typed}^{{commit}}")];
-        let output = self.runtime.as_ref()?.git(&args, &self.path, "findCommit", &ExecOptions::default()).ok()?;
+        let output = self.runtime.as_ref()?.git(&args, &self.repo.path, "findCommit", &ExecOptions::default()).ok()?;
         let sha = output.stdout_text().trim().to_string();
         // A branch or tag named like a SHA isn't one.
         sha.starts_with(&typed.to_lowercase()).then_some(sha)

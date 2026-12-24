@@ -79,7 +79,7 @@ fn publish(runtime: &GitRuntime, path: &std::path::Path, account: &Account, tran
 
 impl MainWindow {
     pub(crate) fn can_publish_repository(&self) -> bool {
-        self.busy.is_none() && self.snapshot.as_ref().is_ok_and(|s| s.remotes.is_empty())
+        self.repo.busy.is_none() && self.repo.snapshot.as_ref().is_ok_and(|s| s.remotes.is_empty())
     }
 
     pub(crate) fn open_publish_sheet(&mut self, cx: &mut Context<Self>) {
@@ -88,11 +88,11 @@ impl MainWindow {
         }
         self.popover = None;
         let Some(runtime) = &self.runtime else { return };
-        let description = espalier_git::repository_description(runtime, &self.path, &ExecOptions::default());
-        let name = self.plain_field("Name", &crate::home::repository_name(&self.path), cx);
+        let description = espalier_git::repository_description(runtime, &self.repo.path, &ExecOptions::default());
+        let name = self.plain_field("Name", &crate::home::repository_name(&self.repo.path), cx);
         self.pending_focus = Some(name.focus_handle(cx));
-        self.sheet = Some(Sheet::Publish(Box::new(PublishSheet {
-            path: self.path.clone(),
+        self.repo.sheet = Some(Sheet::Publish(Box::new(PublishSheet {
+            path: self.repo.path.clone(),
             name,
             description: self.plain_field("Description", &description, cx),
             is_private: true,
@@ -110,10 +110,10 @@ impl MainWindow {
     /// none is picked.
     pub(crate) fn settle_publish_account(&mut self, cx: &mut Context<Self>) {
         let accounts = self.github.accounts.accounts();
-        let assigned = self.store.record(&self.path).and_then(|r| r.account.clone());
+        let assigned = self.store.record(&self.repo.path).and_then(|r| r.account.clone());
         let assigned = accounts.iter().map(Account::key).find(|k| Some(k) == assigned.as_ref());
         let only = (accounts.len() == 1).then(|| accounts[0].key());
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::Publish(sheet)) if sheet.account.is_none() => sheet.account = assigned.or(only),
             _ => return,
         }
@@ -121,7 +121,7 @@ impl MainWindow {
     }
 
     fn publish_account(&self) -> Option<Account> {
-        let Some(Sheet::Publish(sheet)) = &self.sheet else { return None };
+        let Some(Sheet::Publish(sheet)) = &self.repo.sheet else { return None };
         self.github.accounts.accounts().iter().find(|a| Some(a.key()) == sheet.account).cloned()
     }
 
@@ -133,7 +133,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let organizations = task.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(Sheet::Publish(sheet)) = &mut this.sheet {
+                if let Some(Sheet::Publish(sheet)) = &mut this.repo.sheet {
                     if sheet.account.as_ref() == Some(&key) {
                         sheet.organizations = organizations;
                         cx.notify();
@@ -145,7 +145,7 @@ impl MainWindow {
     }
 
     pub(crate) fn choose_in_publish(&mut self, choice: RepositoryChoice, cx: &mut Context<Self>) {
-        let Some(Sheet::Publish(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::Publish(sheet)) = &mut self.repo.sheet else { return };
         if sheet.is_publishing {
             return;
         }
@@ -163,12 +163,12 @@ impl MainWindow {
     }
 
     pub(crate) fn publish_repository_now(&mut self, mut sheet: Box<PublishSheet>, cx: &mut Context<Self>) {
-        self.sheet = Some(Sheet::Publish(sheet));
+        self.repo.sheet = Some(Sheet::Publish(sheet));
         let account = self.publish_account();
-        let Some(Sheet::Publish(taken)) = self.sheet.take() else { return };
+        let Some(Sheet::Publish(taken)) = self.repo.sheet.take() else { return };
         sheet = taken;
-        let (Some(account), Some(runtime), true, Ok(s)) = (account, self.runtime.clone(), self.busy.is_none(), &self.snapshot) else {
-            self.sheet = Some(Sheet::Publish(sheet));
+        let (Some(account), Some(runtime), true, Ok(s)) = (account, self.runtime.clone(), self.repo.busy.is_none(), &self.repo.snapshot) else {
+            self.repo.sheet = Some(Sheet::Publish(sheet));
             return;
         };
         let new = NewRepository {
@@ -182,27 +182,27 @@ impl MainWindow {
         let branches = branches_to_push(s.status.current_branch.as_deref().filter(|_| s.status.current_tip.is_some()), default);
         let tags = self.tags_to_push().to_vec();
         let (path, transport, key) = (sheet.path.clone(), self.github.transport.clone(), account.key());
-        self.busy = Some(format!("Publishing {}", new.name));
+        self.repo.busy = Some(format!("Publishing {}", new.name));
         sheet.is_publishing = true;
         sheet.problem = None;
-        self.sheet = Some(Sheet::Publish(sheet));
-        let task = cx.background_executor().spawn({
+        self.repo.sheet = Some(Sheet::Publish(sheet));
+        let task = self.locked(path.clone(), cx, {
             let (path, tags) = (path.clone(), tags.clone());
-            async move { publish(&runtime, &path, &account, &*transport, &new, &branches, &tags) }
+            move || publish(&runtime, &path, &account, &*transport, &new, &branches, &tags)
         });
         cx.spawn(async move |this, cx| {
             let published = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.busy = None;
+            let _ = this.update(cx, |this, cx| this.in_repository(&path, cx, |this, cx| {
+                this.repo.busy = None;
                 match published {
                     Published::Refused(message) => {
-                        if let Some(Sheet::Publish(sheet)) = &mut this.sheet {
+                        if let Some(Sheet::Publish(sheet)) = &mut this.repo.sheet {
                             sheet.is_publishing = false;
                             sheet.problem = Some(message);
                         }
                     }
                     Published::Created(problem) => {
-                        this.sheet = None;
+                        this.repo.sheet = None;
                         if let Some(record) = this.store.record_mut(&path) {
                             record.account = Some(key);
                             this.store.save();
@@ -210,13 +210,13 @@ impl MainWindow {
                         if problem.is_none() {
                             this.unqueue_tags(&path, &tags);
                         }
-                        this.notice = problem.map(|message| Notice::error(message));
+                        this.repo.notice = problem.map(|message| Notice::error(message));
                         this.github.accounts_changed();
                     }
                 }
-                this.reload();
+                this.reload(cx);
                 cx.notify();
-            });
+            }));
         })
         .detach();
         cx.notify();
@@ -224,7 +224,7 @@ impl MainWindow {
 
     /// Signs in over the sheet, which comes back after.
     fn sign_in_from_sheet(&mut self, enterprise: bool, cx: &mut Context<Self>) {
-        self.sheet_behind = self.sheet.take();
+        self.repo.sheet_behind = self.repo.sheet.take();
         self.open_sign_in(enterprise, None, cx);
     }
 
@@ -279,7 +279,7 @@ impl MainWindow {
             .gap(px(8.))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(Sheet::Publish(sheet)) = &mut this.sheet {
+                if let Some(Sheet::Publish(sheet)) = &mut this.repo.sheet {
                     sheet.is_private = !sheet.is_private;
                 }
                 cx.notify();

@@ -69,38 +69,38 @@ impl MainWindow {
     /// when it stopped on conflicts.
     pub(crate) fn note_undoable(&mut self, done: Option<Undoable>, message: &str) {
         let Some(done) = done else { return };
-        let path = self.path.clone();
-        self.undo.stopped = (done.result == OperationResult::Conflicts).then(|| Stopped { path: path.clone(), operation: done.operation, done: message.to_string() });
-        self.undo.candidate = done.undo.map(|undo| (path, undo, message.to_string()));
-        self.undo.is_offered = false;
+        let path = self.repo.path.clone();
+        self.repo.undo.stopped = (done.result == OperationResult::Conflicts).then(|| Stopped { path: path.clone(), operation: done.operation, done: message.to_string() });
+        self.repo.undo.candidate = done.undo.map(|undo| (path, undo, message.to_string()));
+        self.repo.undo.is_offered = false;
     }
 
     /// The operation this repository is stopped in, if the app began it.
     pub(crate) fn stopped_operation(&self) -> Option<Stopped> {
-        self.undo.stopped.clone().filter(|s| s.path == self.path)
+        self.repo.undo.stopped.clone().filter(|s| s.path == self.repo.path)
     }
 
     /// Decides on every read of the repository whether the undo is safe.
     /// Once its branch moves on, it's never offered again.
     pub(crate) fn reconcile_undo(&mut self) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         if s.in_progress.is_none() {
-            self.undo.stopped.take_if(|s| s.path == self.path);
+            self.repo.undo.stopped.take_if(|s| s.path == self.repo.path);
         }
-        let offer = self.undo.candidate.as_ref().map(|(path, undo, _)| if *path == self.path { undo.offer(&s.status) } else { UndoOffer::Expired });
-        self.undo.is_offered = offer == Some(UndoOffer::Offered) && s.in_progress.is_none();
+        let offer = self.repo.undo.candidate.as_ref().map(|(path, undo, _)| if *path == self.repo.path { undo.offer(&s.status) } else { UndoOffer::Expired });
+        self.repo.undo.is_offered = offer == Some(UndoOffer::Offered) && s.in_progress.is_none();
         if offer == Some(UndoOffer::Expired) {
-            self.undo.candidate = None;
+            self.repo.undo.candidate = None;
         }
     }
 
     pub(crate) fn offered_undo(&self) -> Option<&OperationUndo> {
-        self.undo.candidate.as_ref().filter(|_| self.undo.is_offered && self.busy.is_none()).map(|(_, undo, _)| undo)
+        self.repo.undo.candidate.as_ref().filter(|_| self.repo.undo.is_offered && self.repo.busy.is_none()).map(|(_, undo, _)| undo)
     }
 
     pub(crate) fn undo_last_operation(&mut self, cx: &mut Context<Self>) {
         let Some(undo) = self.offered_undo().cloned() else { return };
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let leave_for = Self::branch_after_deleting(s, &undo.operation.branch);
         let message = undo.undone_message();
         if matches!(undo.operation.kind, UndoableKind::Squash | UndoableKind::Reorder) {
@@ -112,8 +112,8 @@ impl MainWindow {
             move |rt, path, opts| undo_operation(rt, path, &undo, leave_for.as_ref(), opts),
             move |this, result| match result {
                 Ok(()) => {
-                    this.undo.candidate = None;
-                    this.notice = message.map(Notice::done);
+                    this.repo.undo.candidate = None;
+                    this.repo.notice = message.map(Notice::done);
                 }
                 Err(error) => this.fail(&error, None),
             },
@@ -141,7 +141,7 @@ impl MainWindow {
     fn close_toast(&mut self, cx: &mut Context<Self>) {
         self.toast.timer += 1;
         self.toast.message = None;
-        self.notice.take_if(|n| n.tone != Tone::Error);
+        self.repo.notice.take_if(|n| n.tone != Tone::Error);
         cx.notify();
     }
 
@@ -150,11 +150,11 @@ impl MainWindow {
     /// Frost a capsule. The time it stays starts over once the pointer
     /// leaves it.
     pub(crate) fn toast_layer(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(notice) = self.notice.clone().filter(|n| n.tone != Tone::Error) else {
+        let Some(notice) = self.repo.notice.clone().filter(|n| n.tone != Tone::Error) else {
             self.toast.message = None;
             return None;
         };
-        let has_undo = self.offered_undo().is_some() && self.undo.candidate.as_ref().is_some_and(|(_, _, m)| *m == notice.message);
+        let has_undo = self.offered_undo().is_some() && self.repo.undo.candidate.as_ref().is_some_and(|(_, _, m)| *m == notice.message);
         if self.toast.message.as_deref() != Some(notice.message.as_str()) {
             self.toast.message = Some(notice.message.clone());
             self.time_toast(has_undo, cx);
@@ -241,9 +241,9 @@ impl MainWindow {
     /// The Cherry-pick sheet, for commits of History.
     pub(crate) fn open_cherry_pick(&mut self, shas: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(runtime) = self.runtime.clone().filter(|_| !shas.is_empty()) else { return };
-        let is_on_current = shas.iter().all(|sha| espalier_git::is_ancestor(&runtime, &self.path, sha, "HEAD", &ExecOptions::default()).unwrap_or(false));
+        let is_on_current = shas.iter().all(|sha| espalier_git::is_ancestor(&runtime, &self.repo.path, sha, "HEAD", &ExecOptions::default()).unwrap_or(false));
         let pick = self.cherry_pick_branches(window, cx);
-        self.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current });
+        self.repo.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current });
         cx.notify();
     }
 
@@ -255,7 +255,7 @@ impl MainWindow {
     pub(crate) fn cherry_pick_button(&self, shas: &[String], target: Option<&str>, creates: bool) -> String {
         let n = shas.len();
         let commits = format!("Cherry-pick {} {}", count(n), if n == 1 { "Commit" } else { "Commits" });
-        match self.snapshot.as_ref().ok().zip(target).and_then(|(s, r)| s.branch_at(r)) {
+        match self.repo.snapshot.as_ref().ok().zip(target).and_then(|(s, r)| s.branch_at(r)) {
             _ if creates => "Cherry-pick to New Branch".into(),
             Some((name, _)) => format!("{commits} to {name}…"),
             None => commits,
@@ -264,20 +264,20 @@ impl MainWindow {
 
     /// Commits aren't copied onto the branch they're from.
     pub(crate) fn can_cherry_pick(&self, target: Option<&str>, is_on_current: bool) -> bool {
-        let current = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.as_ref()).map(|b| format!("refs/heads/{b}"));
+        let current = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.as_ref()).map(|b| format!("refs/heads/{b}"));
         target.is_some_and(|t| !(is_on_current && current.as_deref() == Some(t)))
     }
 
     /// Copies the commits onto the branch `reference` names in full.
     pub(crate) fn cherry_pick_to(&mut self, shas: Vec<String>, reference: &str, cx: &mut Context<Self>) {
-        if let Some(target) = self.snapshot.as_ref().ok().and_then(|s| s.checkout_target(reference)) {
+        if let Some(target) = self.repo.snapshot.as_ref().ok().and_then(|s| s.checkout_target(reference)) {
             self.request_cherry_pick(shas, CherryPickTarget::Branch(target), false, cx);
         }
     }
 
     pub(crate) fn request_cherry_pick(&mut self, shas: Vec<String>, target: CherryPickTarget, stashes: bool, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
-        if self.busy.is_some() || shas.is_empty() {
+        let Ok(s) = &self.repo.snapshot else { return };
+        if self.repo.busy.is_some() || shas.is_empty() {
             return;
         }
         let files: Vec<String> = s.status.files.iter().map(|f| f.path.clone()).collect();
@@ -312,7 +312,7 @@ impl MainWindow {
     pub(crate) fn finish_undoable(&mut self, result: Result<Undoable, GitError>, message: String) {
         match result {
             Ok(done) => {
-                self.select_next = done.undo.as_ref().map(|u| u.result_tip.clone());
+                self.repo.select_next = done.undo.as_ref().map(|u| u.result_tip.clone());
                 let result = done.result;
                 self.note_undoable(Some(done), &message);
                 self.finish_without_cx(Ok(result), message, String::new());
@@ -328,10 +328,10 @@ impl MainWindow {
         if !listed.is_empty() {
             message.push_str(&format!(" These files would be overwritten:\n\n{}", crate::failures::listed_files(listed)));
         }
-        if self.snapshot.as_ref().is_ok_and(|s| s.status.current_branch.is_none()) {
-            self.notice = Some(Notice::error(message));
+        if self.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_branch.is_none()) {
+            self.repo.notice = Some(Notice::error(message));
         } else {
-            self.sheet = Some(Sheet::Confirm {
+            self.repo.sheet = Some(Sheet::Confirm {
                 title: "Error".into(),
                 message: format!("{message}\n\nYou can stash your changes now and restore them afterward."),
                 button: "Stash Changes and Continue".into(),
@@ -343,7 +343,7 @@ impl MainWindow {
     }
 
     fn takes_commit_drops(&self) -> bool {
-        self.busy.is_none() && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
+        self.repo.busy.is_none() && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
     }
 
     /// Lets a branch's row take commits dragged from History.
@@ -376,12 +376,12 @@ impl MainWindow {
     /// Asks before leaving commits that no branch, tag or remote branch
     /// has. Whether it asked.
     pub(crate) fn asks_to_leave(&mut self, leave: Leave, cx: &mut Context<Self>) -> bool {
-        let (Ok(s), Some(runtime)) = (&self.snapshot, &self.runtime) else { return false };
+        let (Ok(s), Some(runtime)) = (&self.repo.snapshot, &self.runtime) else { return false };
         let (None, Some(head)) = (&s.status.current_branch, &s.status.current_tip) else { return false };
         let target = match &leave {
             Leave::Branch(target) | Leave::Commit(target) => target,
         };
-        let n = commits_left_behind(runtime, &self.path, head, target, &ExecOptions::default());
+        let n = commits_left_behind(runtime, &self.repo.path, head, target, &ExecOptions::default());
         if n == 0 {
             return false;
         }
@@ -402,24 +402,24 @@ impl MainWindow {
     /// Lines can't be chosen in a diff that hides whitespace changes, so a
     /// click on its gutter offers to show them.
     pub(crate) fn show_whitespace_hint(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.place == Place::Changes && self.store.diff.hides_whitespace_in_changes && !self.changes.committing {
-            self.whitespace_hint = Some(at);
+        if self.repo.place == Place::Changes && self.store.diff.hides_whitespace_in_changes && !self.repo.changes.committing {
+            self.repo.whitespace_hint = Some(at);
             cx.notify();
         }
     }
 
     pub(crate) fn show_whitespace(&mut self, cx: &mut Context<Self>) {
-        self.whitespace_hint = None;
+        self.repo.whitespace_hint = None;
         self.change_diff_preferences(|p| p.hides_whitespace_in_changes = false, cx);
         cx.notify();
     }
 
     pub(crate) fn whitespace_hint_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.whitespace_hint?;
+        let at = self.repo.whitespace_hint?;
         let t = self.theme;
         let d = &t.definition;
         let close = |this: &mut Self, cx: &mut Context<Self>| {
-            this.whitespace_hint = None;
+            this.repo.whitespace_hint = None;
             cx.notify();
         };
         let card = div()

@@ -54,12 +54,6 @@ pub(crate) struct AllWorkState {
 }
 
 impl AllWorkState {
-    /// All Work ends with the repository's or worktree's turn.
-    pub(crate) fn reset(&mut self) {
-        let marks = self.marks.take();
-        *self = Self { marks, ..Default::default() };
-    }
-
     fn selected_file(&self) -> Option<&AllWorkFile> {
         let path = self.selected.as_ref()?;
         self.files.iter().find(|f| f.file.path == *path)
@@ -92,30 +86,30 @@ impl MainWindow {
     // MARK: Scope
 
     pub(crate) fn can_show_all_work(&self) -> bool {
-        let Ok(s) = &self.snapshot else { return false };
-        let has_commits = self.all_work.comparison.as_ref().is_some_and(|c| c.commit_count > 0);
+        let Ok(s) = &self.repo.snapshot else { return false };
+        let has_commits = self.repo.all_work.comparison.as_ref().is_some_and(|c| c.commit_count > 0);
         has_commits && s.in_progress.is_none() && !s.status.files.iter().any(|f| f.status.kind() == AppFileStatusKind::Conflicted)
     }
 
     pub(crate) fn shows_all_work(&self) -> bool {
-        self.all_work.is_chosen && self.can_show_all_work()
+        self.repo.all_work.is_chosen && self.can_show_all_work()
     }
 
     /// Goes to All Work, or back to the uncommitted changes.
     pub(crate) fn choose_all_work(&mut self, is_chosen: bool, cx: &mut Context<Self>) {
-        if self.all_work.is_chosen != is_chosen {
-            self.all_work.is_chosen = is_chosen;
+        if self.repo.all_work.is_chosen != is_chosen {
+            self.repo.all_work.is_chosen = is_chosen;
             if !is_chosen {
-                self.all_work.files.clear();
-                self.all_work.selected = None;
-                self.all_work.diff.clear();
+                self.repo.all_work.files.clear();
+                self.repo.all_work.selected = None;
+                self.repo.all_work.diff.clear();
             }
         }
         cx.notify();
     }
 
     pub(crate) fn toggle_all_work(&mut self, cx: &mut Context<Self>) {
-        if self.place == Place::Changes && self.shows_all_work() {
+        if self.repo.place == Place::Changes && self.shows_all_work() {
             self.choose_all_work(false, cx);
         } else {
             self.show_place(Place::Changes, cx);
@@ -128,7 +122,7 @@ impl MainWindow {
     /// The branch the current one is compared with, and its commit: the
     /// default branch, or on that branch, its upstream.
     fn all_work_base(&self) -> Option<(String, String)> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let current = s.status.current_branch.as_ref()?;
         if s.default_ref.as_deref() == Some(format!("refs/heads/{current}").as_str()) {
             return Some((s.status.current_upstream_branch.clone()?, s.upstream_tips.get(current)?.clone()));
@@ -139,17 +133,17 @@ impl MainWindow {
     /// Reads the comparison again, off the main thread, when a branch moved,
     /// and the files after each refresh while they show.
     pub(crate) fn update_all_work(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.snapshot) else { return };
+        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.repo.snapshot) else { return };
         let key = s.status.current_tip.clone().zip(self.all_work_base()).map(|(head, base)| Key {
-            path: self.path.clone(),
+            path: self.repo.path.clone(),
             head,
             base,
-            files_at: self.all_work.is_chosen.then_some(self.refresh.generation),
+            files_at: self.repo.all_work.is_chosen.then_some(self.repo.refresh.version()),
         });
-        if key == self.all_work.key {
+        if key == self.repo.all_work.key {
             return;
         }
-        self.all_work.key = key.clone();
+        self.repo.all_work.key = key.clone();
         let Some(key) = key else {
             self.take_all_work(None);
             return;
@@ -163,7 +157,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.all_work.key.as_ref() == Some(&key) {
+                if this.repo.all_work.key.as_ref() == Some(&key) {
                     this.take_all_work(result.ok().flatten());
                     cx.notify();
                 }
@@ -175,62 +169,62 @@ impl MainWindow {
 
     fn take_all_work(&mut self, read: Option<AllWork>) {
         let (comparison, files) = read.map_or((None, None), |r| (Some(r.comparison), r.files));
-        let shown = self.all_work.selected_file().cloned();
-        let is_same_base = comparison.as_ref().map(|c| &c.merge_base) == self.all_work.comparison.as_ref().map(|c| &c.merge_base);
-        self.all_work.comparison = comparison;
+        let shown = self.repo.all_work.selected_file().cloned();
+        let is_same_base = comparison.as_ref().map(|c| &c.merge_base) == self.repo.all_work.comparison.as_ref().map(|c| &c.merge_base);
+        self.repo.all_work.comparison = comparison;
         let Some(files) = files else {
-            self.all_work.files.clear();
-            self.all_work.selected = None;
-            self.all_work.diff.clear();
+            self.repo.all_work.files.clear();
+            self.repo.all_work.selected = None;
+            self.repo.all_work.diff.clear();
             return;
         };
-        self.all_work.files = files;
+        self.repo.all_work.files = files;
         self.prune_marks();
         // The selected file stays while it's listed; else the first.
-        if self.all_work.selected_file().is_none() {
-            self.all_work.selected = self.all_work.files.first().map(|f| f.file.path.clone());
+        if self.repo.all_work.selected_file().is_none() {
+            self.repo.all_work.selected = self.repo.all_work.files.first().map(|f| f.file.path.clone());
         }
-        if !is_same_base || shown.as_ref() != self.all_work.selected_file() {
+        if !is_same_base || shown.as_ref() != self.repo.all_work.selected_file() {
             self.load_all_work_diff();
         }
     }
 
     fn select_all_work(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.all_work.selected.as_deref() != Some(path) {
-            self.all_work.selected = Some(path.to_string());
+        if self.repo.all_work.selected.as_deref() != Some(path) {
+            self.repo.all_work.selected = Some(path.to_string());
             self.load_all_work_diff();
         }
         cx.notify();
     }
 
     fn load_all_work_diff(&mut self) {
-        let source = self.all_work.selected_file().zip(self.all_work.comparison.as_ref());
+        let source = self.repo.all_work.selected_file().zip(self.repo.all_work.comparison.as_ref());
         match source.map(|(file, c)| DiffSource::Since { base: c.merge_base.clone(), file: file.file.clone() }) {
             Some(source) => self.load_diff(DiffPlace::AllWork, source),
-            None => self.all_work.diff.clear(),
+            None => self.repo.all_work.diff.clear(),
         }
     }
 
     /// The files the search field leaves.
     fn visible_all_work(&self) -> Vec<&AllWorkFile> {
-        self.all_work.files.iter().filter(|f| self.matches_search(&f.file.path)).collect()
+        self.repo.all_work.files.iter().filter(|f| self.matches_search(&f.file.path)).collect()
     }
 
     // MARK: Viewed marks
 
     fn worktree_key(&self) -> String {
-        crate::work::key_of(&self.path)
+        crate::work::key_of(&self.repo.path)
     }
 
     fn is_viewed(&self, file: &AllWorkFile) -> bool {
-        let marks = self.all_work.marks.as_ref().and_then(|m| m.get(&self.worktree_key()));
+        let marks = self.repo.all_work.marks.as_ref().and_then(|m| m.get(&self.worktree_key()));
         marks.and_then(|m| m.get(&file.file.path)) == Some(&file.content_id)
     }
 
     /// Changes this worktree's marks, and saves them when they differ.
     fn change_marks(&mut self, change: impl FnOnce(&mut BTreeMap<String, String>)) {
         let key = self.worktree_key();
-        let marks = self.all_work.marks.get_or_insert_with(|| {
+        let marks = self.repo.all_work.marks.get_or_insert_with(|| {
             let text = marks_file().and_then(|f| std::fs::read(f).ok());
             text.and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()
         });
@@ -253,7 +247,7 @@ impl MainWindow {
 
     /// Drops the marks of files that changed since, or are no longer listed.
     fn prune_marks(&mut self) {
-        let current: HashSet<(String, String)> = self.all_work.files.iter().map(|f| (f.file.path.clone(), f.content_id.clone())).collect();
+        let current: HashSet<(String, String)> = self.repo.all_work.files.iter().map(|f| (f.file.path.clone(), f.content_id.clone())).collect();
         self.change_marks(|marks| marks.retain(|path, id| current.contains(&(path.clone(), id.clone()))));
     }
 
@@ -270,18 +264,18 @@ impl MainWindow {
 
     /// Whether the selected file is viewed; None with none selected.
     pub(crate) fn selected_is_viewed(&self) -> Option<bool> {
-        let shows = self.place == Place::Changes && self.shows_all_work();
-        self.all_work.selected_file().filter(|_| shows).map(|f| self.is_viewed(f))
+        let shows = self.repo.place == Place::Changes && self.shows_all_work();
+        self.repo.all_work.selected_file().filter(|_| shows).map(|f| self.is_viewed(f))
     }
 
     /// Marks the selected file viewed and goes on to the next that isn't,
     /// or takes its mark off.
     pub(crate) fn toggle_selected_viewed(&mut self, cx: &mut Context<Self>) {
-        let Some(file) = self.all_work.selected_file().cloned() else { return };
+        let Some(file) = self.repo.all_work.selected_file().cloned() else { return };
         let viewed = !self.is_viewed(&file);
         self.set_viewed(&file, viewed);
         if viewed {
-            let next = next_not_viewed(&self.all_work.files, &file.file.path, |f| self.is_viewed(f)).map(str::to_string);
+            let next = next_not_viewed(&self.repo.all_work.files, &file.file.path, |f| self.is_viewed(f)).map(str::to_string);
             if let Some(next) = next {
                 self.select_all_work(&next, cx);
             }
@@ -314,10 +308,10 @@ impl MainWindow {
     fn all_work_header(&self, shown: usize, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let total = self.all_work.files.len();
-        let viewed = self.all_work.files.iter().filter(|f| self.is_viewed(f)).count();
-        let commits = self.all_work.comparison.as_ref().map_or(0, |c| c.commit_count);
-        let base = self.all_work.comparison.as_ref().map(|c| format!("Compared with {}", c.base_name)).unwrap_or_default();
+        let total = self.repo.all_work.files.len();
+        let viewed = self.repo.all_work.files.iter().filter(|f| self.is_viewed(f)).count();
+        let commits = self.repo.all_work.comparison.as_ref().map_or(0, |c| c.commit_count);
+        let base = self.repo.all_work.comparison.as_ref().map(|c| format!("Compared with {}", c.base_name)).unwrap_or_default();
         let (title_size, title_weight) = if d.is_frost() { (13., 600) } else { (15., 700) };
         let accent = t.col(d.palette.accent);
         let progress = if total > 0 { viewed as f32 / total as f32 } else { 0. };
@@ -374,17 +368,17 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let file = &item.file;
-        let is_selected = self.all_work.selected.as_deref() == Some(file.path.as_str());
+        let is_selected = self.repo.all_work.selected.as_deref() == Some(file.path.as_str());
         let is_uncommitted = uncommitted.contains(&file.path) || file.old_path.as_ref().is_some_and(|p| uncommitted.contains(p));
         let (name, dir) = split_path(&file.path);
         let label = |text: String| sans(div().ml(px(6.)).min_w_0().truncate(), &t, 12., 400).text_color(t.col(d.text3)).child(text);
         let counts = match (file.added, file.deleted) {
             (Some(added), Some(deleted)) => Some((added, deleted)),
-            _ if file.kind == AppFileStatusKind::Untracked => self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied(),
+            _ if file.kind == AppFileStatusKind::Untracked => self.repo.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied(),
             _ => None,
         };
         let (path, marked) = (file.path.clone(), item.clone());
-        let full = self.path.join(file.path.replace('/', "\\"));
+        let full = self.repo.path.join(file.path.replace('/', "\\"));
         let is_deleted = file.kind == AppFileStatusKind::Deleted;
         let relative = file.path.replace('/', "\\");
         let row = div()
@@ -468,9 +462,9 @@ impl MainWindow {
     pub(crate) fn all_work_diff_card(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let card = self.card().flex_1().min_w_0();
-        let Some(item) = self.all_work.selected_file() else {
-            let note = match &self.all_work.comparison {
-                Some(c) if self.all_work.files.is_empty() => format!("No changes since {}", c.base_name),
+        let Some(item) = self.repo.all_work.selected_file() else {
+            let note = match &self.repo.all_work.comparison {
+                Some(c) if self.repo.all_work.files.is_empty() => format!("No changes since {}", c.base_name),
                 _ => "Select a file to see its changes".into(),
             };
             let note = sans(div(), &t, text_style::BODY, 400).text_color(t.col(t.definition.text2)).child(note);
@@ -483,7 +477,7 @@ impl MainWindow {
             .child(self.key_cap(&crate::commands::shortcut_label("ctrl-alt-v")))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_selected_viewed(cx)));
         let file = &item.file;
-        let full = self.path.join(&file.path);
+        let full = self.repo.path.join(&file.path);
         let open = full.exists().then_some(full);
         let header = self.diff_header(DiffPlace::AllWork, (&file.path, file.old_path.as_deref(), file.kind), button.into_any_element(), open, cx);
         card.child(header).child(self.diff_body(DiffPlace::AllWork, None, cx))

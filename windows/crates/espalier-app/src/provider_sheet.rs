@@ -143,7 +143,7 @@ impl MainWindow {
             FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
             FieldEvent::Changed => {
-                if let Some(Sheet::Provider(sheet)) = &mut this.sheet {
+                if let Some(Sheet::Provider(sheet)) = &mut this.repo.sheet {
                     sheet.check(cx);
                 }
                 cx.notify();
@@ -160,7 +160,7 @@ impl MainWindow {
         let kind = existing.as_ref().map(|p| p.kind).unwrap_or_default();
         let name = self.sheet_field("My provider", &of(|p| p.name.clone()), false, cx);
         self.pending_focus = Some(name.focus_handle(cx));
-        self.sheet = Some(Sheet::Provider(Box::new(ProviderSheet {
+        self.repo.sheet = Some(Sheet::Provider(Box::new(ProviderSheet {
             name,
             url: self.sheet_field(url_placeholder(kind), &of(|p| p.base_url.clone()), false, cx),
             version: self.sheet_field("2024-10-21", &of(|p| p.azure_api_version.clone().unwrap_or_default()), false, cx),
@@ -179,12 +179,12 @@ impl MainWindow {
     }
 
     fn open_model_sheet(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
-        let Some(Sheet::Provider(sheet)) = &self.sheet else { return };
+        let Some(Sheet::Provider(sheet)) = &self.repo.sheet else { return };
         let model = index.and_then(|ix| sheet.models.get(ix)).cloned().unwrap_or_default();
         let name = self.sheet_field("GPT-4o", &model.name, false, cx);
         let id = self.sheet_field("gpt-4o", &model.id, false, cx);
         self.pending_focus = Some(name.focus_handle(cx));
-        if let Some(Sheet::Provider(sheet)) = &mut self.sheet {
+        if let Some(Sheet::Provider(sheet)) = &mut self.repo.sheet {
             sheet.model = Some(ModelSheet { index, name, id, effort: model.reasoning_effort, problem: None, has_tried: false });
         }
         cx.notify();
@@ -193,7 +193,7 @@ impl MainWindow {
     /// Add or Save, in whichever of the two sheets is in front.
     pub(crate) fn confirm_provider(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let Some(Sheet::Provider(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::Provider(sheet)) = &mut self.repo.sheet else { return };
         if let Some(model) = &mut sheet.model {
             model.has_tried = true;
             sheet.check(cx);
@@ -213,7 +213,7 @@ impl MainWindow {
         }
         let (provider, secret) = make_provider(&sheet.form(cx), sheet.existing.as_ref());
         match self.ai.settings.put(provider, secret) {
-            Ok(()) => self.sheet = None,
+            Ok(()) => self.repo.sheet = None,
             Err(message) => sheet.problem = Some(message),
         }
     }
@@ -222,7 +222,7 @@ impl MainWindow {
         if let ProviderChoice::EditModel(ix) = choice {
             return self.open_model_sheet(Some(ix), cx);
         }
-        let Some(Sheet::Provider(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::Provider(sheet)) = &mut self.repo.sheet else { return };
         match choice {
             ProviderChoice::Kind(kind) => {
                 sheet.kind = kind;

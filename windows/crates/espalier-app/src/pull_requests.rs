@@ -76,11 +76,11 @@ impl MainWindow {
     /// The list was read again: one that closed keeps its place, which says
     /// it can't be loaded.
     pub(crate) fn reconcile_pull_request(&mut self) {
-        let Place::PullRequest(number) = self.place else { return };
+        let Place::PullRequest(number) = self.repo.place else { return };
         let head = self.pull_request(number).map(|p| (number, p.head.sha.clone()));
-        if self.pull.shown.is_some() && head.is_some() && self.pull.shown != head {
+        if self.repo.pull.shown.is_some() && head.is_some() && self.repo.pull.shown != head {
             // Read again at the next draw.
-            self.pull.shown = None;
+            self.repo.pull.shown = None;
         }
     }
 
@@ -89,7 +89,7 @@ impl MainWindow {
     pub(crate) fn load_pull_request_changes(&mut self, number: u64, cx: &mut Context<Self>) {
         let (Some(runtime), Some(pull)) = (self.runtime.clone(), self.pull_request(number)) else { return };
         let shown = Some((number, pull.head.sha.clone()));
-        if self.pull.shown == shown {
+        if self.repo.pull.shown == shown {
             return;
         }
         let head = pull.head.sha.clone();
@@ -102,23 +102,23 @@ impl MainWindow {
             .map(|(name, _)| format!("refs/remotes/{name}/{}", pull.base.name))
             .collect();
         bases.push(pull.base.sha.clone());
-        if self.pull.shown.as_ref().map(|(n, _)| *n) != Some(number) {
-            self.pull.expanded.clear();
+        if self.repo.pull.shown.as_ref().map(|(n, _)| *n) != Some(number) {
+            self.repo.pull.expanded.clear();
         }
-        self.pull.shown = shown.clone();
-        self.pull.changes = None;
-        self.pull.selected = None;
-        self.pull.diff.clear();
-        let path = self.path.clone();
+        self.repo.pull.shown = shown.clone();
+        self.repo.pull.changes = None;
+        self.repo.pull.selected = None;
+        self.repo.pull.diff.clear();
+        let path = self.repo.path.clone();
         let task = cx.background_executor().spawn(async move { pull_request_changes(&runtime, &path, &head, &bases, &ExecOptions::default()) });
         cx.spawn(async move |this, cx| {
             let read = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.pull.shown != shown {
+                if this.repo.pull.shown != shown {
                     return;
                 }
                 let has_files = matches!(&read, Ok(Some(c)) if !c.files.files.is_empty());
-                this.pull.changes = Some(read.map(|c| c.map(Rc::new)).map_err(|e| e.to_string()));
+                this.repo.pull.changes = Some(read.map(|c| c.map(Rc::new)).map_err(|e| e.to_string()));
                 if has_files {
                     this.select_pull_file(0);
                 }
@@ -130,29 +130,29 @@ impl MainWindow {
 
     /// The files the toolbar's field leaves, by index.
     pub(crate) fn shown_pull_files(&self) -> Vec<usize> {
-        let Some(Ok(Some(changes))) = &self.pull.changes else { return Vec::new() };
-        changes.files.files.iter().enumerate().filter(|(_, f)| espalier_core::search::fuzzy_matches(&self.search.text, &f.path)).map(|(ix, _)| ix).collect()
+        let Some(Ok(Some(changes))) = &self.repo.pull.changes else { return Vec::new() };
+        changes.files.files.iter().enumerate().filter(|(_, f)| espalier_core::search::fuzzy_matches(&self.repo.search.text, &f.path)).map(|(ix, _)| ix).collect()
     }
 
     /// Selects the first file left when the selected one isn't.
     pub(crate) fn reconcile_pull_filter(&mut self) {
         let shown = self.shown_pull_files();
-        if let (Some(&first), true) = (shown.first(), self.pull.selected.is_none_or(|ix| !shown.contains(&ix))) {
+        if let (Some(&first), true) = (shown.first(), self.repo.pull.selected.is_none_or(|ix| !shown.contains(&ix))) {
             self.select_pull_file(first);
         }
     }
 
     /// The pull request's newest commit, once its changes are read.
     pub(crate) fn shown_pull_head(&self) -> Option<String> {
-        let Some(Ok(Some(changes))) = &self.pull.changes else { return None };
+        let Some(Ok(Some(changes))) = &self.repo.pull.changes else { return None };
         Some(changes.head.clone()).filter(|head| head.len() >= 40 && head.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 
     fn select_pull_file(&mut self, ix: usize) {
-        let Some(Ok(Some(changes))) = &self.pull.changes else { return };
+        let Some(Ok(Some(changes))) = &self.repo.pull.changes else { return };
         let Some(file) = changes.files.files.get(ix) else { return };
         let source = DiffSource::Range { base: changes.base.clone(), head: changes.head.clone(), file: file.clone() };
-        self.pull.selected = Some(ix);
+        self.repo.pull.selected = Some(ix);
         self.load_diff(DiffPlace::PullRequest, source);
     }
 
@@ -228,7 +228,7 @@ impl MainWindow {
         let d = &t.definition;
         let number = pull.number;
         let place = Place::PullRequest(number);
-        let selected = self.place == place;
+        let selected = self.repo.place == place;
         let checks = self.github.checks.get(&number).and_then(Option::as_ref);
         let glyph = match checks {
             Some(checks) if !selected => self.checks_glyph(checks.tone, 15.),
@@ -282,8 +282,8 @@ impl MainWindow {
     }
 
     fn can_check_out_pull_request(&self, number: u64) -> bool {
-        self.busy.is_none()
-            && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
+        self.repo.busy.is_none()
+            && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
             && self.current_pull_request().is_none_or(|p| p.number != number)
     }
 
@@ -326,9 +326,9 @@ impl MainWindow {
                 .bg(t.col(d.quiet_control))
                 .when(!d.is_frost(), |b| b.shadow(card_shadow(&t)))
                 .cursor_pointer()
-                .when(self.pull.popover.is_none(), |b| b.tooltip(tooltip(&t, tip)))
+                .when(self.repo.pull.popover.is_none(), |b| b.tooltip(tooltip(&t, tip)))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                    this.pull.popover = Some((event.position().x, number));
+                    this.repo.pull.popover = Some((event.position().x, number));
                     this.load_checks(number, cx);
                     cx.notify();
                 }))
@@ -340,7 +340,7 @@ impl MainWindow {
 
     /// The checks popover under the chip (ChecksPopover).
     pub(crate) fn checks_popover(&self, window: &gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (x, number) = self.pull.popover?;
+        let (x, number) = self.repo.pull.popover?;
         let t = self.theme;
         let d = &t.definition;
         let left = (x - px(POPOVER_WIDTH / 2.)).min(window.viewport_size().width - px(POPOVER_WIDTH + 12.)).max(px(12.));
@@ -358,7 +358,7 @@ impl MainWindow {
             .child(div().id("checks-popover-list").max_h(px(480.)).overflow_y_scroll().p(px(14.)).child(self.checks_section(number, false, cx)))
             .child(div().h(px(1.)).bg(t.col(d.line)))
             .child(div().px(px(12.)).py(px(8.)).flex().justify_end().child(self.small_button("show-pull-request", "Show Pull Request").on_click(cx.listener(move |this, _, _, cx| {
-                this.pull.popover = None;
+                this.repo.pull.popover = None;
                 this.show_place(Place::PullRequest(number), cx);
             }))));
         Some(
@@ -370,7 +370,7 @@ impl MainWindow {
                 .on_mouse_down(
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.pull.popover = None;
+                        this.repo.pull.popover = None;
                         cx.notify();
                     }),
                 )
@@ -554,7 +554,7 @@ impl MainWindow {
                     ];
                     this.open_menu(event.position(), entries, cx);
                 } else {
-                    this.pull.popover = None;
+                    this.repo.pull.popover = None;
                     this.request_rerun(number, false, None, cx);
                 }
             }))
@@ -587,7 +587,7 @@ impl MainWindow {
             .map(|check| {
                 let id = check.id;
                 let by_default = first_failure.take_if(|f| *f == id).is_some();
-                let open = self.pull.expanded.get(&id).copied().unwrap_or(by_default);
+                let open = self.repo.pull.expanded.get(&id).copied().unwrap_or(by_default);
                 let tone = Tone::of(check.status, check.conclusion.as_ref());
                 let row = div()
                     .id(("check", id))
@@ -601,7 +601,7 @@ impl MainWindow {
                     .cursor_pointer()
                     .hover(|s| s.bg(t.col(d.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pull.expanded.insert(id, !open);
+                        this.repo.pull.expanded.insert(id, !open);
                         cx.notify();
                     }))
                     .child(self.checks_glyph(tone, 14.))
@@ -621,7 +621,7 @@ impl MainWindow {
                             .tooltip(tooltip(&t, format!("Re-run {}", check.name)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.pull.popover = None;
+                                this.repo.pull.popover = None;
                                 this.request_rerun(number, false, Some(id), cx);
                             }))
                             .child(icon(Icon::Fetch, 12., t.col(d.text2)))
@@ -685,7 +685,7 @@ impl MainWindow {
         let d = &t.definition;
         let number = pull.number;
         let card = self.card().flex_1().min_w_0();
-        let changes = match &self.pull.changes {
+        let changes = match &self.repo.pull.changes {
             None => return card.items_center().justify_center().child(self.spinner(20.)),
             Some(Err(error)) => return card.child(self.plain_message(Icon::StatusWarning, "Couldn't Load Changes", Some(error), Some(d.modified), None)),
             Some(Ok(None)) => {
@@ -725,10 +725,10 @@ impl MainWindow {
         .h(px((count as f32 * row).min(FILES_HEIGHT)))
         .flex_shrink_0();
         if count == 0 {
-            return card.child(heading).child(self.no_matching_files(format!("No changed files match \u{201c}{}\u{201d}.", self.search.text), cx));
+            return card.child(heading).child(self.no_matching_files(format!("No changed files match \u{201c}{}\u{201d}.", self.repo.search.text), cx));
         }
         let card = card.child(heading).child(list).child(div().mt(px(8.)).h(px(1.)).flex_shrink_0().bg(t.col(d.line)));
-        let Some(file) = self.pull.selected.and_then(|ix| files.get(ix)) else { return card };
+        let Some(file) = self.repo.pull.selected.and_then(|ix| files.get(ix)) else { return card };
         let counts = self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)).into_any_element();
         let header = self.diff_header(DiffPlace::PullRequest, (&file.path, file.old_path.as_deref(), file.kind), counts, None, cx);
         card.child(header).child(self.diff_body(DiffPlace::PullRequest, None, cx))
@@ -739,7 +739,7 @@ impl MainWindow {
         let d = &t.definition;
         let file = &files.files[ix];
         let (name, dir) = split_path(&file.path);
-        let selected = self.pull.selected == Some(ix);
+        let selected = self.repo.pull.selected == Some(ix);
         let (path, opened) = (file.path.clone(), file.path.clone());
         let row = div()
             .id(("pull-file", ix))

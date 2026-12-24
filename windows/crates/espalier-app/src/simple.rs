@@ -235,21 +235,21 @@ impl MainWindow {
         if self.store.history_style == HistoryStyle::Graph {
             return None;
         }
-        let Place::Branch(reference) = &self.place else { return None };
-        let s = self.snapshot.as_ref().ok()?;
+        let Place::Branch(reference) = &self.repo.place else { return None };
+        let s = self.repo.snapshot.as_ref().ok()?;
         let current = s.status.current_branch.as_ref().map(|b| format!("refs/heads/{b}"));
         (current.as_ref() != Some(reference) && s.branch_at(reference).is_some()).then(|| reference.clone())
     }
 
     /// Takes the line a read of the repository brought.
     pub(crate) fn take_line(&mut self) {
-        let line = self.snapshot.as_ref().ok().and_then(|s| s.line.clone());
-        self.simple.line = line;
-        if let Some(line) = &self.simple.line {
+        let line = self.repo.snapshot.as_ref().ok().and_then(|s| s.line.clone());
+        self.repo.simple.line = line;
+        if let Some(line) = &self.repo.simple.line {
             let listed: HashSet<&str> = line.commits.iter().map(|(c, _)| c.sha.as_str()).collect();
-            self.simple.expansions.retain(|sha, _| listed.contains(sha.as_str()));
+            self.repo.simple.expansions.retain(|sha, _| listed.contains(sha.as_str()));
         }
-        self.simple.rebuild();
+        self.repo.simple.rebuild();
         self.follow_shown_branch();
     }
 
@@ -257,18 +257,18 @@ impl MainWindow {
     /// whether it did.
     fn follow_shown_branch(&mut self) -> bool {
         let shown = self.shown_branch();
-        if self.store.history_style == HistoryStyle::Graph || self.simple.line.as_ref().is_some_and(|l| l.branch == shown) {
+        if self.store.history_style == HistoryStyle::Graph || self.repo.simple.line.as_ref().is_some_and(|l| l.branch == shown) {
             return false;
         }
-        let (Some(runtime), Ok(s)) = (self.runtime.clone(), self.snapshot.clone()) else { return false };
-        match Line::load(&runtime, &self.path, s.line_request(shown, self.history_limit)) {
-            Ok(line) => self.simple.line = Some(Arc::new(line)),
+        let (Some(runtime), Ok(s)) = (self.runtime.clone(), self.repo.snapshot.clone()) else { return false };
+        match Line::load(&runtime, &self.repo.path, s.line_request(shown, self.repo.history_limit)) {
+            Ok(line) => self.repo.simple.line = Some(Arc::new(line)),
             Err(error) => {
-                self.notice = Some(Notice::error(error.to_string()));
+                self.repo.notice = Some(Notice::error(error.to_string()));
                 return false;
             }
         }
-        self.simple.rebuild();
+        self.repo.simple.rebuild();
         true
     }
 
@@ -282,29 +282,29 @@ impl MainWindow {
     }
 
     pub(crate) fn selected_sha(&self) -> Option<String> {
-        let s = self.snapshot.as_ref().ok()?;
-        Some(self.listed_commits(s).get(self.selected_commit?)?.sha.clone())
+        let s = self.repo.snapshot.as_ref().ok()?;
+        Some(self.listed_commits(s).get(self.repo.selected_commit?)?.sha.clone())
     }
 
     /// Selects a commit where the list has it now, else the first.
     pub(crate) fn select_again(&mut self, sha: Option<String>) {
-        if sha.is_none() && self.is_working_copy_selected && self.first_commit_row() == 1 {
+        if sha.is_none() && self.repo.is_working_copy_selected && self.first_commit_row() == 1 {
             return;
         }
-        self.is_working_copy_selected = false;
-        let Ok(s) = &self.snapshot else { return };
+        self.repo.is_working_copy_selected = false;
+        let Ok(s) = &self.repo.snapshot else { return };
         let commits = self.listed_commits(s);
         match sha.and_then(|sha| commits.iter().position(|c| c.sha == sha)) {
             // A commit never changes, so its files and diff stay.
-            Some(ix) if self.changeset.is_some() || !self.chosen_commits.is_empty() => {
-                self.selected_commit = Some(ix);
+            Some(ix) if self.repo.changeset.is_some() || !self.repo.chosen_commits.is_empty() => {
+                self.repo.selected_commit = Some(ix);
                 self.keep_chosen_commits();
             }
             ix if !commits.is_empty() => self.select_commit(ix.unwrap_or(0)),
             _ => {
-                self.selected_commit = None;
-                self.chosen_commits.clear();
-                self.changeset = None;
+                self.repo.selected_commit = None;
+                self.repo.chosen_commits.clear();
+                self.repo.changeset = None;
             }
         }
     }
@@ -316,16 +316,16 @@ impl MainWindow {
         let selected = self.selected_sha();
         self.store.history_style = style;
         self.store.save();
-        self.branch.clear_notice();
+        self.repo.branch.clear_notice();
         self.follow_shown_branch();
         // What was selected, else the place's own commit.
-        let listed = self.snapshot.as_ref().is_ok_and(|s| self.listed_commits(s).iter().any(|c| Some(&c.sha) == selected.as_ref()));
-        match self.place.clone() {
+        let listed = self.repo.snapshot.as_ref().is_ok_and(|s| self.listed_commits(s).iter().any(|c| Some(&c.sha) == selected.as_ref()));
+        match self.repo.place.clone() {
             Place::Tag(name) if !listed => self.reveal_tag(&name),
             Place::Branch(reference) if !listed => self.open_branch(&reference),
             _ => self.select_again(selected),
         }
-        if let Some(ix) = self.selected_commit {
+        if let Some(ix) = self.repo.selected_commit {
             self.history_scroll.scroll_to_item(ix + self.first_commit_row(), gpui::ScrollStrategy::Center);
         }
         self.update_search();
@@ -334,73 +334,65 @@ impl MainWindow {
 
     /// Selects `sha` in the simple list, loading further back or opening
     /// the merge that brought it in. False when the branch doesn't have it.
-    pub(crate) fn reveal_on_line(&mut self, sha: &str) -> bool {
+    pub(crate) fn reveal_on_line(&mut self, sha: &str, name: &str) -> bool {
         self.sync_line();
         loop {
-            if let Some(ix) = self.simple.commits.iter().position(|c| c.sha == sha) {
+            if let Some(ix) = self.repo.simple.commits.iter().position(|c| c.sha == sha) {
                 self.select_commit(ix);
                 self.history_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
                 return true;
             }
-            let (Some(line), Some(runtime)) = (self.simple.line.clone(), self.runtime.clone()) else { return false };
+            let (Some(line), Some(runtime)) = (self.repo.simple.line.clone(), self.runtime.clone()) else { return false };
             let Some(head) = &line.head else { return false };
             // The oldest commit of the line that has `sha` brought it in.
             let args = ["rev-list", "--ancestry-path", &format!("{sha}..{head}"), "--"];
-            let Ok(output) = runtime.git(&args, &self.path, "findOnLine", &ExecOptions::default()) else { return false };
+            let Ok(output) = runtime.git(&args, &self.repo.path, "findOnLine", &ExecOptions::default()) else { return false };
             let text = output.stdout_text();
             let newer: HashSet<&str> = text.lines().collect();
             let Some(at) = line.commits.iter().rposition(|(c, _)| newer.contains(c.sha.as_str())) else { return false };
             if at + 1 == line.len() && !line.is_complete {
-                self.history_limit *= 4;
-                self.reload();
-                if self.simple.line.as_ref().is_none_or(|l| l.len() <= line.len()) {
-                    return false;
-                }
-                continue;
+                self.reveal_further_back(sha, name);
+                return true;
             }
             let merge = line.commits[at].0.clone();
-            if self.simple.is_open(&merge.sha) {
+            if self.repo.simple.is_open(&merge.sha) {
                 return false;
             }
-            let Ok(merged) = Merged::load(&runtime, &self.path, &merge, &line.unpushed, at < line.unpushed_count) else { return false };
-            self.simple.expansions.insert(merge.sha, Expansion::Open(Arc::new(merged)));
-            self.simple.rebuild();
+            let Ok(merged) = Merged::load(&runtime, &self.repo.path, &merge, &line.unpushed, at < line.unpushed_count) else { return false };
+            self.repo.simple.expansions.insert(merge.sha, Expansion::Open(Arc::new(merged)));
+            self.repo.simple.rebuild();
         }
     }
 
     /// Opens or closes a merge's commits.
     fn toggle_merge(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let (Some(merge), Some(row)) = (self.simple.commits.get(ix).cloned(), self.simple.rows.get(ix)) else { return };
+        let (Some(merge), Some(row)) = (self.repo.simple.commits.get(ix).cloned(), self.repo.simple.rows.get(ix)) else { return };
         let is_unpushed = row.is_unpushed;
-        match self.simple.expansions.remove(&merge.sha) {
+        match self.repo.simple.expansions.remove(&merge.sha) {
             Some(Expansion::Open(merged)) => self.set_expansion(merge.sha, Expansion::Closed(merged)),
             Some(Expansion::Closed(merged)) => self.set_expansion(merge.sha, Expansion::Open(merged)),
             // Clicked while it loads: it stays closed.
             Some(Expansion::Loading) => {}
             None => {
-                let (Some(runtime), Some(line)) = (self.runtime.clone(), self.simple.line.clone()) else { return };
-                let (path, unpushed) = (self.path.clone(), line.unpushed.clone());
+                let Some(line) = self.repo.simple.line.clone() else { return };
+                let unpushed = line.unpushed.clone();
                 let sha = merge.sha.clone();
-                self.simple.expansions.insert(sha.clone(), Expansion::Loading);
-                let task = cx.background_executor().spawn(async move { Merged::load(&runtime, &path, &merge, &unpushed, is_unpushed) });
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    this.update(cx, |this, cx| {
-                        if !matches!(this.simple.expansions.get(&sha), Some(Expansion::Loading)) {
+                self.repo.simple.expansions.insert(sha.clone(), Expansion::Loading);
+                self.read(
+                    move |runtime, path| Merged::load(runtime, path, &merge, &unpushed, is_unpushed),
+                    move |this, result, _| {
+                        if !matches!(this.repo.simple.expansions.get(&sha), Some(Expansion::Loading)) {
                             return;
                         }
                         match result {
                             Ok(merged) => this.set_expansion(sha, Expansion::Open(Arc::new(merged))),
                             Err(error) => {
-                                this.simple.expansions.remove(&sha);
-                                this.notice = Some(Notice::error(error.to_string()));
+                                this.repo.simple.expansions.remove(&sha);
+                                this.repo.notice = Some(Notice::error(error.to_string()));
                             }
                         }
-                        cx.notify();
-                    })
-                    .ok();
-                })
-                .detach();
+                    },
+                );
             }
         }
         cx.notify();
@@ -408,9 +400,9 @@ impl MainWindow {
 
     /// Opens or closes the selected merge, as Right and Left do.
     pub(crate) fn expand_selected_merge(&mut self, opens: bool, cx: &mut Context<Self>) {
-        let Some(ix) = self.selected_commit else { return };
-        let (Some(row), Some(commit)) = (self.simple.rows.get(ix), self.simple.commits.get(ix)) else { return };
-        if row.merged.is_none() && commit.is_merge_commit() && self.simple.is_open(&commit.sha) != opens {
+        let Some(ix) = self.repo.selected_commit else { return };
+        let (Some(row), Some(commit)) = (self.repo.simple.rows.get(ix), self.repo.simple.commits.get(ix)) else { return };
+        if row.merged.is_none() && commit.is_merge_commit() && self.repo.simple.is_open(&commit.sha) != opens {
             self.toggle_merge(ix, cx);
         }
     }
@@ -419,15 +411,15 @@ impl MainWindow {
     /// the merge when its commit goes.
     fn set_expansion(&mut self, merge: String, expansion: Expansion) {
         let selected = self.selected_sha();
-        self.simple.expansions.insert(merge.clone(), expansion);
-        self.simple.rebuild();
+        self.repo.simple.expansions.insert(merge.clone(), expansion);
+        self.repo.simple.rebuild();
         if self.is_simple() {
-            let position = |sha: &str| self.simple.commits.iter().position(|c| c.sha == sha);
+            let position = |sha: &str| self.repo.simple.commits.iter().position(|c| c.sha == sha);
             match selected.as_deref() {
                 None => {}
                 Some(sha) => match position(sha) {
                     Some(ix) => {
-                        self.selected_commit = Some(ix);
+                        self.repo.selected_commit = Some(ix);
                         self.keep_chosen_commits();
                     }
                     None => {
@@ -467,7 +459,7 @@ impl MainWindow {
     }
 
     fn rail(&self, s: &RepoSnapshot, line: &Line, ix: usize) -> Rail {
-        let row = self.simple.rows[ix];
+        let row = self.repo.simple.rows[ix];
         let at = |row: usize| self.line_color(s, line, row);
         let merge = &line.commits[row.line].0;
         let merge_color = || {
@@ -482,7 +474,7 @@ impl MainWindow {
         let is_merge = merge.is_merge_commit();
         let is_head = s.status.current_tip.as_deref() == Some(merge.sha.as_str());
         let is_last = line.is_complete && row.line + 1 == line.len();
-        let has_rows = self.simple.rows.get(ix + 1).is_some_and(|next| next.merged.is_some());
+        let has_rows = self.repo.simple.rows.get(ix + 1).is_some_and(|next| next.merged.is_some());
         Rail {
             node: if is_head { RailNode::Head } else if is_merge { RailNode::Merge } else { RailNode::Commit },
             // The branch's own tip has its color even where the line is
@@ -496,12 +488,12 @@ impl MainWindow {
     }
 
     pub(crate) fn simple_row(&self, ix: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.snapshot.as_ref().ok()?;
-        let line = self.simple.line.clone()?;
-        let (c, row) = (self.simple.commits.get(ix)?, *self.simple.rows.get(ix)?);
+        let s = self.repo.snapshot.as_ref().ok()?;
+        let line = self.repo.simple.line.clone()?;
+        let (c, row) = (self.repo.simple.commits.get(ix)?, *self.repo.simple.rows.get(ix)?);
         let t = &self.theme;
         let d = &t.definition;
-        let opacity = if self.search.dims(ix) { SEARCH_DIMMING } else { 1. };
+        let opacity = if self.repo.search.dims(ix) { SEARCH_DIMMING } else { 1. };
         let is_merge = row.merged.is_none() && c.is_merge_commit();
         let selected = self.is_commit_chosen(ix, &c.sha);
         let height = row_height();
@@ -567,7 +559,7 @@ impl MainWindow {
             if !is_merge {
                 return column.into_any_element();
             }
-            let glyph = match self.simple.expansions.get(&c.sha) {
+            let glyph = match self.repo.simple.expansions.get(&c.sha) {
                 Some(Expansion::Open(_)) => Icon::ChevronDown,
                 Some(Expansion::Loading) => Icon::Busy,
                 _ => Icon::ChevronRight,
@@ -623,7 +615,7 @@ impl MainWindow {
                 .child(sans(div().flex_shrink_0().opacity(opacity), t, 12., 400).text_color(t.col(d.text3)).child(short_time(c.author.seconds)))
                 .children(disclosure)
                 .when(cx.has_active_drag(), |r| r.child(self.drop_zones(ix, height, cx)))
-                .children(self.insertion_line(ix, self.simple.commits.len()))
+                .children(self.insertion_line(ix, self.repo.simple.commits.len()))
                 .into_any_element(),
         )
     }
@@ -675,11 +667,11 @@ impl MainWindow {
 
     /// "main has 3 new commits since this branch started.", with Update.
     pub(crate) fn base_banner(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Option<Div> {
-        let line = self.simple.line.as_ref().filter(|l| self.is_simple() && l.branch.is_none() && l.behind > 0)?;
+        let line = self.repo.simple.line.as_ref().filter(|l| self.is_simple() && l.branch.is_none() && l.behind > 0)?;
         s.status.current_branch.as_ref()?;
         let name = line.base.as_ref()?.name.clone();
         let commits = if line.behind == 1 { "1 new commit".to_string() } else { format!("{} new commits", count(line.behind)) };
-        let idle = self.busy.is_none() && s.in_progress.is_none();
+        let idle = self.repo.busy.is_none() && s.in_progress.is_none();
         let button = self.small_button("update-from-base", "Update").when(!idle, |b| b.opacity(0.45)).when(idle, |b| {
             let name = name.clone();
             b.on_click(cx.listener(move |this, _, _, cx| this.request_merge(name.clone(), false, cx)))

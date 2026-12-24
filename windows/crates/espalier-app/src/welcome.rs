@@ -77,7 +77,7 @@ impl MainWindow {
     /// Goes on to Configure Git once the sign-in sheet closed with an
     /// account; a cancelled one stays.
     pub(crate) fn follow_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.welcome.is_none() {
+        if self.repo.sheet.is_some() || self.welcome.is_none() {
             return;
         }
         let accounts: Vec<String> = self.github.accounts.accounts().iter().map(Account::key).collect();
@@ -171,7 +171,7 @@ impl MainWindow {
         match std::fs::remove_file(&path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 git.locked = Some(path);
-                self.notice = Some(Notice::error(format!("Couldn't delete the lock file: {error}")));
+                self.repo.notice = Some(Notice::error(format!("Couldn't delete the lock file: {error}")));
                 cx.notify();
             }
             _ => self.confirm_welcome(cx),

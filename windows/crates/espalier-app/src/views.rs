@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use espalier_git::{get_changed_files, SyncAction, Changeset, Commit, DiffSource, GitRuntime};
+use espalier_git::{get_changed_files, SyncAction, Commit, DiffSource, GitRuntime};
 use espalier_theme::{metrics, text_style, Color, Dynamic, Theme};
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, Context, Div, FocusHandle, SharedString, Window,
@@ -19,6 +19,7 @@ use crate::formatting::short_time;
 use crate::graph_view;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
+use crate::repository_model::{Parked, RepositoryModel};
 use crate::searching::SEARCH_DIMMING;
 use crate::style::{card_shadow, hsla, mono, sans, ThemeExt};
 
@@ -75,28 +76,24 @@ pub enum Place {
 }
 
 pub struct MainWindow {
+    /// The open repository.
+    pub(crate) repo: RepositoryModel,
+    pub(crate) parked: Parked,
+    pub(crate) locks: crate::operations::Locks,
     pub(crate) theme: Theme,
     /// Windows' own appearance, light or dark.
     pub(crate) system_appearance: espalier_theme::Appearance,
     /// The Settings window, once it has opened.
     pub(crate) settings_window: Option<gpui::WindowHandle<crate::settings::SettingsWindow>>,
     pub(crate) runtime: Option<GitRuntime>,
-    pub(crate) path: PathBuf,
-    pub(crate) snapshot: Result<Rc<RepoSnapshot>, String>,
-    pub(crate) place: Place,
-    pub(crate) changes: ChangesState,
-    pub(crate) all_work: crate::all_work::AllWorkState,
     /// A field to focus at the next draw.
     pub(crate) pending_focus: Option<FocusHandle>,
     /// A sheet without a field holds the keys here; what had them before.
     pub(crate) sheet_focus: gpui::FocusHandle,
     /// The sheet that comes back when the one in front closes.
     pub(crate) prompts: crate::credentials::Prompts,
-    pub(crate) sheet_behind: Option<crate::branches::Sheet>,
     /// What was just copied, by its button: a check for a moment.
     pub(crate) copied: Option<(SharedString, u64)>,
-    /// Shown one by one once no other is.
-    pub(crate) waiting_sheets: Vec<crate::branches::Sheet>,
     /// "Do not show this message again" is on in the question that's open.
     pub(crate) suppresses_question: bool,
     /// A repository just cloned, asked about when it proves to be a fork.
@@ -111,8 +108,6 @@ pub struct MainWindow {
     pub(crate) diff_focus: gpui::FocusHandle,
     pub(crate) is_diff_focused: bool,
     pub(crate) is_search_focused: bool,
-    /// The hook git runs for the commit.
-    pub(crate) hook: crate::hooks::HookLine,
     pub(crate) diff_drag: Option<crate::diff_select::DiffDrag>,
     pub(crate) diff_find: std::cell::RefCell<crate::diff_find::DiffFind>,
     pub(crate) find_field: gpui::Entity<crate::text_field::TextField>,
@@ -123,80 +118,29 @@ pub struct MainWindow {
     pub(crate) focus_before_sheet: Option<Option<gpui::FocusHandle>>,
     /// Whether the window is drawn on glass.
     pub(crate) is_glass: bool,
-    pub(crate) refresh: crate::refreshing::RefreshState,
-    pub(crate) upkeep: Option<crate::refreshing::Upkeep>,
-    pub(crate) selected_commit: Option<usize>,
-    /// The selected commits' SHAs while there are several, and where a
-    /// range of them starts.
-    pub(crate) chosen_commits: Vec<String>,
-    pub(crate) commit_anchor: Option<String>,
-    /// The commits whose changes the files and diff are, for a range.
-    pub(crate) loaded_range: Option<(String, String)>,
-    /// Commit Reachability is open, on its Reachable tab or the other.
-    pub(crate) reachability: Option<bool>,
-    pub(crate) reorder: Option<crate::rewriting::KeyboardReorder>,
     pub(crate) lists: crate::rewriting::ListFocus,
     pub(crate) is_changes_list_focused: bool,
     pub(crate) files_scroll: gpui::UniformListScrollHandle,
     pub(crate) changes_scroll: gpui::UniformListScrollHandle,
-    /// The selected commit's files, and the selected file's diff.
-    pub(crate) changeset: Option<Result<Rc<Changeset>, String>>,
-    pub(crate) selected_file: Option<usize>,
-    pub(crate) diff: crate::diff_view::DiffPane,
     /// The width of a character of the diff's code.
     pub(crate) code_width: f32,
-    /// The branch or sync operation running, as the toolbar names it.
-    pub(crate) busy: Option<String>,
     /// The repositories whose commit-graph file was looked for.
     commit_graphs: std::collections::HashSet<std::path::PathBuf>,
-    /// What the last operation needs to tell.
-    pub(crate) notice: Option<crate::branches::Notice>,
     /// The toast showing: its message, once its timer is running.
     pub(crate) toast: crate::undo::ToastState,
-    pub(crate) undo: crate::undo::UndoState,
-    pub(crate) syncing: crate::syncing::Syncing,
-    /// Whether Stop shows beside the sync button.
-    pub(crate) offers_stop: bool,
     /// A stash whose changes conflicted when put back, and its repository.
     pub(crate) conflicted_restore: Option<(PathBuf, espalier_git::ConflictedRestore)>,
     pub(crate) pruned: Vec<crate::pruning::Pruned>,
-    /// History shows the uncommitted changes, not a commit.
-    pub(crate) is_working_copy_selected: bool,
-    /// Why the open repository can't be shown.
-    pub(crate) unavailable: Option<crate::messages::Unavailable>,
-    /// A commit to select once the repository is read again.
-    pub(crate) select_next: Option<String>,
-    /// The New Branch sheet to open: its name, and the commits to copy.
-    pub(crate) branch_for_picks: Option<(String, Vec<String>)>,
-    pub(crate) whitespace_hint: Option<gpui::Point<gpui::Pixels>>,
-    pub(crate) conflicts: crate::conflicts::ConflictState,
-    pub(crate) stash: crate::stashes::StashView,
-    pub(crate) branch: crate::branch_place::BranchState,
     pub(crate) github: crate::github::GitHubState,
-    pub(crate) protection: crate::protection::ProtectionState,
-    pub(crate) pull: crate::pull_requests::PullRequestView,
     pub(crate) ai: crate::ai::AiState,
-    pub(crate) ai_conflicts: crate::ai_conflicts::AiConflicts,
     /// The window's size when it was last drawn.
     pub(crate) window_width: f32,
     pub(crate) window_height: f32,
     /// Counts the sign-ins started.
     pub(crate) sign_ins: u64,
-    /// Where the current branch was before a rewrite that's running.
-    pub(crate) rewrite: Option<crate::worktrees::RewriteStart>,
-    /// The worktree to show, and the branch to check out, once the running
-    /// operation is done.
-    pub(crate) next_worktree: Option<std::path::PathBuf>,
-    pub(crate) next_checkout: Option<String>,
-    /// Runs once the changes in its way are stashed.
-    pub(crate) next_retry: Option<crate::failures::Retry>,
-    /// Runs once the sign-in it needs is done.
-    pub(crate) retry_after_sign_in: Option<crate::failures::Retry>,
     /// What other programs asked to open, and a link ready to go on.
     pub(crate) requests: std::collections::VecDeque<crate::links::Request>,
     pub(crate) ready_link: Option<crate::external::PendingLink>,
-    /// How many commits History loads.
-    pub(crate) history_limit: usize,
     /// The sidebar's filter field.
     pub(crate) sidebar_filter: gpui::Entity<crate::text_field::TextField>,
     /// The screen the window is on, where Settings opens.
@@ -205,8 +149,6 @@ pub struct MainWindow {
     pub(crate) shows_sidebar: bool,
     /// Commit Info's column shows.
     pub(crate) shows_commit_info: bool,
-    /// The selected commit's description shows whole.
-    pub(crate) body_expanded: bool,
     /// Where a commit's description was last drawn to.
     pub(crate) body_width: std::rc::Rc<std::cell::Cell<f32>>,
     pub(crate) rail_popover: Option<crate::rail::RailSection>,
@@ -214,19 +156,14 @@ pub struct MainWindow {
     location_left: std::rc::Rc<std::cell::Cell<f32>>,
     /// The toolbar's search field, and what it found.
     pub(crate) search_field: gpui::Entity<crate::text_field::TextField>,
-    pub(crate) search: crate::searching::SearchState,
-    pub(crate) simple: crate::simple::SimpleState,
     pub(crate) history_scroll: gpui::UniformListScrollHandle,
     pub(crate) graph_hover: crate::navigation::GraphHover,
     /// The commit just jumped to, whose node pulses.
     pub(crate) pulse: Option<(String, std::time::Instant)>,
     pub(crate) trails: crate::navigation::Trails,
-    pub(crate) sheet: Option<crate::branches::Sheet>,
     pub(crate) popover: Option<crate::home::Popover>,
     pub(crate) palette: Option<crate::command_palette::Palette>,
     pub(crate) menu: Option<crate::menu::ContextMenu>,
-    /// A commit message to put in the composer at the next draw.
-    pub(crate) pending_message: Option<String>,
     /// The repositories added and the app's other saved state.
     pub(crate) store: crate::store::Store,
     /// Home, and the work in every repository.
@@ -240,13 +177,13 @@ impl MainWindow {
     /// Closes the menu, sheet, alert or popover in front, or stops writing
     /// the commit message.
     pub(crate) fn close_front(&mut self, cx: &mut Context<Self>) {
-        if self.menu.take().is_some() || self.whitespace_hint.take().is_some() || self.palette.take().is_some() || (self.sheet.is_none() && (self.reachability.take().is_some() || self.reorder.take().is_some())) {
-        } else if self.sheet.is_some() || self.shows_prompt() {
+        if self.menu.take().is_some() || self.repo.whitespace_hint.take().is_some() || self.palette.take().is_some() || (self.repo.sheet.is_none() && (self.repo.reachability.take().is_some() || self.repo.reorder.take().is_some())) {
+        } else if self.repo.sheet.is_some() || self.shows_prompt() {
             self.cancel_sheet(cx);
-        } else if self.notice.is_none() && self.leave_welcome_step(cx) {
-        } else if self.ai_conflicts.is_shown() {
+        } else if self.repo.notice.is_none() && self.leave_welcome_step(cx) {
+        } else if self.repo.ai_conflicts.is_shown() {
             self.leave_ai_conflicts(cx);
-        } else if self.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_fetch_failure() || self.close_composer_popover() {
+        } else if self.repo.notice.take_if(|n| n.is_error()).is_some() || self.popover.take().is_some() || self.close_rail_popover(cx) || self.repo.pull.popover.take().is_some() || self.close_sparkle_popover() || self.close_hook_output() || self.close_fetch_failure() || self.close_composer_popover() {
         } else if self.shown_diff.get().is_some() && self.close_diff_find(cx) {
         } else if let Some(place) = self.shown_diff.get().filter(|p| self.is_diff_focused && self.diff_pane(*p).selection.is_some()) {
             self.diff_pane_mut(place).selection = None;
@@ -275,7 +212,7 @@ impl MainWindow {
 
     /// The operation the toolbar shows. The composer shows a commit.
     fn toolbar_operation(&self) -> Option<&String> {
-        self.busy.as_ref().filter(|label| !self.changes.committing && *label != crate::stashes::SETTLING)
+        self.repo.busy.as_ref().filter(|label| !self.repo.changes.committing && *label != crate::stashes::SETTLING)
     }
 
     pub fn new(runtime: Option<GitRuntime>, path: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -301,20 +238,17 @@ impl MainWindow {
         });
         // Quitting ends a fetch or push that runs.
         cx.on_app_quit(|this, cx| {
-            this.stop_sync(cx);
+            this.stop_every_sync(cx);
             async {}
         })
         .detach();
         let changes = ChangesState::new(&theme, cx);
-        // Leaving the co-authors' field makes what was typed one.
-        let field = gpui::Focusable::focus_handle(changes.co_authors.field.read(cx), cx);
-        cx.on_blur(&field, window, |this, _, cx| this.finish_co_author(cx)).detach();
         // Coming back to the window picks up what changed meanwhile.
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh(cx);
                 this.scan_watched_folders(cx);
-                match &mut this.sheet {
+                match &mut this.repo.sheet {
                     Some(crate::branches::Sheet::CloneRepository(sheet)) => sheet.check_again(),
                     Some(crate::branches::Sheet::CreateRepository(sheet)) => sheet.check_again(),
                     _ => {}
@@ -346,91 +280,50 @@ impl MainWindow {
         let missing_git = runtime.is_none();
         let notifying = crate::notifying::Notifying::new(window, cx);
         let mut this = Self {
+            repo: RepositoryModel::new(PathBuf::new(), changes),
+            parked: Default::default(),
+            locks: Default::default(),
             theme,
             system_appearance,
             settings_window: None,
             runtime,
-            path: PathBuf::new(),
-            snapshot: Err(String::new()),
-            place: Place::History,
-            changes,
-            all_work: Default::default(),
             pending_focus: None,
             sheet_focus: cx.focus_handle(),
             focus_before_sheet: None,
             is_glass: false,
-            refresh: Default::default(),
-            upkeep: None,
-            selected_commit: None,
-            chosen_commits: Vec::new(),
-            commit_anchor: None,
-            loaded_range: None,
-            reachability: None,
-            reorder: None,
             lists: crate::rewriting::ListFocus::new(cx),
             is_changes_list_focused: false,
             files_scroll: gpui::UniformListScrollHandle::new(),
             changes_scroll: gpui::UniformListScrollHandle::new(),
-            changeset: None,
-            selected_file: None,
-            diff: Default::default(),
             code_width: 7.,
-            busy: None,
             commit_graphs: Default::default(),
-            notice: None,
             toast: Default::default(),
-            undo: Default::default(),
-            syncing: Default::default(),
-            offers_stop: false,
             conflicted_restore: None,
             pruned: Vec::new(),
-            is_working_copy_selected: false,
-            unavailable: None,
-            select_next: None,
-            branch_for_picks: None,
-            whitespace_hint: None,
-            sheet: None,
             popover: None,
             palette: None,
             menu: None,
-            conflicts: Default::default(),
-            stash: Default::default(),
-            branch: Default::default(),
             github: crate::github::GitHubState::load(),
-            protection: Default::default(),
-            pull: Default::default(),
             ai: crate::ai::AiState::load(),
-            ai_conflicts: Default::default(),
             window_width: metrics::window::DEFAULT_WIDTH,
             window_height: metrics::window::DEFAULT_HEIGHT,
             sign_ins: 0,
-            rewrite: None,
-            next_worktree: None,
-            next_checkout: None,
-            next_retry: None,
-            retry_after_sign_in: None,
             requests: Default::default(),
             ready_link: None,
-            history_limit: crate::repo::HISTORY_PAGE,
             sidebar_filter,
             display_id: None,
             shows_sidebar: false,
             shows_commit_info: false,
-            body_expanded: false,
             body_width: std::rc::Rc::new(std::cell::Cell::new(400.)),
             rail_popover: None,
             location_left: Default::default(),
             search_field,
-            search: Default::default(),
-            simple: Default::default(),
             history_scroll: gpui::UniformListScrollHandle::new(),
             graph_hover: Default::default(),
             pulse: None,
             trails: Default::default(),
             prompts: Default::default(),
-            sheet_behind: None,
             copied: None,
-            waiting_sheets: Vec::new(),
             suppresses_question: false,
             asks_fork_use: None,
             cloning: Default::default(),
@@ -440,14 +333,12 @@ impl MainWindow {
             diff_focus: cx.focus_handle(),
             is_diff_focused: false,
             is_search_focused: false,
-            hook: Default::default(),
             diff_drag: None,
             diff_find: Default::default(),
             find_field,
             shown_diff: Default::default(),
             notifying,
             identities: Default::default(),
-            pending_message: None,
             store,
             work: crate::work::WorkState::load(),
             work_pulls: Default::default(),
@@ -455,7 +346,7 @@ impl MainWindow {
             shelf_scroll: gpui::ScrollHandle::new(),
         };
         if missing_git {
-            this.notice = Some(crate::branches::Notice::error("Espalier couldn't find its copy of Git.".into()));
+            this.repo.notice = Some(crate::branches::Notice::error("Espalier couldn't find its copy of Git.".into()));
         }
         // The folder it was started with, else the repository open last.
         let opens_home = path.is_none() && this.store.preferences.shows_home;
@@ -472,15 +363,55 @@ impl MainWindow {
         this
     }
 
-    /// Reads the repository again: History keeps its selected commit where
-    /// it still exists, Changes its chosen files and lines.
-    pub(crate) fn reload(&mut self) {
-        let Some(runtime) = &self.runtime else { return };
-        if self.path.as_os_str().is_empty() {
+    /// Reads the repository again off the main thread: History keeps its
+    /// selected commit where it still exists, Changes its chosen files and
+    /// lines.
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.reload_then(cx, |_, _| {});
+    }
+
+    /// Reads the repository again, then does `then` with it, whichever is
+    /// open by then. A read that a newer one overtook isn't shown.
+    pub(crate) fn reload_then(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        let Some(runtime) = self.runtime.clone() else { return };
+        if self.repo.path.as_os_str().is_empty() {
             return;
         }
-        let fresh = RepoSnapshot::load(runtime, &self.path, &self.theme.definition, &self.history_request());
-        self.apply_snapshot(fresh.map(Rc::new).map_err(|e| e.to_string()));
+        let ticket = self.repo.refresh.start();
+        let (path, theme, request) = (self.repo.path.clone(), self.theme.definition, self.history_request());
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { RepoSnapshot::load(&runtime, &path, &theme, &request).map_err(|e| e.to_string()) }
+        });
+        cx.spawn(async move |this, cx| {
+            let fresh = task.await;
+            this.update(cx, |this, cx| {
+                this.in_repository(&path, cx, |this, cx| {
+                    if this.repo.refresh.takes(ticket) {
+                        this.apply_snapshot(fresh.map(Rc::new));
+                        this.continue_search(cx);
+                    }
+                    then(this, cx);
+                });
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Does `then` once the open repository has been read.
+    pub(crate) fn when_loaded(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        if self.is_loading() {
+            self.repo.when_loaded.push(Box::new(then));
+        } else {
+            then(self, cx);
+        }
+    }
+
+    /// The open repository is being read for the first time.
+    pub(crate) fn is_loading(&self) -> bool {
+        self.repo.snapshot.is_err() && self.has_repository() && !self.repo.refresh.has_loaded()
     }
 
     pub(crate) fn history_request(&self) -> crate::repo::HistoryRequest {
@@ -488,16 +419,15 @@ impl MainWindow {
             scope: self.store.history_scope,
             style: self.store.history_style,
             branch: self.shown_branch(),
-            limit: self.history_limit,
+            limit: self.repo.history_limit,
         }
     }
 
     /// Shows what was read, keeping what's selected where it still exists.
     pub(crate) fn apply_snapshot(&mut self, fresh: Result<Rc<RepoSnapshot>, String>) {
-        self.refresh.generation += 1;
-        let selected = self.select_next.take().or_else(|| self.selected_sha());
-        let unchanged = matches!((&fresh, &self.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
-        self.snapshot = fresh;
+        let selected = self.repo.select_next.take().or_else(|| self.selected_sha());
+        let unchanged = matches!((&fresh, &self.repo.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
+        self.repo.snapshot = fresh;
         self.note_availability();
         self.take_line();
         self.reconcile_branch();
@@ -516,36 +446,51 @@ impl MainWindow {
     /// repository without one, once for each, and between operations: a
     /// fetch can write it itself.
     fn follow_commit_graph(&mut self, cx: &mut Context<Self>) {
-        let shows_history = matches!(self.place, Place::History | Place::Branch(_) | Place::Tag(_)) && self.shows_repository() && self.snapshot.is_ok();
-        let Some(runtime) = self.runtime.clone().filter(|_| shows_history && self.busy.is_none()) else { return };
-        if self.commit_graphs.insert(self.path.clone()) {
-            let path = self.path.clone();
-            let write = move || {
+        let shows_history = matches!(self.repo.place, Place::History | Place::Branch(_) | Place::Tag(_)) && self.shows_repository() && self.repo.snapshot.is_ok();
+        let Some(runtime) = self.runtime.clone().filter(|_| shows_history && self.repo.busy.is_none()) else { return };
+        if self.commit_graphs.insert(self.repo.path.clone()) {
+            let path = self.repo.path.clone();
+            let write = self.locked(path.clone(), cx, move || {
                 let options = espalier_git::ExecOptions { is_background: true, ..Default::default() };
                 if espalier_git::write_commit_graph_if_missing(&runtime, &path, &options).is_err() {
                     log::warn!("Writing a commit-graph failed");
                 }
-            };
-            cx.background_executor().spawn(async move { write() }).detach();
+            });
+            write.detach();
         }
     }
 
     /// Selects a commit, loads its files, and selects its first.
     pub(crate) fn select_commit(&mut self, ix: usize) {
-        self.is_working_copy_selected = false;
-        self.selected_commit = Some(ix);
-        self.chosen_commits.clear();
-        self.commit_anchor = None;
-        self.reachability = None;
-        self.body_expanded = false;
-        self.changeset = None;
-        self.selected_file = None;
-        self.diff.clear();
-        let (Ok(snapshot), Some(runtime)) = (&self.snapshot, &self.runtime) else { return };
-        let Some(commit) = self.listed_commits(snapshot).get(ix) else { return };
-        let changeset = get_changed_files(runtime, &self.path, &commit.sha).map(Rc::new).map_err(|e| e.to_string());
+        self.repo.is_working_copy_selected = false;
+        self.repo.selected_commit = Some(ix);
+        self.repo.chosen_commits.clear();
+        self.repo.commit_anchor = None;
+        self.repo.reachability = None;
+        self.repo.body_expanded = false;
+        self.repo.changeset = None;
+        self.repo.selected_file = None;
+        self.repo.diff.clear();
+        let Some(sha) = self.selected_sha() else { return };
+        let asked = sha.clone();
+        self.read(
+            move |runtime, path| get_changed_files(runtime, path, &asked).map_err(|e| e.to_string()),
+            move |this, changeset, _| {
+                if this.repo.chosen_commits.is_empty() && this.selected_sha() == Some(sha) {
+                    this.take_changeset(changeset);
+                }
+            },
+        );
+    }
+
+    /// Shows the files read for the selected commits, unless they show
+    /// already, and the first one's diff.
+    pub(crate) fn take_changeset(&mut self, changeset: Result<espalier_git::Changeset, String>) {
+        if self.repo.changeset.is_some() {
+            return;
+        }
         let has_files = changeset.as_ref().is_ok_and(|c| !c.files.is_empty());
-        self.changeset = Some(changeset);
+        self.repo.changeset = Some(changeset.map(Rc::new));
         if has_files {
             self.select_file(0);
         }
@@ -553,13 +498,13 @@ impl MainWindow {
 
     /// Selects a file of the selected commit and loads its diff.
     pub(crate) fn select_file(&mut self, ix: usize) {
-        self.selected_file = Some(ix);
-        let (Ok(snapshot), Some(Ok(changeset)), Some(commit_ix)) = (&self.snapshot, &self.changeset, self.selected_commit)
+        self.repo.selected_file = Some(ix);
+        let (Ok(snapshot), Some(Ok(changeset)), Some(commit_ix)) = (&self.repo.snapshot, &self.repo.changeset, self.repo.selected_commit)
         else {
             return;
         };
         let (Some(commit), Some(file)) = (self.listed_commits(snapshot).get(commit_ix), changeset.files.get(ix)) else { return };
-        let source = match self.loaded_range.clone().filter(|_| !self.chosen_commits.is_empty()) {
+        let source = match self.repo.loaded_range.clone().filter(|_| !self.repo.chosen_commits.is_empty()) {
             Some((base, head)) => DiffSource::Range { base, head, file: file.clone() },
             None => DiffSource::Commit { sha: commit.sha.clone(), file: file.clone() },
         };
@@ -577,7 +522,7 @@ impl Render for MainWindow {
         self.ask_next_waiting(cx);
         self.hold_sheet_focus(window, cx);
         self.follow_merge_message(cx);
-        if let Some(message) = self.pending_message.take() {
+        if let Some(message) = self.repo.pending_message.take() {
             self.set_message(&message, cx);
         }
         self.follow_avatars(window, cx);
@@ -585,6 +530,8 @@ impl Render for MainWindow {
         self.follow_cloning(window, cx);
         self.follow_create(cx);
         self.follow_place(cx);
+        self.follow_reveal(cx);
+        self.follow_co_author_field(window, cx);
         self.follow_github(cx);
         self.follow_commit_graph(cx);
         self.follow_protection(cx);
@@ -596,16 +543,16 @@ impl Render for MainWindow {
         if self.pulse.is_some() {
             window.request_animation_frame();
         }
-        self.changes.focused = if window.is_window_active() { self.changes.focused_field(window, cx) } else { None };
+        self.repo.changes.focused = if window.is_window_active() { self.repo.changes.focused_field(window, cx) } else { None };
         self.follow_notifications(cx);
         self.follow_identities(cx);
         self.window_width = window.viewport_size().width.into();
         self.display_id = window.display(cx).map(|d| d.id());
         self.window_height = window.viewport_size().height.into();
-        if let Place::PullRequest(number) = self.place {
+        if let Place::PullRequest(number) = self.repo.place {
             self.load_pull_request_changes(number, cx);
         }
-        if let Some(reference) = self.github.next_worktree.take_if(|_| self.busy.is_none()) {
+        if let Some(reference) = self.github.next_worktree.take_if(|_| self.repo.busy.is_none()) {
             self.open_add_worktree(Some(&reference), window, cx);
         }
         self.check_merge(cx);
@@ -613,6 +560,7 @@ impl Render for MainWindow {
         self.apply_glass(window);
         self.measure_code(window);
         self.update_all_work(cx);
+        self.follow_reads(cx);
         self.read_diffs(cx);
         self.settle_hook_line();
         self.shown_diff.set(None);
@@ -640,7 +588,7 @@ impl Render for MainWindow {
                 let paths: Vec<PathBuf> = paths.paths().to_vec();
                 this.add_paths(&paths, cx);
             }));
-        if self.is_on_home() && self.sheet.is_none() && window.focused(cx).is_none() {
+        if self.is_on_home() && self.repo.sheet.is_none() && window.focused(cx).is_none() {
             window.focus(&self.work_focus, cx);
         }
         if let Some(welcome) = &self.welcome {
@@ -648,7 +596,7 @@ impl Render for MainWindow {
             let (alert, sheet, menu) = (self.alert_layer(cx), self.sheet_layer(cx), self.menu_layer(window, cx));
             return root.relative().child(view).children(sheet).children(alert).children(menu);
         }
-        let shown = if self.is_on_home() || self.shown_clone().is_some() { &Err(String::new()) } else { &self.snapshot };
+        let shown = if self.is_on_home() || self.shown_clone().is_some() { &Err(String::new()) } else { &self.repo.snapshot };
         let snapshot = match shown {
             Ok(s) => s.clone(),
             Err(message) => {
@@ -657,7 +605,7 @@ impl Render for MainWindow {
                 } else if self.is_on_home() {
                     self.home_screen(cx).into_any_element()
                 } else if self.has_repository() {
-                    let place = self.card().flex_1().min_w_0().child(self.unavailable_place(message, cx));
+                    let place = self.card().flex_1().min_w_0().when(!self.is_loading(), |card| card.child(self.unavailable_place(message, cx)));
                     let edge = if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR };
                     let panes = div().flex_1().min_h_0().flex().pl(px(edge)).child(self.panes(vec![place]));
                     div().flex_1().min_h_0().flex().flex_col().children(self.shelf(cx)).child(panes).into_any_element()
@@ -687,7 +635,7 @@ impl Render for MainWindow {
             }
         };
 
-        let content = match &self.place {
+        let content = match &self.repo.place {
             Place::Stash(sha) => self.stash_place(&snapshot, sha, cx),
             Place::PullRequest(number) => self.pull_request_place(*number, cx),
             Place::Changes => self.changes_place(window, cx),
@@ -1075,7 +1023,7 @@ impl MainWindow {
                     .child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(title))
                     .when(can_switch, |b| b.child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))));
                 location
-                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.record(&self.path).and_then(|r| r.alias.clone()).unwrap_or_else(|| s.name.clone()))))
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.record(&self.repo.path).and_then(|r| r.alias.clone()).unwrap_or_else(|| s.name.clone()))))
                     .child(icon(Icon::ChevronRight, 12., t.col(t.definition.text3)))
                     .child(branch)
             }
@@ -1089,7 +1037,7 @@ impl MainWindow {
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
             None if self.has_repository() => location
-                .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.display_name(&self.path))))
+                .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.display_name(&self.repo.path))))
                 .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
             None => location
                 .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")))
@@ -1124,7 +1072,7 @@ impl MainWindow {
                 Some(SyncAction::Pull { remote, ahead, behind }) => (Icon::ArrowDown, self.pull_title(remote), (*ahead + tags, *behind)),
                 Some(SyncAction::Fetch { .. }) => (Icon::Fetch, "Fetch".to_string(), (0, 0)),
             };
-            let enabled = self.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead) | None);
+            let enabled = self.repo.busy.is_none() && !matches!(action, Some(SyncAction::DetachedHead) | None);
             // The prominent capsule standing on its lip, quiet when there's
             // only fetching to do.
             let is_prominent = !matches!(action, Some(SyncAction::Fetch { .. } | SyncAction::DetachedHead) | None);
@@ -1175,8 +1123,8 @@ impl MainWindow {
                 sans(div().flex_shrink_0(), t, 11., 400).mr(px(10.)).text_color(t.col(t.definition.text3)).child(format!("Fetched {}", crate::formatting::relative_time(seconds)))
             });
             // Stop, in the fetch's place, while git hangs.
-            let stop = self.offers_stop.then(|| {
-                let label = self.busy.clone().unwrap_or_default();
+            let stop = self.repo.offers_stop.then(|| {
+                let label = self.repo.busy.clone().unwrap_or_default();
                 let mut letters = label.chars();
                 let lowered: String = letters.next().into_iter().flat_map(char::to_lowercase).chain(letters).collect();
                 div()
@@ -1340,7 +1288,7 @@ impl MainWindow {
         }
 
         if self.is_simple() {
-            let rows = self.simple.commits.len();
+            let rows = self.repo.simple.commits.len();
             if rows == 0 {
                 let note = sans(div().flex_1().flex().items_center().justify_center(), &t, 12., 400).text_color(t.col(t.definition.text3));
                 return card.child(note.child("No commits yet"));
@@ -1451,7 +1399,7 @@ impl MainWindow {
     fn uncommitted_row(&self, changed: usize, graph: &graph_view::RowContext, cx: &mut Context<Self>) -> AnyElement {
         let t = &self.theme;
         let title = if changed > 0 { "Uncommitted Changes" } else { "No Uncommitted Changes" };
-        let is_selected = self.is_working_copy_selected;
+        let is_selected = self.repo.is_working_copy_selected;
         let row = div()
             .id("uncommitted")
             .h(px(history_row_height(&self.theme)))
@@ -1469,7 +1417,7 @@ impl MainWindow {
                     this.open_menu(event.position, entries, cx);
                 }),
             )
-            .child(self.graph_cell(graph, 0, false, is_selected, if self.search.is_on() { SEARCH_DIMMING } else { 1. }))
+            .child(self.graph_cell(graph, 0, false, is_selected, if self.repo.search.is_on() { SEARCH_DIMMING } else { 1. }))
             .child(
                 sans(div(), t, text_style::BODY, if t.definition.is_frost() { 400 } else { 500 })
                     .text_color(t.col(if changed > 0 { t.definition.text } else { t.definition.text3 }))
@@ -1494,7 +1442,7 @@ impl MainWindow {
         let graph_row = graph.layout.row_for_commit(ix);
         let is_comparing = self.listed_comparison().is_some();
         // What a search doesn't match is dimmed, and its lines aren't.
-        let opacity = if self.search.dims(ix) { SEARCH_DIMMING } else { 1. };
+        let opacity = if self.repo.search.dims(ix) { SEARCH_DIMMING } else { 1. };
         let mut row = div()
             .id(("commit", ix))
             .h(px(history_row_height(&self.theme)))
@@ -1527,7 +1475,7 @@ impl MainWindow {
         }
         // Branch pills, then tags, in at most 60% of the title's line; "+2"
         // counts the ones without room, and shows them.
-        let refs = self.snapshot.as_ref().ok().and_then(|s| s.refs.get(&c.sha)).into_iter().flatten();
+        let refs = self.repo.snapshot.as_ref().ok().and_then(|s| s.refs.get(&c.sha)).into_iter().flatten();
         let capsules: Vec<Capsule> = refs.map(|r| Capsule::Ref(r.clone())).chain(c.tags.iter().map(|t| Capsule::Tag(t.clone()))).collect();
         if !capsules.is_empty() {
             let widths: Vec<f32> = capsules.iter().map(|c| self.capsule_width(c, cx)).collect();
@@ -1565,7 +1513,7 @@ impl MainWindow {
         let summary = sans(div().min_w_0().truncate(), t, text_style::BODY, weight);
         let summary = if c.is_merge_commit() { summary.text_color(t.col(t.definition.text3)) } else { summary };
         // The unpushed arrow: an accent arrow right after the title.
-        let unpushed = self.unpushed_tooltip(self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha)), &c.tags);
+        let unpushed = self.unpushed_tooltip(self.repo.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(&c.sha)), &c.tags);
         let title = div()
             .flex_1()
             .min_w_0()

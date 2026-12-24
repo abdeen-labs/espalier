@@ -913,7 +913,7 @@ impl SettingsWindow {
         let mut asks = false;
         self.main.update(cx, |main, cx| {
             problem = main.request_sign_out(key, cx).err();
-            asks = main.sheet.is_some();
+            asks = main.repo.sheet.is_some();
         });
         self.account_problem = problem;
         // The question is on the main window.
@@ -1063,7 +1063,7 @@ impl SettingsWindow {
                     let Some(ix) = ix.checked_sub(offset) else { return };
                     this.main.update(cx, |main, cx| {
                         if let Err(message) = main.ai.settings.choose_model(feature, ix) {
-                            main.notice = Some(crate::branches::Notice::error(message));
+                            main.repo.notice = Some(crate::branches::Notice::error(message));
                         }
                         cx.notify();
                     });
@@ -1089,7 +1089,7 @@ impl SettingsWindow {
             let revoke = self.button(t, SharedString::from(format!("revoke-{id}")), "Revoke").on_click(cx.listener(move |this, _, _, cx| {
                 this.main.update(cx, |main, cx| {
                     if let Err(message) = main.ai.settings.revoke(&id) {
-                        main.notice = Some(crate::branches::Notice::error(message));
+                        main.repo.notice = Some(crate::branches::Notice::error(message));
                     }
                     cx.notify();
                 });

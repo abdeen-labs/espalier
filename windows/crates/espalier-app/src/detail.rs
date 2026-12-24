@@ -146,7 +146,7 @@ impl MainWindow {
     pub(crate) fn detail_card(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let card = self.card().flex_1().min_w_0();
-        if self.is_working_copy_selected {
+        if self.repo.is_working_copy_selected {
             return self.working_copy_detail(card, cx);
         }
         let Some(commit) = self.selected_commit_in(s) else {
@@ -154,7 +154,7 @@ impl MainWindow {
         };
 
         let range = self.range_header(cx);
-        if range.is_none() && !self.chosen_commits.is_empty() {
+        if range.is_none() && !self.repo.chosen_commits.is_empty() {
             return card.child(self.apart_note());
         }
         let files = self.files_column(cx);
@@ -214,7 +214,7 @@ impl MainWindow {
     }
 
     pub(crate) fn selected_commit_in<'a>(&'a self, s: &'a RepoSnapshot) -> Option<&'a Commit> {
-        self.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
+        self.repo.selected_commit.and_then(|ix| self.listed_commits(s).get(ix))
     }
 
     /// Frost's header, straight on the pane: the title, who wrote it and
@@ -343,7 +343,7 @@ impl MainWindow {
             .h_full()
             .flex()
             .flex_col();
-        let Some(changeset) = &self.changeset else { return column };
+        let Some(changeset) = &self.repo.changeset else { return column };
         let changeset = match changeset {
             Ok(c) => c.clone(),
             Err(e) => return column.p(px(HEADER_PADDING)).text_color(t.col(t.definition.text2)).child(e.clone()),
@@ -360,7 +360,7 @@ impl MainWindow {
             .child(div().flex_1())
             .child(self.line_counts(Some(changeset.lines_added), Some(changeset.lines_deleted)));
 
-        let selected = self.selected_file;
+        let selected = self.repo.selected_file;
         let list = uniform_list(
             "commit-files",
             changeset.files.len(),
@@ -427,7 +427,7 @@ impl MainWindow {
     /// pills) over its diff.
     fn diff_column(&self, cx: &mut Context<Self>) -> Div {
         let column = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let (Some(Ok(changeset)), Some(ix)) = (&self.changeset, self.selected_file) else { return column };
+        let (Some(Ok(changeset)), Some(ix)) = (&self.repo.changeset, self.repo.selected_file) else { return column };
         let Some(file) = changeset.files.get(ix) else { return column };
         let counts = self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)).into_any_element();
         let header = self.diff_header(DiffPlace::History, (&file.path, file.old_path.as_deref(), file.kind), counts, None, cx);

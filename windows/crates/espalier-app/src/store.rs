@@ -87,6 +87,13 @@ pub(crate) fn data_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("ESPALIER_DATA_DIR").filter(|d| !d.is_empty()) {
         return Some(PathBuf::from(dir));
     }
+    // Each test has a folder of its own, not the user's.
+    #[cfg(test)]
+    {
+        thread_local!(static SCRATCH: tempfile::TempDir = tempfile::tempdir().expect("a scratch folder"));
+        return Some(SCRATCH.with(|dir| dir.path().to_path_buf()));
+    }
+    #[cfg(not(test))]
     std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("Espalier"))
 }
 

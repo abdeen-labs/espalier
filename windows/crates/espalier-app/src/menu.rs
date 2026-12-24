@@ -552,7 +552,7 @@ impl MainWindow {
             MenuAction::RenameWorktree(path) => self.open_rename_worktree(path, window, cx),
             MenuAction::DeleteWorktree(path) => self.request_remove_worktree(path, None, cx),
             MenuAction::NewWorktree { repository, branch } => {
-                let is_here = repository.is_none_or(|r| crate::store::same_path(&r, &self.path) || self.open_repository(&r, cx));
+                let is_here = repository.is_none_or(|r| crate::store::same_path(&r, &self.repo.path) || self.open_repository(&r, cx));
                 if is_here {
                     self.open_add_worktree(branch.as_deref(), window, cx);
                 }

@@ -242,14 +242,14 @@ impl MainWindow {
         let list = self.repository_pick(Shown::Sheet, cx);
         let focused = if source == CloneSource::Url { &tabs[1].url } else { &list.filter };
         window.focus(&focused.focus_handle(cx), cx);
-        self.sheet = Some(Sheet::CloneRepository(Box::new(CloneSheet { source, tabs, list, account: None, initial_path, is_resolving: false, link: None })));
+        self.repo.sheet = Some(Sheet::CloneRepository(Box::new(CloneSheet { source, tabs, list, account: None, initial_path, is_resolving: false, link: None })));
         cx.notify();
     }
 
     fn choose_clone_source(&mut self, source: CloneSource, cx: &mut Context<Self>) {
         self.store.clone_source = source;
         self.store.save();
-        if let Some(Sheet::CloneRepository(sheet)) = &mut self.sheet {
+        if let Some(Sheet::CloneRepository(sheet)) = &mut self.repo.sheet {
             sheet.source = source;
             let focused = if source == CloneSource::Url { &sheet.tabs[1].url } else { &sheet.list.filter };
             self.pending_focus = Some(focused.focus_handle(cx));
@@ -283,7 +283,7 @@ impl MainWindow {
         if let Some(url) = self.cloning.opens.take() {
             self.open_clone_sheet(Some(url), window, cx);
         }
-        if let Some(folder) = self.cloning.creates_in.take_if(|_| self.sheet.is_none()) {
+        if let Some(folder) = self.cloning.creates_in.take_if(|_| self.repo.sheet.is_none()) {
             self.open_create_sheet(Some(folder), window, cx);
         }
         let accounts = self.picker_accounts();
@@ -301,7 +301,7 @@ impl MainWindow {
             start.account = listed.as_ref().map(Account::key);
         }
         let mut check = None;
-        if let Some(Sheet::CloneRepository(sheet)) = &mut self.sheet {
+        if let Some(Sheet::CloneRepository(sheet)) = &mut self.repo.sheet {
             let account = pick(&self.cloning.account);
             let key = account.as_ref().map(Account::key);
             if sheet.account != key {
@@ -344,7 +344,7 @@ impl MainWindow {
             cx.spawn(async move |this, cx| {
                 let problem = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(Sheet::CloneRepository(sheet)) = &mut this.sheet {
+                    if let Some(Sheet::CloneRepository(sheet)) = &mut this.repo.sheet {
                         for tab in sheet.tabs.iter_mut().filter(|t| t.checked.as_ref() == Some(&key)) {
                             tab.problem = problem.clone();
                         }
@@ -411,7 +411,7 @@ impl MainWindow {
     // MARK: Picking a repository
 
     fn pick_of(&self, shown: Shown) -> Option<(&RepositoryPick, Account)> {
-        let (list, key) = match (shown, &self.sheet, &self.cloning.start) {
+        let (list, key) = match (shown, &self.repo.sheet, &self.cloning.start) {
             (Shown::Sheet, Some(Sheet::CloneRepository(sheet)), _) => (&sheet.list, &sheet.account),
             (Shown::Start, _, Some(start)) => (&start.list, &start.account),
             _ => return None,
@@ -427,7 +427,7 @@ impl MainWindow {
     }
 
     fn select_cloneable(&mut self, shown: Shown, url: String, cx: &mut Context<Self>) {
-        match (shown, &mut self.sheet, &mut self.cloning.start) {
+        match (shown, &mut self.repo.sheet, &mut self.cloning.start) {
             (Shown::Sheet, Some(Sheet::CloneRepository(sheet)), _) if !sheet.is_resolving => {
                 sheet.tabs[0].url.update(cx, |f, cx| f.set_text(&url, cx));
                 sheet.list.selected = Some(url);
@@ -490,7 +490,7 @@ impl MainWindow {
             }
         }
         let asked_from = sheet.list.filter.entity_id();
-        self.sheet = Some(Sheet::CloneRepository(sheet));
+        self.repo.sheet = Some(Sheet::CloneRepository(sheet));
         let task = cx.background_executor().spawn({
             let (typed, path, account) = (typed.clone(), path.clone(), account.clone());
             async move {
@@ -507,12 +507,12 @@ impl MainWindow {
             let resolved: Result<CloneInfo, String> = task.await;
             let _ = this.update(cx, |this, cx| {
                 // Cancelling closed it.
-                let Some(Sheet::CloneRepository(sheet)) = this.sheet.as_mut().filter(|s| matches!(s, Sheet::CloneRepository(s) if s.list.filter.entity_id() == asked_from)) else { return };
+                let Some(Sheet::CloneRepository(sheet)) = this.repo.sheet.as_mut().filter(|s| matches!(s, Sheet::CloneRepository(s) if s.list.filter.entity_id() == asked_from)) else { return };
                 match resolved {
                     Ok(info) => {
                         // Another repository's address may have been typed.
                         let link = sheet.link.take().filter(|l| l.link.url == typed);
-                        this.sheet = None;
+                        this.repo.sheet = None;
                         this.begin_clone(CloneRequest { url: info.url, path, default_branch: info.default_branch, account, link, is_again: false }, cx);
                     }
                     Err(problem) => {
@@ -604,7 +604,7 @@ impl MainWindow {
         let CloneRequest { path, account, link, is_again, .. } = task.request.clone();
         match result {
             Ok(()) => {
-                let is_missing_here = is_again && same_path(&path, &self.path);
+                let is_missing_here = is_again && same_path(&path, &self.repo.path);
                 if was_shown || link.is_some() || is_missing_here {
                     if !self.open_repository(&path, cx) {
                         return;
@@ -623,7 +623,7 @@ impl MainWindow {
                 self.store.save();
                 if !is_again {
                     self.ready_link = link;
-                    self.asks_fork_use = was_shown.then(|| self.path.clone());
+                    self.asks_fork_use = was_shown.then(|| self.repo.path.clone());
                     self.offer_lfs(vec![path], cx);
                 }
             }
@@ -637,7 +637,7 @@ impl MainWindow {
 
     fn ask_to_retry(&mut self, message: String, request: CloneRequest) {
         let name = parse_remote(&request.url).map(|r| r.name).or_else(|| clone_folder_name(&request.url)).unwrap_or_else(|| crate::home::repository_name(&request.path));
-        self.waiting_sheets.push(Sheet::Confirm {
+        self.repo.waiting_sheets.push(Sheet::Confirm {
             title: "Clone Failed".into(),
             message: format!("{message}\n\nWould you like to retry cloning {name}?"),
             button: "Retry Clone".into(),

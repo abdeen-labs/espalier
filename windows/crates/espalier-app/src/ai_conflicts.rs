@@ -233,15 +233,15 @@ impl MainWindow {
 
     /// The files still to resolve that no side was picked for.
     fn files_to_resolve(&self) -> Vec<WorkingDirectoryFile> {
-        let Ok(s) = &self.snapshot else { return Vec::new() };
+        let Ok(s) = &self.repo.snapshot else { return Vec::new() };
         let is_open = |f: &&WorkingDirectoryFile| matches!(self.file_conflict(f), Some(FileConflict::Markers(_) | FileConflict::Manual { .. }));
-        s.status.files.iter().filter(is_open).filter(|f| !self.ai_conflicts.choices.contains_key(&f.path)).cloned().collect()
+        s.status.files.iter().filter(is_open).filter(|f| !self.repo.ai_conflicts.choices.contains_key(&f.path)).cloned().collect()
     }
 
     /// Resolve with AI: asks for a provider, a model, and the user's
     /// agreement, whichever is missing, then sends the conflicts.
     pub(crate) fn start_ai_conflicts(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<Self>) {
-        self.ai_conflicts.start_error = None;
+        self.repo.ai_conflicts.start_error = None;
         cx.notify();
         if !self.store.preferences.ai_enabled {
             return;
@@ -250,10 +250,10 @@ impl MainWindow {
         match self.ai.settings.status(FEATURE) {
             Status::NeedsProvider => self.ask_for_model(at, FEATURE, true),
             Status::NeedsModelChoice => self.ask_for_model(at, FEATURE, false),
-            Status::NeedsConsent(disclosure) => self.sheet = Some(Sheet::AiConsent(disclosure, FEATURE)),
+            Status::NeedsConsent(disclosure) => self.repo.sheet = Some(Sheet::AiConsent(disclosure, FEATURE)),
             Status::Ready => {
                 if let Err(message) = self.begin_round(cx) {
-                    self.ai_conflicts.start_error = Some(message);
+                    self.repo.ai_conflicts.start_error = Some(message);
                 }
             }
         }
@@ -261,14 +261,14 @@ impl MainWindow {
 
     fn begin_round(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
         let (Some(key), Some(runtime)) = (self.conflict_key(), self.runtime.clone()) else { return Err("There are no conflicts to resolve.".into()) };
-        if self.ai_conflicts.round().is_some() || self.busy.is_some() {
+        if self.repo.ai_conflicts.round().is_some() || self.repo.busy.is_some() {
             return Err("Wait for what's running to finish.".into());
         }
         let files = self.files_to_resolve();
         if files.is_empty() {
             return Err("There are no conflicted files to resolve.".into());
         }
-        let s = self.snapshot.as_ref().map_err(String::clone)?;
+        let s = self.repo.snapshot.as_ref().map_err(String::clone)?;
         let names = self.side_names();
         let ours_is_branch = names.ours.as_ref().is_some_and(|ours| s.branches.iter().any(|b| b.name == *ours));
         let ours = match names.ours {
@@ -280,7 +280,7 @@ impl MainWindow {
         let link = self.github.link.as_ref();
         let gathering = Gathering {
             runtime,
-            root: self.path.clone(),
+            root: self.repo.path.clone(),
             is_merge: matches!(key.0, InProgress::Merge { .. }),
             theirs_fallback: match key.0 {
                 InProgress::Merge { .. } => "incoming branch",
@@ -298,28 +298,28 @@ impl MainWindow {
             files,
         };
         let round = Round::new(gathering.files.iter().map(|f| f.path.clone()).collect());
-        self.ai_conflicts.close();
-        self.ai_conflicts.last = Some(key.clone());
-        self.ai_conflicts.key = Some(key);
+        self.repo.ai_conflicts.close();
+        self.repo.ai_conflicts.last = Some(key.clone());
+        self.repo.ai_conflicts.key = Some(key);
         self.ask_model(round, move || gathering.context(), cx)
     }
 
     /// Asks again about the files that failed.
     fn retry_ai_conflicts(&mut self, cx: &mut Context<Self>) {
-        self.ai_conflicts.apply_error = None;
-        let State::Resolved(results) = &self.ai_conflicts.state else { return };
-        if results.retry.is_some() || self.busy.is_some() {
+        self.repo.ai_conflicts.apply_error = None;
+        let State::Resolved(results) = &self.repo.ai_conflicts.state else { return };
+        if results.retry.is_some() || self.repo.busy.is_some() {
             return;
         }
         if let Status::NeedsConsent(disclosure) = self.ai.settings.status(FEATURE) {
-            self.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
+            self.repo.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
             return cx.notify();
         }
         let outcome = &results.outcome;
         let paths: Vec<String> = outcome.failed.iter().map(|(p, _)| p).chain(&outcome.not_attempted).cloned().collect();
         let context = results.context.restricted(&paths);
         if let Err(message) = self.ask_model(Round::new(paths), move || context, cx) {
-            self.ai_conflicts.apply_error = Some(message);
+            self.repo.ai_conflicts.apply_error = Some(message);
         }
         cx.notify();
     }
@@ -327,11 +327,11 @@ impl MainWindow {
     fn ask_model(&mut self, round: Round, context: impl FnOnce() -> ConflictContext + Send + 'static, cx: &mut Context<Self>) -> Result<(), String> {
         let request = self.ai.settings.request(FEATURE)?.ok_or("Choose a model in Settings ▸ AI.")?;
         if let Some((_, model)) = self.ai.settings.model(FEATURE) {
-            self.ai_conflicts.model = model.reasoning_effort.map_or(model.name.clone(), |e| format!("{} · {}", model.name, e.title()));
+            self.repo.ai_conflicts.model = model.reasoning_effort.map_or(model.name.clone(), |e| format!("{} · {}", model.name, e.title()));
         }
-        let (path, transport) = (self.path.clone(), self.ai.transport.clone());
+        let (path, transport) = (self.repo.path.clone(), self.ai.transport.clone());
         let (cancelled, progress) = (round.cancelled.clone(), round.progress.clone());
-        match &mut self.ai_conflicts.state {
+        match &mut self.repo.ai_conflicts.state {
             State::Resolved(results) => results.retry = Some(round),
             state => *state = State::Resolving(round),
         }
@@ -350,7 +350,7 @@ impl MainWindow {
                 (context, result)
             })
         };
-        let is_running = move |this: &Self| this.ai_conflicts.round().is_some_and(|r| Arc::ptr_eq(&r.cancelled, &cancelled));
+        let is_running = move |this: &Self| this.repo.ai_conflicts.round().is_some_and(|r| Arc::ptr_eq(&r.cancelled, &cancelled));
         let is_current = is_running.clone();
         cx.spawn(async move |this, cx| {
             let (context, result) = task.await;
@@ -387,7 +387,7 @@ impl MainWindow {
     }
 
     fn finish_round(&mut self, context: ConflictContext, result: Result<ConflictOutcome, AiError>) {
-        let ai = &mut self.ai_conflicts;
+        let ai = &mut self.repo.ai_conflicts;
         if let State::Resolved(results) = &mut ai.state {
             let round = results.retry.take();
             let retried = result.unwrap_or_else(|error| {
@@ -413,23 +413,23 @@ impl MainWindow {
 
     /// Stop: a retry leaves the results as they were.
     fn stop_ai_conflicts(&mut self) {
-        match &mut self.ai_conflicts.state {
+        match &mut self.repo.ai_conflicts.state {
             State::Resolved(results) => results.retry = None,
-            State::Resolving(_) => self.ai_conflicts.close(),
+            State::Resolving(_) => self.repo.ai_conflicts.close(),
             _ => {}
         }
     }
 
     /// Escape: Stop, or Switch to Manual.
     pub(crate) fn leave_ai_conflicts(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.repo.busy.is_some() {
             return;
         }
-        if matches!(self.ai_conflicts.state, State::Resolving(_)) {
+        if matches!(self.repo.ai_conflicts.state, State::Resolving(_)) {
             self.stop_ai_conflicts();
         } else {
-            let changes: Vec<_> = self.ai_conflicts.choices.drain().map(|(path, side)| (path, FileChange::Side(side))).collect();
-            self.ai_conflicts.close();
+            let changes: Vec<_> = self.repo.ai_conflicts.choices.drain().map(|(path, side)| (path, FileChange::Side(side))).collect();
+            self.repo.ai_conflicts.close();
             // The sides picked in the sheet stay picked.
             if !changes.is_empty() {
                 self.run("Resolving".into(), cx, move |rt, path, opts| apply_resolutions(rt, path, &changes, opts), |this, result| {
@@ -443,8 +443,8 @@ impl MainWindow {
     }
 
     fn abort_from_ai_conflicts(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_none() {
-            self.ai_conflicts.close();
+        if self.repo.busy.is_none() {
+            self.repo.ai_conflicts.close();
             self.abort_operation(cx);
         }
     }
@@ -452,29 +452,29 @@ impl MainWindow {
     /// Follows the operation: what a model made of its conflicts is only
     /// for them, and its next ones may be the model's as well.
     pub(crate) fn follow_ai_conflicts(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() || self.snapshot.is_err() {
+        if self.repo.busy.is_some() || self.repo.snapshot.is_err() {
             return;
         }
         let key = self.conflict_key();
-        if self.ai_conflicts.is_shown() && self.ai_conflicts.key != key {
-            let opted_in = self.ai_conflicts.opted_in.take();
-            self.ai_conflicts.close();
-            self.ai_conflicts.opted_in = opted_in;
+        if self.repo.ai_conflicts.is_shown() && self.repo.ai_conflicts.key != key {
+            let opted_in = self.repo.ai_conflicts.opted_in.take();
+            self.repo.ai_conflicts.close();
+            self.repo.ai_conflicts.opted_in = opted_in;
         }
         let Some(key) = key else {
-            self.ai_conflicts.last = None;
-            self.ai_conflicts.opted_in = None;
-            self.ai_conflicts.start_error = None;
+            self.repo.ai_conflicts.last = None;
+            self.repo.ai_conflicts.opted_in = None;
+            self.repo.ai_conflicts.start_error = None;
             return;
         };
-        self.ai_conflicts.opted_in.take_if(|operation| !is_same_operation(operation, &key.0));
+        self.repo.ai_conflicts.opted_in.take_if(|operation| !is_same_operation(operation, &key.0));
         let p = &self.store.preferences;
-        let is_wanted = p.ai_enabled && (p.always_uses_ai_for_conflicts || self.ai_conflicts.opted_in.is_some());
-        if is_wanted && !self.ai_conflicts.is_shown() && self.ai_conflicts.last.as_ref() != Some(&key) {
+        let is_wanted = p.ai_enabled && (p.always_uses_ai_for_conflicts || self.repo.ai_conflicts.opted_in.is_some());
+        if is_wanted && !self.repo.ai_conflicts.is_shown() && self.repo.ai_conflicts.last.as_ref() != Some(&key) {
             if !self.files_to_resolve().is_empty() && self.ai.settings.status(FEATURE) == Status::Ready {
-                self.ai_conflicts.last = Some(key);
+                self.repo.ai_conflicts.last = Some(key);
                 if let Err(message) = self.begin_round(cx) {
-                    self.ai_conflicts.start_error = Some(message);
+                    self.repo.ai_conflicts.start_error = Some(message);
                 }
             }
         }
@@ -497,14 +497,14 @@ impl MainWindow {
     /// Commit Merge or Continue Rebase: writes the resolutions, stages
     /// them, and goes on with the operation.
     pub(crate) fn apply_ai_conflicts(&mut self, cx: &mut Context<Self>) {
-        let State::Resolved(results) = &self.ai_conflicts.state else { return };
-        if self.busy.is_some() || results.retry.is_some() || !self.files_left(results).is_empty() {
+        let State::Resolved(results) = &self.repo.ai_conflicts.state else { return };
+        if self.repo.busy.is_some() || results.retry.is_some() || !self.files_left(results).is_empty() {
             return;
         }
         let mut changes = Vec::new();
         for file in &results.context.files {
             let suggested = results.outcome.resolutions.iter().find(|r| r.path == file.path);
-            let change = match (self.ai_conflicts.choices.get(&file.path), suggested.map(|r| &r.resolution)) {
+            let change = match (self.repo.ai_conflicts.choices.get(&file.path), suggested.map(|r| &r.resolution)) {
                 (Some(side), _) => FileChange::Side(*side),
                 (None, Some(Resolution::Text(resolved))) => {
                     FileChange::Text { expected: file.text.clone().unwrap_or_default(), resolved: resolved.clone() }
@@ -515,9 +515,9 @@ impl MainWindow {
             };
             changes.push((file.path.clone(), change));
         }
-        let key = self.ai_conflicts.key.clone();
-        self.ai_conflicts.apply_error = None;
-        let root = self.path.clone();
+        let key = self.repo.ai_conflicts.key.clone();
+        self.repo.ai_conflicts.apply_error = None;
+        let root = self.repo.path.clone();
         self.run(
             "Applying resolutions".into(),
             cx,
@@ -532,19 +532,19 @@ impl MainWindow {
             },
             |this, result| match result {
                 Ok(_) => {
-                    this.ai_conflicts.state = State::Idle;
-                    this.ai_conflicts.choices.clear();
-                    this.ai_conflicts.continues = true;
+                    this.repo.ai_conflicts.state = State::Idle;
+                    this.repo.ai_conflicts.choices.clear();
+                    this.repo.ai_conflicts.continues = true;
                 }
-                Err(error) => this.ai_conflicts.apply_error = Some(crate::branches::describe_branch_error(&error)),
+                Err(error) => this.repo.ai_conflicts.apply_error = Some(crate::branches::describe_branch_error(&error)),
             },
         );
     }
 
     pub(crate) fn choose_resolution(&mut self, path: String, side: Option<Side>, cx: &mut Context<Self>) {
         match side {
-            Some(side) => self.ai_conflicts.choices.insert(path, side),
-            None => self.ai_conflicts.choices.remove(&path),
+            Some(side) => self.repo.ai_conflicts.choices.insert(path, side),
+            None => self.repo.ai_conflicts.choices.remove(&path),
         };
         cx.notify();
     }
@@ -552,17 +552,17 @@ impl MainWindow {
     /// Shows the diff of the file selected in the Changes tab, as it's
     /// settled now.
     fn follow_resolution_diff(&mut self) {
-        let State::Resolved(results) = &self.ai_conflicts.state else { return };
-        if !self.ai_conflicts.shows_changes {
+        let State::Resolved(results) = &self.repo.ai_conflicts.state else { return };
+        if !self.repo.ai_conflicts.shows_changes {
             return;
         }
         let paths = self.resolution_paths(results);
-        let selected = self.ai_conflicts.selected.clone().filter(|p| paths.contains(p)).or_else(|| paths.first().cloned());
+        let selected = self.repo.ai_conflicts.selected.clone().filter(|p| paths.contains(p)).or_else(|| paths.first().cloned());
         let shown = selected.clone().map(|path| {
-            let side = self.ai_conflicts.choices.get(&path).copied();
+            let side = self.repo.ai_conflicts.choices.get(&path).copied();
             (path, side)
         });
-        if self.ai_conflicts.shown == shown && self.ai_conflicts.selected == selected {
+        if self.repo.ai_conflicts.shown == shown && self.repo.ai_conflicts.selected == selected {
             return;
         }
         let source = shown.as_ref().and_then(|(path, side)| {
@@ -572,17 +572,17 @@ impl MainWindow {
                 (None, Some(Resolution::Text(text))) => Ok(text.as_str()),
                 _ => return None,
             };
-            Some(resolution_source(self.runtime.as_ref()?, &self.path, path, change, &ExecOptions::default()))
+            Some(resolution_source(self.runtime.as_ref()?, &self.repo.path, path, change, &ExecOptions::default()))
         });
-        self.ai_conflicts.selected = selected;
-        self.ai_conflicts.shown = shown;
+        self.repo.ai_conflicts.selected = selected;
+        self.repo.ai_conflicts.shown = shown;
         match source {
             Some(Ok(source)) => self.load_diff(DiffPlace::Resolution, source),
             Some(Err(error)) => {
-                self.ai_conflicts.diff.clear();
-                self.ai_conflicts.apply_error = Some(error.to_string());
+                self.repo.ai_conflicts.diff.clear();
+                self.repo.ai_conflicts.apply_error = Some(error.to_string());
             }
-            None => self.ai_conflicts.diff.clear(),
+            None => self.repo.ai_conflicts.diff.clear(),
         }
     }
 
@@ -595,7 +595,7 @@ impl MainWindow {
     /// The files still conflicted that the model has something for, and the
     /// ones it failed on.
     fn conflicted_rows(&self, results: &Results) -> (Vec<String>, Vec<String>) {
-        let files = self.snapshot.as_ref().map(|s| s.status.files.as_slice()).unwrap_or_default();
+        let files = self.repo.snapshot.as_ref().map(|s| s.status.files.as_slice()).unwrap_or_default();
         let is_skipped = |path: &str| results.outcome.skipped.iter().any(|(p, _)| p == path);
         let conflicted = files.iter().filter(|f| espalier_git::is_conflicted(f) && !is_skipped(&f.path)).map(|f| f.path.clone());
         conflicted.partition(|path| results.problem(path).is_none())
@@ -610,7 +610,7 @@ impl MainWindow {
         }
         let t = self.theme;
         let d = &t.definition;
-        let is_enabled = self.busy.is_none() && self.ai_conflicts.round().is_none();
+        let is_enabled = self.repo.busy.is_none() && self.repo.ai_conflicts.round().is_none();
         Some(
             self.small_button("resolve-with-ai", "Resolve with AI")
                 .h(px(metrics::control::REGULAR))
@@ -622,8 +622,8 @@ impl MainWindow {
     }
 
     pub(crate) fn ai_conflicts_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let operation = self.ai_conflicts.key.as_ref()?.0.name();
-        let content = match &self.ai_conflicts.state {
+        let operation = self.repo.ai_conflicts.key.as_ref()?.0.name();
+        let content = match &self.repo.ai_conflicts.state {
             State::Idle => return None,
             State::Resolving(round) => self.resolving_content(round, operation, cx),
             State::Resolved(results) => self.results_content(results, operation, cx),
@@ -644,7 +644,7 @@ impl MainWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let scrim = div().id("ai-conflicts-scrim").absolute().inset_0().occlude().flex().justify_center().items_center().bg(t.col(d.scrim)).child(card);
         // A question over the sheet has the keyboard.
-        let scrim = scrim.when(self.sheet.is_none(), |s| {
+        let scrim = scrim.when(self.repo.sheet.is_none(), |s| {
             s.key_context("Sheet")
                 .track_focus(&self.sheet_focus)
                 .on_action(cx.listener(|this, _: &crate::commands::ConfirmFront, _, cx| this.apply_ai_conflicts(cx)))
@@ -672,7 +672,7 @@ impl MainWindow {
             .items_center()
             .gap(px(8.))
             .child(sans(div().flex_1().min_w_0().truncate(), &t, 17., 600).text_color(t.col(d.text)).child(title))
-            .child(chip.child(self.ai_conflicts.model.clone()))
+            .child(chip.child(self.repo.ai_conflicts.model.clone()))
             .children(has_settings.then(|| {
                 div()
                     .id("ai-settings")
@@ -747,7 +747,7 @@ impl MainWindow {
         let (conflicted, failed) = self.conflicted_rows(results);
         let mut tabs = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().flex_shrink_0().rounded_full().bg(t.col(d.field));
         for (label, shows_changes) in [("Summary", false), ("Changes", true)] {
-            let is_chosen = self.ai_conflicts.shows_changes == shows_changes;
+            let is_chosen = self.repo.ai_conflicts.shows_changes == shows_changes;
             tabs = tabs.child(
                 sans(div(), &t, text_style::BODY, 600)
                     .id(label)
@@ -759,13 +759,13 @@ impl MainWindow {
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
                     .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ai_conflicts.shows_changes = shows_changes;
+                        this.repo.ai_conflicts.shows_changes = shows_changes;
                         cx.notify();
                     }))
                     .child(label),
             );
         }
-        let body = if self.ai_conflicts.shows_changes {
+        let body = if self.repo.ai_conflicts.shows_changes {
             self.resolution_changes(results, cx)
         } else {
             let conflicted_title = format!("{} Conflicted {}", count(conflicted.len()), if conflicted.len() == 1 { "file" } else { "files" });
@@ -784,7 +784,7 @@ impl MainWindow {
             div().id("resolution-summary").flex_1().min_h_0().overflow_y_scroll().child(column).into_any_element()
         };
         let left = self.files_left(results);
-        let is_continuing = self.busy.is_some();
+        let is_continuing = self.repo.busy.is_some();
         let can_continue = left.is_empty() && results.retry.is_none() && !is_continuing;
         let help = match (left.contains(&true), left.contains(&false)) {
             (true, false) => Some("The model skipped some files. You'll need to resolve those yourself."),
@@ -803,7 +803,7 @@ impl MainWindow {
             .child(div().flex().flex_shrink_0().child(tabs))
             .child(body)
             .children((!failed.is_empty()).then(|| self.failed_bar(results, failed.len(), cx)))
-            .children(self.ai_conflicts.apply_error.clone().map(|e| sans(div().flex_shrink_0(), &t, text_style::SUBHEADLINE, 400).text_color(t.col(d.delete)).child(e)))
+            .children(self.repo.ai_conflicts.apply_error.clone().map(|e| sans(div().flex_shrink_0(), &t, text_style::SUBHEADLINE, 400).text_color(t.col(d.delete)).child(e)))
             .child(self.ai_conflicts_footer(operation, cx).child(proceed))
     }
 
@@ -825,7 +825,7 @@ impl MainWindow {
             }))
             .child(checkbox(&t, if is_on { Check::On } else { Check::Off }, true))
             .child("Always use AI when conflicts are detected");
-        let is_busy = self.busy.is_some();
+        let is_busy = self.repo.busy.is_some();
         let manual = self.sheet_button("switch-to-manual", "Switch to Manual".into(), false, cx.listener(|this, _, _, cx| this.leave_ai_conflicts(cx)));
         let abort = self.quiet_button("abort-ai-conflicts", &format!("Abort {operation}")).on_click(cx.listener(|this, _, _, cx| this.abort_from_ai_conflicts(cx)));
         div()
@@ -894,10 +894,10 @@ impl MainWindow {
     fn resolution_row(&self, results: &Results, path: &str, problem: Option<String>, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let d = &t.definition;
-        let file = self.snapshot.as_ref().ok().and_then(|s| s.status.files.iter().find(|f| f.path == path));
+        let file = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.files.iter().find(|f| f.path == path));
         let is_open = file.is_some_and(|f| matches!(self.file_conflict(f), Some(FileConflict::Markers(_) | FileConflict::Manual { .. })));
         let deleted = file.and_then(deleted_side);
-        let choice = self.ai_conflicts.choices.get(path).copied();
+        let choice = self.repo.ai_conflicts.choices.get(path).copied();
         let offers_model = problem.is_none();
         let names = self.side_names();
         let branch = |side: Side| match side {
@@ -942,7 +942,7 @@ impl MainWindow {
         if offers_model {
             options.insert(0, option("Use the model's suggestion", None));
         }
-        let full = self.path.join(path.replace('/', "\\"));
+        let full = self.repo.path.join(path.replace('/', "\\"));
         let mut file_options = vec![
             MenuEntry::item("Open with Default App", MenuAction::OpenFile(full.clone())),
             MenuEntry::item("Show in Explorer", MenuAction::ShowInExplorer(full.clone())),
@@ -1039,8 +1039,8 @@ impl MainWindow {
         let names = self.side_names();
         let mut list = div().id("resolution-files").w(px(LIST_WIDTH)).h_full().flex_shrink_0().p(px(6.)).flex().flex_col().overflow_y_scroll().rounded_l(px(d.radii.card)).bg(t.col(d.sidebar));
         for (ix, path) in self.resolution_paths(results).into_iter().enumerate() {
-            let choice = self.ai_conflicts.choices.get(&path).map_or("The model's suggestion".to_string(), |side| names.name(*side));
-            let is_selected = self.ai_conflicts.selected.as_ref() == Some(&path);
+            let choice = self.repo.ai_conflicts.choices.get(&path).map_or("The model's suggestion".to_string(), |side| names.name(*side));
+            let is_selected = self.repo.ai_conflicts.selected.as_ref() == Some(&path);
             let name = path.rsplit('/').next().unwrap_or(&path).to_string();
             list = list.child(
                 div()
@@ -1057,7 +1057,7 @@ impl MainWindow {
                     .when(!is_selected, |r| r.hover(|s| s.bg(t.col(t.definition.hover))))
                     .tooltip(crate::tooltip::tooltip(&t, path.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ai_conflicts.selected = Some(path.clone());
+                        this.repo.ai_conflicts.selected = Some(path.clone());
                         cx.notify();
                     }))
                     .child(sans(div().truncate(), &t, text_style::BODY, 400).text_color(t.col(d.text)).child(name))
@@ -1065,7 +1065,7 @@ impl MainWindow {
             );
         }
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col();
-        let pane = match (&self.ai_conflicts.selected, &self.ai_conflicts.diff.value) {
+        let pane = match (&self.repo.ai_conflicts.selected, &self.repo.ai_conflicts.diff.value) {
             (Some(path), Some(value)) => {
                 let lines = |kind| value.as_ref().map_or(0, |diff| diff.lines.iter().filter(|l| l.kind == kind).count() as u32);
                 let counts = self.count_pills(lines(DiffLineKind::Add), lines(DiffLineKind::Delete)).into_any_element();

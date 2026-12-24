@@ -79,14 +79,14 @@ impl MainWindow {
     // MARK: State
 
     pub(crate) fn operation(&self) -> Option<InProgress> {
-        self.snapshot.as_ref().ok().and_then(|s| s.in_progress.clone())
+        self.repo.snapshot.as_ref().ok().and_then(|s| s.in_progress.clone())
     }
 
     /// The sides' names: in a merge, the current branch and the branch
     /// merged; in a rebase, the branch rebased onto (git's "ours") and the
     /// branch being rebased.
     pub(crate) fn side_names(&self) -> SideNames {
-        let current = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
+        let current = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         match self.operation() {
             Some(InProgress::Merge { theirs }) => SideNames { ours: current, theirs },
             Some(InProgress::Rebase { onto, branch, .. }) => {
@@ -95,7 +95,7 @@ impl MainWindow {
                 let onto = onto.map(|onto| {
                     let is_sha = onto.len() >= 7 && onto.chars().all(|c| c.is_ascii_hexdigit());
                     let named = is_sha
-                        .then(|| self.snapshot.as_ref().ok()?.branches.iter().find(|b| b.tip.starts_with(&onto)).map(|b| b.name.clone()))
+                        .then(|| self.repo.snapshot.as_ref().ok()?.branches.iter().find(|b| b.tip.starts_with(&onto)).map(|b| b.name.clone()))
                         .flatten();
                     named.unwrap_or(onto)
                 });
@@ -112,7 +112,7 @@ impl MainWindow {
         let d = &self.theme.definition;
         let fallback = if side == Side::Ours { d.conflict_ours } else { d.conflict_theirs };
         let name = if side == Side::Ours { names.ours } else { names.theirs };
-        let snapshot = self.snapshot.as_ref().ok();
+        let snapshot = self.repo.snapshot.as_ref().ok();
         match (name, snapshot) {
             (Some(name), Some(s)) if s.status.current_branch.as_deref() == Some(name.as_str()) => d.palette.accent,
             (Some(name), Some(s)) => s.branch_color(&name).unwrap_or(fallback),
@@ -123,36 +123,36 @@ impl MainWindow {
     /// Remembers the files conflicted while an operation runs; forgets
     /// them once it's over.
     pub(crate) fn reconcile_conflicts(&mut self) {
-        let Ok(s) = self.snapshot.as_ref() else { return };
+        let Ok(s) = self.repo.snapshot.as_ref() else { return };
         let conflicted: Vec<String> = s.status.files.iter().filter(|f| espalier_git::is_conflicted(f)).map(|f| f.path.clone()).collect();
         if s.in_progress.is_none() {
-            self.conflicts.seen = conflicted.into_iter().collect();
-            self.conflicts.has_resolved = false;
+            self.repo.conflicts.seen = conflicted.into_iter().collect();
+            self.repo.conflicts.has_resolved = false;
         } else {
-            self.conflicts.has_resolved |= self.conflicts.seen.iter().any(|p| !conflicted.contains(p));
-            self.conflicts.seen.extend(conflicted);
+            self.repo.conflicts.has_resolved |= self.repo.conflicts.seen.iter().any(|p| !conflicted.contains(p));
+            self.repo.conflicts.seen.extend(conflicted);
             let files: BTreeSet<&String> = s.status.files.iter().map(|f| &f.path).collect();
-            self.conflicts.seen.retain(|p| files.contains(p) || s.status.files.is_empty());
+            self.repo.conflicts.seen.retain(|p| files.contains(p) || s.status.files.is_empty());
         }
     }
 
     /// The selected file's text, when it's conflicted and has markers.
     pub(crate) fn load_conflict_text(&mut self, file: &WorkingDirectoryFile) {
-        self.conflicts.text = None;
+        self.repo.conflicts.text = None;
         if !espalier_git::is_conflicted(file) {
             return;
         }
-        if let Ok(bytes) = std::fs::read(self.path.join(&file.path)) {
+        if let Ok(bytes) = std::fs::read(self.repo.path.join(&file.path)) {
             if let Ok(text) = String::from_utf8(bytes) {
                 if parse_conflicts(&text).iter().any(|b| matches!(b, ConflictBlock::Conflict { .. })) {
-                    self.conflicts.text = Some(Rc::new(text));
+                    self.repo.conflicts.text = Some(Rc::new(text));
                 }
             }
         }
     }
 
     pub(crate) fn file_conflict(&self, file: &WorkingDirectoryFile) -> Option<FileConflict> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         if let FileEntry::Conflicted { action, .. } = &file.status {
             if is_deletion_conflict(*action) {
                 use espalier_git::UnmergedEntrySummary as U;
@@ -167,19 +167,19 @@ impl MainWindow {
             let markers = s.conflict_markers.get(&file.path).copied().unwrap_or(0);
             return Some(if markers > 0 { FileConflict::Markers(markers) } else { FileConflict::Resolved { undoable: false } });
         }
-        self.conflicts.seen.contains(&file.path).then_some(FileConflict::Resolved { undoable: s.in_progress.is_some() })
+        self.repo.conflicts.seen.contains(&file.path).then_some(FileConflict::Resolved { undoable: s.in_progress.is_some() })
     }
 
     /// How many of the operation's conflicted files are resolved, of all.
     fn resolved_count(&self) -> (usize, usize) {
-        let files = self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default();
+        let files = self.repo.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default();
         let states: Vec<FileConflict> = files.iter().filter_map(|f| self.file_conflict(f)).collect();
         (states.iter().filter(|s| matches!(s, FileConflict::Resolved { .. })).count(), states.len())
     }
 
     /// The first file still in conflict, for refusing a commit.
     pub(crate) fn unresolved_file(&self) -> Option<String> {
-        let files = self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default();
+        let files = self.repo.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default();
         self.unresolved_among(&files).into_iter().next()
     }
 
@@ -195,7 +195,7 @@ impl MainWindow {
     // MARK: Intents
 
     pub(crate) fn request_merge(&mut self, branch: String, squash: bool, cx: &mut Context<Self>) {
-        let Some(current) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
+        let Some(current) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
         let target = branch.clone();
         let label = if squash { "Squashing and merging" } else { "Merging" };
         self.run(
@@ -215,11 +215,11 @@ impl MainWindow {
                 );
                 if conflicted {
                     // Git's message for the merge commit, or a squash's.
-                    let dir = this.snapshot.as_ref().map(|s| s.git_dir.clone()).ok();
+                    let dir = this.repo.snapshot.as_ref().map(|s| s.git_dir.clone()).ok();
                     let message = dir.and_then(|d| {
                         merge_message(&d).or_else(|| std::fs::read_to_string(d.join("SQUASH_MSG")).ok().map(|m| first_paragraph(&m)))
                     });
-                    this.pending_message = message.or_else(|| Some(format!("Merge branch '{branch}' into {current}")));
+                    this.repo.pending_message = message.or_else(|| Some(format!("Merge branch '{branch}' into {current}")));
                 }
             },
         );
@@ -229,13 +229,13 @@ impl MainWindow {
     pub(crate) fn finish_without_cx(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String, up_to_date: String) {
         match result {
             Ok(OperationResult::Completed) => {
-                self.place = Place::History;
-                self.notice = Some(Notice::done(done));
+                self.repo.place = Place::History;
+                self.repo.notice = Some(Notice::done(done));
             }
-            Ok(OperationResult::AlreadyUpToDate) => self.notice = Some(Notice::done(up_to_date)),
+            Ok(OperationResult::AlreadyUpToDate) => self.repo.notice = Some(Notice::done(up_to_date)),
             Ok(OperationResult::Conflicts) => {
-                self.place = Place::Changes;
-                self.notice = None;
+                self.repo.place = Place::Changes;
+                self.repo.notice = None;
             }
             Err(error) => self.fail(&error, None),
         }
@@ -245,7 +245,7 @@ impl MainWindow {
     /// resolved in it.
     pub(crate) fn abort_operation(&mut self, cx: &mut Context<Self>) {
         let Some(operation) = self.operation() else { return };
-        if !self.conflicts.has_resolved && self.resolved_count().0 == 0 {
+        if !self.repo.conflicts.has_resolved && self.resolved_count().0 == 0 {
             return self.abort_operation_now(cx);
         }
         let name = operation.name();
@@ -280,8 +280,8 @@ impl MainWindow {
                 if let Err(error) = result {
                     this.fail(&error, None);
                 }
-                this.conflicts.seen.clear();
-                this.pending_message = Some(String::new());
+                this.repo.conflicts.seen.clear();
+                this.repo.pending_message = Some(String::new());
             },
         );
     }
@@ -290,7 +290,7 @@ impl MainWindow {
     pub(crate) fn continue_operation(&mut self, cx: &mut Context<Self>) {
         let Some(operation) = self.operation() else { return };
         if let Some(path) = self.unresolved_file() {
-            self.changes.error = Some(format!("Resolve the conflicts in {path} first."));
+            self.repo.changes.error = Some(format!("Resolve the conflicts in {path} first."));
             cx.notify();
             return;
         }
@@ -329,10 +329,10 @@ impl MainWindow {
                 );
             }
             _ => {
-                let summary = self.changes.summary.read(cx).text().trim().to_string();
-                let description = self.changes.description.read(cx).text().trim().to_string();
+                let summary = self.repo.changes.summary.read(cx).text().trim().to_string();
+                let description = self.repo.changes.description.read(cx).text().trim().to_string();
                 if summary.is_empty() {
-                    self.changes.error = Some("Enter a summary to commit".into());
+                    self.repo.changes.error = Some("Enter a summary to commit".into());
                     cx.notify();
                     return;
                 }
@@ -343,8 +343,8 @@ impl MainWindow {
                     move |rt, path, opts| commit_merge(rt, path, &message, opts),
                     move |this, result| match result {
                         Ok(()) => {
-                            this.conflicts.seen.clear();
-                            this.pending_message = Some(String::new());
+                            this.repo.conflicts.seen.clear();
+                            this.repo.pending_message = Some(String::new());
                         }
                         Err(error) => this.fail(&error, None),
                     },
@@ -354,7 +354,7 @@ impl MainWindow {
     }
 
     pub(crate) fn use_side(&mut self, file_path: String, side: Side, cx: &mut Context<Self>) {
-        let Some(file) = self.snapshot.as_ref().ok().and_then(|s| s.status.files.iter().find(|f| f.path == file_path).cloned()) else { return };
+        let Some(file) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.files.iter().find(|f| f.path == file_path).cloned()) else { return };
         self.run(
             "Resolving".into(),
             cx,
@@ -384,7 +384,7 @@ impl MainWindow {
     /// Settles one conflict of the shown file with a side, as long as the
     /// file is still the text that was shown.
     pub(crate) fn resolve_block(&mut self, file_path: String, index: usize, choice: BlockChoice, cx: &mut Context<Self>) {
-        let Some(text) = self.conflicts.text.as_ref().map(|t| t.to_string()) else { return };
+        let Some(text) = self.repo.conflicts.text.as_ref().map(|t| t.to_string()) else { return };
         self.run(
             "Resolving".into(),
             cx,
@@ -401,7 +401,7 @@ impl MainWindow {
 
     /// Whether an operation is in progress, with a branch on each side.
     fn has_sides(&self) -> bool {
-        self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some())
+        self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some())
     }
 
     /// The menu of a conflicted file: its sides, Mark as Resolved, Undo,
@@ -415,7 +415,7 @@ impl MainWindow {
 
     pub(crate) fn conflict_menu(&self, file: &WorkingDirectoryFile) -> Vec<MenuEntry> {
         let names = self.side_names();
-        let full = self.path.join(file.path.replace('/', "\\"));
+        let full = self.repo.path.join(file.path.replace('/', "\\"));
         let mut entries = Vec::new();
         match self.file_conflict(file) {
             Some(FileConflict::Markers(_) | FileConflict::Manual { .. }) => {
@@ -460,16 +460,16 @@ impl MainWindow {
     /// Puts git's message for a merge in the empty composer, once: the
     /// merge may have started outside the app.
     pub(crate) fn follow_merge_message(&mut self, cx: &mut Context<Self>) {
-        let merge = self.snapshot.as_ref().ok().filter(|s| matches!(s.in_progress, Some(InProgress::Merge { .. })));
+        let merge = self.repo.snapshot.as_ref().ok().filter(|s| matches!(s.in_progress, Some(InProgress::Merge { .. })));
         let merge = merge.map(|s| (s.status.current_tip.clone(), s.git_dir.clone()));
         let tip = merge.as_ref().map(|(tip, _)| tip.clone());
-        if self.conflicts.message_for == tip {
+        if self.repo.conflicts.message_for == tip {
             return;
         }
-        self.conflicts.message_for = tip;
-        let is_empty = self.changes.summary.read(cx).text().is_empty() && self.changes.description.read(cx).text().is_empty();
-        if let (Some((_, dir)), None, true) = (merge, &self.pending_message, is_empty) {
-            self.pending_message = merge_message(&dir);
+        self.repo.conflicts.message_for = tip;
+        let is_empty = self.repo.changes.summary.read(cx).text().is_empty() && self.repo.changes.description.read(cx).text().is_empty();
+        if let (Some((_, dir)), None, true) = (merge, &self.repo.pending_message, is_empty) {
+            self.repo.pending_message = merge_message(&dir);
         }
     }
 
@@ -514,10 +514,10 @@ impl MainWindow {
         }
         let is_merge = matches!(operation, Some(InProgress::Merge { .. }));
         // The composer shows a merge's own error.
-        let error = self.ai_conflicts.start_error.clone().or_else(|| self.changes.error.clone().filter(|_| !is_merge && operation.is_some()));
+        let error = self.repo.ai_conflicts.start_error.clone().or_else(|| self.repo.changes.error.clone().filter(|_| !is_merge && operation.is_some()));
         let subtitle = error.clone().or_else(|| (!parts.is_empty()).then(|| parts.join(" · ")));
         let has_untracked = || {
-            let files = self.snapshot.as_ref().map(|s| s.status.files.as_slice()).unwrap_or_default();
+            let files = self.repo.snapshot.as_ref().map(|s| s.status.files.as_slice()).unwrap_or_default();
             files.iter().any(|f| f.status.kind() == espalier_git::AppFileStatusKind::Untracked)
         };
         let detail = match &operation {
@@ -527,7 +527,7 @@ impl MainWindow {
         };
         let tone = if is_resolved { d.add } else { d.modified };
         let line = |text: String, color: Dynamic| sans(div().truncate(), &t, text_style::SUBHEADLINE, 400).text_color(t.col(color)).child(text);
-        let busy = self.busy.is_some();
+        let busy = self.repo.busy.is_some();
         let abort = operation.as_ref().map(|op| {
             self.small_button("abort-operation", &format!("Abort {}", op.name()))
                 .h(px(metrics::control::REGULAR))
@@ -535,7 +535,7 @@ impl MainWindow {
                 .when(!busy, |b| b.on_click(cx.listener(|this, _, _, cx| this.abort_operation(cx))))
         });
         let finish = operation.as_ref().map(|op| {
-            let lacks_summary = is_merge && self.changes.summary.read(cx).text().trim().is_empty();
+            let lacks_summary = is_merge && self.repo.changes.summary.read(cx).text().trim().is_empty();
             let help = if !is_resolved {
                 Some("Resolve all conflicts before continuing")
             } else if lacks_summary {
@@ -543,7 +543,7 @@ impl MainWindow {
             } else {
                 None
             };
-            let title = match self.busy.as_deref() {
+            let title = match self.repo.busy.as_deref() {
                 Some("Committing merge") => "Committing Merge…".to_string(),
                 _ if is_merge => "Commit Merge".to_string(),
                 _ => format!("Continue {}", op.name()),
@@ -610,10 +610,10 @@ impl MainWindow {
     /// then each side of each conflict under a header in its branch's
     /// color with its Use <branch>'s Version button.
     pub(crate) fn conflict_blocks(&self, file_path: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(text) = self.conflicts.text.clone() else {
+        let Some(text) = self.repo.conflicts.text.clone() else {
             // A side deleted the file: there's no text to merge, only a
             // version to pick.
-            let file = self.snapshot.as_ref().ok()?.status.files.iter().find(|f| f.path == file_path)?.clone();
+            let file = self.repo.snapshot.as_ref().ok()?.status.files.iter().find(|f| f.path == file_path)?.clone();
             let Some(FileConflict::Manual { .. }) = self.file_conflict(&file) else { return None };
             let t = self.theme;
             let names = self.side_names();

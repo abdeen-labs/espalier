@@ -63,6 +63,7 @@ impl CoAuthor {
 
 pub(crate) struct CoAuthors {
     pub shown: bool,
+    pub follows_blur: bool,
     pub authors: Vec<CoAuthor>,
     pub field: Entity<TextField>,
     /// The completions under the field, and the highlighted one.
@@ -83,18 +84,11 @@ impl CoAuthors {
         let look = look(theme);
         let field = cx.new(|cx| TextField::new(cx, "Add co-author…", false, look));
         cx.subscribe(&field, |this, _, event, cx| this.co_author_event(event, cx)).detach();
-        Self { shown: false, authors: Vec::new(), field, matches: Vec::new(), highlighted: 0, accepted: None, people: None }
+        Self { shown: false, authors: Vec::new(), field, matches: Vec::new(), highlighted: 0, accepted: None, people: None, follows_blur: false }
     }
 
     pub fn restyle(&mut self, theme: &espalier_theme::Theme, cx: &mut Context<MainWindow>) {
         self.field.update(cx, |f, cx| f.set_look(look(theme), cx));
-    }
-
-    pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
-        self.shown = false;
-        self.authors.clear();
-        self.matches.clear();
-        self.field.update(cx, |f, cx| f.set_text("", cx));
     }
 
     /// The trailers for the co-authors that are known.
@@ -134,11 +128,11 @@ impl MainWindow {
     /// Whether commits here can credit co-authors: on GitHub, outside a
     /// merge.
     pub(crate) fn takes_co_authors(&self) -> bool {
-        self.github.link.is_some() && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
+        self.github.link.is_some() && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
     }
 
     pub(crate) fn toggle_co_authors(&mut self, cx: &mut Context<Self>) {
-        let co = &mut self.changes.co_authors;
+        let co = &mut self.repo.changes.co_authors;
         co.shown = !co.shown;
         co.matches.clear();
         if co.shown {
@@ -148,19 +142,19 @@ impl MainWindow {
     }
 
     fn co_author_event(&mut self, event: &FieldEvent, cx: &mut Context<Self>) {
-        let count = self.changes.co_authors.matches.len();
+        let count = self.repo.changes.co_authors.matches.len();
         match event {
             FieldEvent::Changed => self.co_author_typed(cx),
-            FieldEvent::Next | FieldEvent::Key(ListKey::Accept | ListKey::Tab) if count > 0 => self.accept_match(self.changes.co_authors.highlighted, cx),
+            FieldEvent::Next | FieldEvent::Key(ListKey::Accept | ListKey::Tab) if count > 0 => self.accept_match(self.repo.changes.co_authors.highlighted, cx),
             FieldEvent::Next => self.finish_co_author(cx),
             FieldEvent::Submit => self.commit(cx),
-            FieldEvent::Key(ListKey::Down) => self.changes.co_authors.highlighted = (self.changes.co_authors.highlighted + 1).min(count.saturating_sub(1)),
-            FieldEvent::Key(ListKey::Up) => self.changes.co_authors.highlighted = self.changes.co_authors.highlighted.saturating_sub(1),
+            FieldEvent::Key(ListKey::Down) => self.repo.changes.co_authors.highlighted = (self.repo.changes.co_authors.highlighted + 1).min(count.saturating_sub(1)),
+            FieldEvent::Key(ListKey::Up) => self.repo.changes.co_authors.highlighted = self.repo.changes.co_authors.highlighted.saturating_sub(1),
             FieldEvent::Key(ListKey::Close) => self.show_matches(Vec::new(), cx),
             FieldEvent::Key(ListKey::Accept | ListKey::Tab) => {}
             FieldEvent::DeleteBeforeStart => {
-                if self.changes.co_authors.field.read(cx).text().is_empty() {
-                    self.changes.co_authors.authors.pop();
+                if self.repo.changes.co_authors.field.read(cx).text().is_empty() {
+                    self.repo.changes.co_authors.authors.pop();
                 }
             }
         }
@@ -168,19 +162,30 @@ impl MainWindow {
     }
 
     /// Makes what's in the field a co-author.
+    /// Leaving the co-authors' field makes what was typed one. Each
+    /// repository has a field of its own.
+    pub(crate) fn follow_co_author_field(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
+        if self.repo.changes.co_authors.follows_blur {
+            return;
+        }
+        self.repo.changes.co_authors.follows_blur = true;
+        let field = gpui::Focusable::focus_handle(self.repo.changes.co_authors.field.read(cx), cx);
+        cx.on_blur(&field, window, |this, _, cx| this.finish_co_author(cx)).detach();
+    }
+
     pub(crate) fn finish_co_author(&mut self, cx: &mut Context<Self>) {
         self.show_matches(Vec::new(), cx);
-        let text = self.changes.co_authors.field.read(cx).text().to_string();
+        let text = self.repo.changes.co_authors.field.read(cx).text().to_string();
         if text.trim().is_empty() {
             return;
         }
-        self.changes.co_authors.field.update(cx, |f, cx| f.set_text("", cx));
+        self.repo.changes.co_authors.field.update(cx, |f, cx| f.set_text("", cx));
         self.add_co_author(&text, cx);
     }
 
     fn add_co_author(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(author) = CoAuthor::typed(text) else { return };
-        self.changes.co_authors.authors.push(author.clone());
+        self.repo.changes.co_authors.authors.push(author.clone());
         if let CoAuthor::Unknown { login, .. } = author {
             self.find_co_author(login, cx);
         }
@@ -188,24 +193,24 @@ impl MainWindow {
     }
 
     fn co_author_typed(&mut self, cx: &mut Context<Self>) {
-        let text = self.changes.co_authors.field.read(cx).text().to_string();
+        let text = self.repo.changes.co_authors.field.read(cx).text().to_string();
         // A comma ends a co-author.
         if let Some((done, rest)) = text.rsplit_once(',') {
             for part in done.split(',') {
                 self.add_co_author(part, cx);
             }
-            self.changes.co_authors.field.update(cx, |f, cx| f.set_text(rest, cx));
+            self.repo.changes.co_authors.field.update(cx, |f, cx| f.set_text(rest, cx));
             return;
         }
-        if self.changes.co_authors.accepted.take().is_some_and(|a| a == text) || text.trim().is_empty() {
+        if self.repo.changes.co_authors.accepted.take().is_some_and(|a| a == text) || text.trim().is_empty() {
             self.show_matches(Vec::new(), cx);
             return;
         }
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         self.with_people(cx, move |this, people, cx| {
             // The text may have changed while they were read.
-            let co = &this.changes.co_authors;
-            if this.path != path || co.field.read(cx).text() != text {
+            let co = &this.repo.changes.co_authors;
+            if this.repo.path != path || co.field.read(cx).text() != text {
                 return;
             }
             let own = this.github.link.as_ref().and_then(|l| l.account.as_ref()).map(|a| a.login.clone());
@@ -220,7 +225,7 @@ impl MainWindow {
     }
 
     fn show_matches(&mut self, matches: Vec<Person>, cx: &mut Context<Self>) {
-        let co = &mut self.changes.co_authors;
+        let co = &mut self.repo.changes.co_authors;
         // The highlight stays with its person.
         let old = co.matches.get(co.highlighted).map(|p| p.login.clone());
         co.highlighted = matches.iter().position(|p| Some(&p.login) == old.as_ref()).unwrap_or(0);
@@ -231,12 +236,12 @@ impl MainWindow {
     }
 
     fn accept_match(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(person) = self.changes.co_authors.matches.get(ix) else { return };
-        let has_at = self.changes.co_authors.field.read(cx).text().trim_start().starts_with('@');
+        let Some(person) = self.repo.changes.co_authors.matches.get(ix) else { return };
+        let has_at = self.repo.changes.co_authors.field.read(cx).text().trim_start().starts_with('@');
         let text = format!("{}{}", if has_at { "@" } else { "" }, person.login);
-        self.changes.co_authors.accepted = Some(text.clone());
+        self.repo.changes.co_authors.accepted = Some(text.clone());
         self.show_matches(Vec::new(), cx);
-        self.changes.co_authors.field.update(cx, |f, cx| f.set_text(&text, cx));
+        self.repo.changes.co_authors.field.update(cx, |f, cx| f.set_text(&text, cx));
     }
 
     /// Hands the repository's people to `then`, reading them first when
@@ -245,7 +250,7 @@ impl MainWindow {
         let Some((target, account)) = self.github.link.as_ref().and_then(|l| Some((l.target.clone(), l.account.clone()?))) else {
             return then(self, &[], cx);
         };
-        if let Some((_, _, people)) = self.changes.co_authors.people.as_ref().filter(|(t, at, _)| *t == target && at.elapsed() < PEOPLE_LAST) {
+        if let Some((_, _, people)) = self.repo.changes.co_authors.people.as_ref().filter(|(t, at, _)| *t == target && at.elapsed() < PEOPLE_LAST) {
             let people = people.clone();
             return then(self, &people, cx);
         }
@@ -259,7 +264,7 @@ impl MainWindow {
             let read = read.await;
             this.update(cx, |this, cx| {
                 let people = read.unwrap_or_default();
-                this.changes.co_authors.people = Some((target, Instant::now(), people.clone()));
+                this.repo.changes.co_authors.people = Some((target, Instant::now(), people.clone()));
                 then(this, &people, cx);
             })
             .ok();
@@ -291,7 +296,7 @@ impl MainWindow {
     }
 
     fn found_co_author(&mut self, typed: &str, person: Option<Person>, cx: &mut Context<Self>) {
-        for author in &mut self.changes.co_authors.authors {
+        for author in &mut self.repo.changes.co_authors.authors {
             if matches!(author, CoAuthor::Unknown { login, is_searching: true } if login == typed) {
                 *author = match &person {
                     Some(p) => CoAuthor::Known { name: p.name.clone().unwrap_or_else(|| p.login.clone()), email: p.email.clone(), login: Some(p.login.clone()) },
@@ -304,13 +309,13 @@ impl MainWindow {
 
     /// The tokens and the field, wrapping onto more rows as they fill.
     pub(crate) fn co_authors_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let co = &self.changes.co_authors;
+        let co = &self.repo.changes.co_authors;
         if !co.shown || !self.takes_co_authors() {
             return None;
         }
         let t = self.theme;
         let d = &t.definition;
-        let is_editable = !self.changes.committing && !self.ai.is_generating();
+        let is_editable = !self.repo.changes.committing && !self.ai.is_generating();
         let mut row = div().flex().flex_wrap().items_center().gap(px(4.));
         for (ix, author) in co.authors.iter().enumerate() {
             let is_missing = matches!(author, CoAuthor::Unknown { is_searching: false, .. });
@@ -343,8 +348,8 @@ impl MainWindow {
                         .flex_shrink_0()
                         .cursor_pointer()
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if ix < this.changes.co_authors.authors.len() {
-                                this.changes.co_authors.authors.remove(ix);
+                            if ix < this.repo.changes.co_authors.authors.len() {
+                                this.repo.changes.co_authors.authors.remove(ix);
                             }
                             cx.notify();
                         }))
@@ -371,13 +376,13 @@ impl MainWindow {
 
     /// The completions: logins, with names after them.
     fn matches_card(&self, cx: &mut Context<Self>) -> AnyElement {
-        let co = &self.changes.co_authors;
+        let co = &self.repo.changes.co_authors;
         let rows: Vec<_> = co.matches.iter().map(|p| (format!("@{}", p.login), p.name.clone())).collect();
         self.suggestions_card(
             "co-author-matches",
             &rows,
             co.highlighted,
-            |this, ix| std::mem::replace(&mut this.changes.co_authors.highlighted, ix) != ix,
+            |this, ix| std::mem::replace(&mut this.repo.changes.co_authors.highlighted, ix) != ix,
             |this, ix, cx| this.accept_match(ix, cx),
             cx,
         )

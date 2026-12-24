@@ -76,7 +76,7 @@ impl MainWindow {
         let saved = if kind == ToolKind::Editor { p.custom_editor.clone() } else { p.custom_shell.clone() };
         let fields = self.tool_fields(saved.as_ref(), cx);
         self.pending_focus = Some(fields.path.focus_handle(cx));
-        self.sheet = Some(Sheet::CustomTool(Box::new(CustomToolSheet { kind, fields })));
+        self.repo.sheet = Some(Sheet::CustomTool(Box::new(CustomToolSheet { kind, fields })));
         cx.notify();
     }
 
@@ -84,7 +84,7 @@ impl MainWindow {
     pub(crate) fn save_custom_tool(&mut self, sheet: Box<CustomToolSheet>, cx: &mut Context<Self>) {
         let tool = sheet.fields.value(cx);
         if !tool.is_valid() {
-            self.sheet = Some(Sheet::CustomTool(sheet));
+            self.repo.sheet = Some(Sheet::CustomTool(sheet));
             return;
         }
         let p = &mut self.store.preferences;
@@ -104,12 +104,12 @@ impl MainWindow {
             _ => ToolChoice::Configure,
         };
         let fields = self.tool_fields(custom.as_ref(), cx);
-        self.sheet = Some(Sheet::OpenWith(Box::new(OpenWithSheet { path, choice, fields })));
+        self.repo.sheet = Some(Sheet::OpenWith(Box::new(OpenWithSheet { path, choice, fields })));
         cx.notify();
     }
 
     pub(crate) fn choose_tool(&mut self, choice: ToolChoice, cx: &mut Context<Self>) {
-        if let Some(Sheet::OpenWith(sheet)) = &mut self.sheet {
+        if let Some(Sheet::OpenWith(sheet)) = &mut self.repo.sheet {
             if choice == ToolChoice::Configure {
                 self.pending_focus = Some(sheet.fields.path.focus_handle(cx));
             }
@@ -125,7 +125,7 @@ impl MainWindow {
             ToolChoice::Configure => Some(sheet.fields.value(cx)).filter(CustomTool::is_valid).map(|t| Tool::custom(&t)),
         };
         let Some(tool) = tool else {
-            self.sheet = Some(Sheet::OpenWith(sheet));
+            self.repo.sheet = Some(Sheet::OpenWith(sheet));
             return;
         };
         self.report_opening(Some(integrations::open_in_editor(&tool, &sheet.path)));
@@ -138,7 +138,7 @@ impl MainWindow {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(chosen) = paths.into_iter().next() else { return };
             this.update(cx, |this, cx| {
-                let field = match &this.sheet {
+                let field = match &this.repo.sheet {
                     Some(Sheet::CustomTool(s)) => s.fields.path.clone(),
                     Some(Sheet::OpenWith(s)) => s.fields.path.clone(),
                     _ => return,

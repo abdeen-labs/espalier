@@ -184,8 +184,8 @@ impl MainWindow {
 
     /// Looks at why the repository's state couldn't be read.
     pub(crate) fn note_availability(&mut self) {
-        self.unavailable = match (&self.snapshot, &self.runtime) {
-            (Err(_), Some(runtime)) => match repository_type(runtime, &self.path, &ExecOptions::default()) {
+        self.repo.unavailable = match (&self.repo.snapshot, &self.runtime) {
+            (Err(_), Some(runtime)) => match repository_type(runtime, &self.repo.path, &ExecOptions::default()) {
                 Ok(RepositoryType::Unsafe(path)) => Some(Unavailable::Unsafe(path)),
                 Ok(RepositoryType::Missing | RepositoryType::Bare) => Some(Unavailable::Missing),
                 _ => None,
@@ -197,21 +197,21 @@ impl MainWindow {
     pub(crate) fn unavailable_place(&self, error: &str, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let warning = Some(t.definition.modified);
-        let name = self.store.display_name(&self.path);
-        let path = self.path.clone();
+        let name = self.store.display_name(&self.repo.path);
+        let path = self.repo.path.clone();
         let remove = self.sheet_button("missing-remove", "Remove".into(), false, cx.listener(move |this, _, _, cx| this.request_remove_repository(path.clone(), cx)));
         let actions = div().flex().gap(px(metrics::INSET_SMALL)).child(remove);
         let message = |symbol, title| Message { symbol, title, tint: warning, tiles: Some(Tiles::Fan), is_large: true };
-        match &self.unavailable {
+        match &self.repo.unavailable {
             None => self.plain_message(Icon::StatusWarning, "Couldn't Load Repository", Some(error), warning, None),
             Some(Unavailable::Missing) => {
                 let description = self.rich_line(
                     "missing-description",
-                    vec![Run::Plain(format!("It was last seen at {}. ", self.path.display())), Run::Link("Check again.".into(), Go::CheckAgain)],
+                    vec![Run::Plain(format!("It was last seen at {}. ", self.repo.path.display())), Run::Link("Check again.".into(), Go::CheckAgain)],
                     text_style::BODY,
                     cx,
                 );
-                let again = self.store.record(&self.path).and_then(|r| r.remote.clone()).filter(|url| !url.is_empty());
+                let again = self.store.record(&self.repo.path).and_then(|r| r.remote.clone()).filter(|url| !url.is_empty());
                 let actions = actions
                     .children(again.map(|url| self.sheet_button("clone-again", "Clone Again".into(), false, cx.listener(move |this, _, _, cx| this.clone_again(url.clone(), cx)))))
                     .child(self.sheet_button("locate", "Locate…".into(), true, cx.listener(|this, _, _, cx| this.locate_repository(cx))));
@@ -237,7 +237,7 @@ impl MainWindow {
 
     /// Reads the repository again, and shows it if it's back.
     pub(crate) fn check_repository_again(&mut self, cx: &mut Context<Self>) {
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         self.show_repository(path, cx);
     }
 
@@ -253,7 +253,7 @@ impl MainWindow {
     }
 
     fn locate_repository(&mut self, cx: &mut Context<Self>) {
-        let from = self.path.clone();
+        let from = self.repo.path.clone();
         let paths = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Locate".into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = paths.await else { return };
@@ -280,14 +280,14 @@ impl MainWindow {
     }
 
     fn refuse(&mut self, message: String, cx: &mut Context<Self>) {
-        self.notice = Some(Notice::error(message));
+        self.repo.notice = Some(Notice::error(message));
         cx.notify();
     }
 
     /// Clones the missing repository into the folder it was in.
     fn clone_again(&mut self, url: String, cx: &mut Context<Self>) {
-        let account = self.store.record(&self.path).and_then(|r| r.account.clone()).filter(|key| !key.is_empty());
-        self.begin_clone(crate::cloning::CloneRequest { url, path: self.path.clone(), default_branch: None, account, link: None, is_again: true }, cx);
+        let account = self.store.record(&self.repo.path).and_then(|r| r.account.clone()).filter(|key| !key.is_empty());
+        self.begin_clone(crate::cloning::CloneRequest { url, path: self.repo.path.clone(), default_branch: None, account, link: None, is_again: true }, cx);
     }
 
     // MARK: Nothing to commit
@@ -295,7 +295,7 @@ impl MainWindow {
     /// What to do next: the stash, publishing, pulling, pushing, or a pull
     /// request, in that order.
     fn primary_suggestion(&self) -> Option<Suggestion> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let branch = s.status.current_branch.clone().filter(|_| s.status.current_tip.is_some())?;
         let is_github = self.github.link.is_some();
         let place = if is_github { "GitHub" } else { "the remote" };

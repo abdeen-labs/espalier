@@ -79,7 +79,7 @@ impl MainWindow {
         };
         let name = self.plain_field("repository name", &name, cx);
         window.focus(&name.focus_handle(cx), cx);
-        self.sheet = Some(Sheet::CreateRepository(Box::new(CreateSheet {
+        self.repo.sheet = Some(Sheet::CreateRepository(Box::new(CreateSheet {
             name,
             description: self.plain_field("", "", cx),
             path: self.plain_field("", &base.to_string_lossy(), cx),
@@ -99,7 +99,7 @@ impl MainWindow {
     }
 
     fn create_sheet(&mut self) -> Option<&mut CreateSheet> {
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::CreateRepository(sheet)) => Some(sheet),
             _ => None,
         }
@@ -118,7 +118,7 @@ impl MainWindow {
     /// Looks at the folder named, whenever it's another.
     pub(crate) fn follow_create(&mut self, cx: &mut Context<Self>) {
         let Some(runtime) = self.runtime.clone() else { return };
-        let Some(Sheet::CreateRepository(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::CreateRepository(sheet)) = &mut self.repo.sheet else { return };
         if sheet.is_creating {
             return;
         }
@@ -163,7 +163,7 @@ impl MainWindow {
 
     pub(crate) fn create_repository_now(&mut self, mut sheet: Box<CreateSheet>, cx: &mut Context<Self>) {
         let (Some(runtime), Some(path)) = (self.runtime.clone(), sheet.full_path(cx)) else {
-            self.sheet = Some(Sheet::CreateRepository(sheet));
+            self.repo.sheet = Some(Sheet::CreateRepository(sheet));
             return;
         };
         let (request, account) = (sheet.request(cx), sheet.account.clone());
@@ -176,7 +176,7 @@ impl MainWindow {
         for field in [&sheet.name, &sheet.description, &sheet.path] {
             field.update(cx, |f, cx| f.set_read_only(true, cx));
         }
-        self.sheet = Some(Sheet::CreateRepository(sheet));
+        self.repo.sheet = Some(Sheet::CreateRepository(sheet));
         let made = cx.background_executor().spawn({
             let (runtime, path) = (runtime.clone(), path.clone());
             async move { init_repository(&runtime, &path, &ExecOptions::default()) }
@@ -214,10 +214,10 @@ impl MainWindow {
             });
             let failures = filled.await.unwrap_or_else(|error| vec![espalier_git::describe_error(&error)]);
             let _ = this.update(cx, |this, cx| {
-                this.sheet = None;
+                this.repo.sheet = None;
                 this.open_repository(&path, cx);
                 for message in failures {
-                    this.waiting_sheets.push(Sheet::Report { title: "Couldn't Create Repository".into(), message });
+                    this.repo.waiting_sheets.push(Sheet::Report { title: "Couldn't Create Repository".into(), message });
                 }
                 cx.notify();
             });
@@ -228,7 +228,7 @@ impl MainWindow {
 
     fn add_instead(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.create_sheet().and_then(|s| s.looked_at.clone()) else { return };
-        self.sheet = None;
+        self.repo.sheet = None;
         self.add_paths(&[path], cx);
     }
 

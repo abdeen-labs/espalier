@@ -182,7 +182,7 @@ impl MainWindow {
 
     pub(crate) fn open_compare_to_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pick = self.branch_pick(None, true, window, cx);
-        self.sheet = Some(Sheet::CompareBranch(pick));
+        self.repo.sheet = Some(Sheet::CompareBranch(pick));
         cx.notify();
     }
 
@@ -221,7 +221,7 @@ impl MainWindow {
         window.focus(&filter.read(cx).focus_handle(cx), cx);
 
         if let Some(runtime) = self.runtime.clone() {
-            let path = self.path.clone();
+            let path = self.repo.path.clone();
             let task = cx.background_executor().spawn(async move { read_facts(&runtime, &path, is_sheet) });
             cx.spawn(async move |this, cx| {
                 let facts = task.await;
@@ -242,27 +242,27 @@ impl MainWindow {
     /// The branch highlighted at first: the current one, or for a pick the
     /// default branch unless that's the current one.
     fn first_picked(&self, method: Option<MergeMethod>) -> Option<String> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let current = s.status.current_branch.as_ref().map(|b| format!("refs/heads/{b}"));
         if method.is_some() { s.default_ref.clone().filter(|r| Some(r) != current.as_ref()) } else { current }
     }
 
     fn shown_pick(&self) -> Option<&BranchPick> {
-        match (&self.sheet, &self.popover) {
+        match (&self.repo.sheet, &self.popover) {
             (Some(Sheet::CompareBranch(pick) | Sheet::CherryPick { pick, .. }), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
             _ => None,
         }
     }
 
     fn shown_pick_mut(&mut self) -> Option<&mut BranchPick> {
-        match (&mut self.sheet, &mut self.popover) {
+        match (&mut self.repo.sheet, &mut self.popover) {
             (Some(Sheet::CompareBranch(pick) | Sheet::CherryPick { pick, .. }), _) | (None, Some(Popover::Branches(pick))) => Some(pick),
             _ => None,
         }
     }
 
     fn pick_groups(&self, pick: &BranchPick, filter: &str) -> Vec<(Kind, Vec<Entry>)> {
-        let Ok(s) = &self.snapshot else { return Vec::new() };
+        let Ok(s) = &self.repo.snapshot else { return Vec::new() };
         groups(&Content::of(s, "").leading, &s.branches, &s.remote_branches, s.default_ref.as_deref(), pick.leaves_out_current(), filter)
     }
 
@@ -351,15 +351,15 @@ impl MainWindow {
 
     /// Opens New Branch… named as the filter that matched nothing.
     fn create_picked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.sheet, Some(Sheet::CherryPick { .. })) {
-            if let Some(Sheet::CherryPick { shas, pick, .. }) = self.sheet.take() {
+        if matches!(self.repo.sheet, Some(Sheet::CherryPick { .. })) {
+            if let Some(Sheet::CherryPick { shas, pick, .. }) = self.repo.sheet.take() {
                 self.open_branch_for_picks(shas, pick.query.trim(), window, cx);
             }
             return;
         }
         let Some(Popover::Branches(pick)) = self.popover.take() else { return };
         self.open_new_branch(window, cx);
-        if let Some(Sheet::NewBranch { name, .. }) = &self.sheet {
+        if let Some(Sheet::NewBranch { name, .. }) = &self.repo.sheet {
             name.update(cx, |field, cx| field.set_text(pick.query.trim(), cx));
         }
         cx.notify();
@@ -380,7 +380,7 @@ impl MainWindow {
     pub(crate) fn branch_popover(&self, pick: &BranchPick, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;
         let d = &t.definition;
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let hairline = || div().h(px(1.)).flex_shrink_0().bg(t.col(d.line));
         let title = if pick.method.is_some() { "Choose a Branch" } else { "Branches" };
         let new_branch = pick.method.is_none().then(|| {
@@ -547,7 +547,7 @@ impl MainWindow {
     fn pick_row(&self, pick: &BranchPick, entry: Entry, is_default: bool, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
         let d = &t.definition;
-        let color = match &self.snapshot {
+        let color = match &self.repo.snapshot {
             Ok(s) if entry.is_remote => s.remote_branch_color(&entry.name),
             Ok(s) => s.branch_color(&entry.name).unwrap_or(d.trunk()),
             Err(_) => d.trunk(),
@@ -559,7 +559,7 @@ impl MainWindow {
             sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, if entry.is_current { 600 } else { 500 }).child(entry.name.clone())
         };
         let facts = pick.facts.get(&entry.reference);
-        let current = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_default();
+        let current = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_default();
         let counts = facts.and_then(|f| f.behind_ahead).filter(|c| *c != (0, 0) && !pick.is_cherry_pick).map(|(behind, ahead)| {
             let text = [(behind, '↓'), (ahead, '↑')].into_iter().filter(|(n, _)| *n > 0).map(|(n, arrow)| format!("{arrow}{}", count(n))).collect::<Vec<_>>().join(" ");
             let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", count(n)) };

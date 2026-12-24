@@ -30,7 +30,7 @@ impl MainWindow {
     /// Looks for branches to prune now and then, while the repository's
     /// open.
     pub(crate) fn pruning(&self, cx: &mut Context<Self>) -> Task<()> {
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         cx.spawn(async move |this, cx| {
             let mut delay = FIRST_LOOK;
             loop {
@@ -49,9 +49,9 @@ impl MainWindow {
     fn look_for_pruning(&mut self) -> Option<impl FnOnce() -> Vec<PrunedBranch> + Send + use<>> {
         // Only a GitHub repository's; between operations.
         self.github.link.as_ref()?;
-        let (runtime, path, now) = (self.runtime.clone()?, self.path.clone(), now());
-        let default = self.snapshot.as_ref().ok()?.default_ref.clone()?;
-        let record = self.store.record(&path).filter(|_| self.busy.is_none())?;
+        let (runtime, path, now) = (self.runtime.clone()?, self.repo.path.clone(), now());
+        let default = self.repo.snapshot.as_ref().ok()?.default_ref.clone()?;
+        let record = self.store.record(&path).filter(|_| self.repo.busy.is_none())?;
         if record.last_pruned.is_some_and(|at| (0..PRUNES_EVERY).contains(&(now - at))) {
             return None;
         }
@@ -65,19 +65,35 @@ impl MainWindow {
         })
     }
 
-    /// Deletes them on this thread, so that no operation of the app can
-    /// check one out meanwhile.
+    /// Deletes them with the repository to itself, so that no operation of
+    /// the app checks one out meanwhile.
     fn prune(&mut self, path: &std::path::Path, found: Vec<PrunedBranch>, cx: &mut Context<Self>) {
-        let Some(runtime) = self.runtime.clone().filter(|_| self.busy.is_none() && !found.is_empty() && same_path(path, &self.path)) else { return };
-        for branch in found {
-            match prune_branch(&runtime, path, &branch, &ExecOptions::default()) {
-                Ok(true) => self.pruned.push(Pruned { repository: path.to_path_buf(), branch, at: now() }),
-                Ok(false) => {}
-                Err(_) => log::warn!("Pruning a branch failed"),
+        let Some(runtime) = self.runtime.clone().filter(|_| self.repo.busy.is_none() && !found.is_empty() && same_path(path, &self.repo.path)) else { return };
+        let path = path.to_path_buf();
+        let task = self.locked(path.clone(), cx, {
+            let path = path.clone();
+            move || {
+                found
+                    .into_iter()
+                    .filter(|branch| {
+                        prune_branch(&runtime, &path, branch, &ExecOptions::default()).unwrap_or_else(|_| {
+                            log::warn!("Pruning a branch failed");
+                            false
+                        })
+                    })
+                    .collect::<Vec<_>>()
             }
-        }
-        self.refresh(cx);
-        cx.notify();
+        });
+        cx.spawn(async move |this, cx| {
+            let gone = task.await;
+            this.update(cx, |this, cx| {
+                this.pruned.extend(gone.into_iter().map(|branch| Pruned { repository: path.clone(), branch, at: now() }));
+                this.in_repository(&path, cx, |this, cx| this.refresh(cx));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Restore Pruned Branch, for the Branches section, when there's one.
@@ -85,7 +101,7 @@ impl MainWindow {
         let entries: Vec<MenuEntry> = self
             .pruned
             .iter()
-            .filter(|p| same_path(&p.repository, &self.path))
+            .filter(|p| same_path(&p.repository, &self.repo.path))
             .map(|p| {
                 let day = crate::formatting::day(p.at);
                 let when = if day == crate::formatting::day(now()) { "today".into() } else { day };
@@ -99,7 +115,7 @@ impl MainWindow {
         let restored = branch.clone();
         self.run(format!("Restoring {}", branch.name), cx, move |rt, path, opts| restore_branch(rt, path, &branch, opts), move |this, result| match result {
             Ok(()) => {
-                let path = this.path.clone();
+                let path = this.repo.path.clone();
                 this.pruned.retain(|p| p.branch != restored || !same_path(&p.repository, &path));
             }
             Err(error) => this.fail(&error, None),

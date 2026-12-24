@@ -55,7 +55,7 @@ impl MainWindow {
 
     /// What dragging a commit's row takes: the selection it's in, or it.
     pub(crate) fn commit_drag(&self, c: &espalier_git::Commit) -> CommitDrag {
-        let shas = if self.chosen_commits.contains(&c.sha) { self.chosen_shas() } else { vec![c.sha.clone()] };
+        let shas = if self.repo.chosen_commits.contains(&c.sha) { self.chosen_shas() } else { vec![c.sha.clone()] };
         CommitDrag { shas, summary: c.summary.clone().into() }
     }
 
@@ -70,7 +70,7 @@ impl MainWindow {
 
     /// Whether `sha` is on the current branch's first-parent line.
     fn on_current_line(&self, sha: &str) -> bool {
-        let Ok(s) = &self.snapshot else { return false };
+        let Ok(s) = &self.repo.snapshot else { return false };
         let mut at = s.status.current_tip.clone();
         while let Some(current) = at {
             if current == sha {
@@ -82,11 +82,11 @@ impl MainWindow {
     }
 
     pub(crate) fn commit_menu(&self, ix: usize) -> Vec<MenuEntry> {
-        let Ok(snapshot) = &self.snapshot else { return Vec::new() };
+        let Ok(snapshot) = &self.repo.snapshot else { return Vec::new() };
         let Some(commit) = self.listed_commits(snapshot).get(ix) else { return Vec::new() };
         let sha = commit.sha.clone();
         let is_head = snapshot.status.current_tip.as_deref() == Some(sha.as_str());
-        let idle = self.busy.is_none() && snapshot.in_progress.is_none();
+        let idle = self.repo.busy.is_none() && snapshot.in_progress.is_none();
         let item = |label: &str, action: MenuAction, enabled: bool| if enabled { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
         let chosen = self.chosen_shas();
         if chosen.len() > 1 {
@@ -100,7 +100,7 @@ impl MainWindow {
         let mut entries = Vec::new();
         if is_head {
             entries.push(item(
-                if self.changes.amending.is_some() { "Stop Amending" } else { "Amend Commit…" },
+                if self.repo.changes.amending.is_some() { "Stop Amending" } else { "Amend Commit…" },
                 MenuAction::ToggleAmend,
                 idle,
             ));
@@ -143,7 +143,7 @@ impl MainWindow {
 
     /// Reset needs only unpushed commits after `sha`.
     fn reset_refusal(&self, sha: &str) -> Option<String> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let mut at = s.status.current_tip.clone()?;
         while at != sha {
             if !s.local_commits.contains(&at) {
@@ -158,18 +158,18 @@ impl MainWindow {
 
     fn report_operation(&mut self, result: Result<OperationResult, espalier_git::GitError>, done: String) {
         match result {
-            Ok(OperationResult::Completed) => self.notice = Some(Notice::done(done)),
+            Ok(OperationResult::Completed) => self.repo.notice = Some(Notice::done(done)),
             Ok(OperationResult::AlreadyUpToDate) => {}
             Ok(OperationResult::Conflicts) => {
-                self.place = crate::views::Place::Changes;
-                self.notice = None;
+                self.repo.place = crate::views::Place::Changes;
+                self.repo.notice = None;
             }
             Err(error) => self.fail(&error, None),
         }
     }
 
     pub(crate) fn request_reset(&mut self, sha: String, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let has_changes = !s.status.files.is_empty();
         let resetting = s.status.current_branch.as_ref().map(|b| format!("Resetting {b} to this commit")).unwrap_or_else(|| "Resetting to this commit".into());
         let what = format!("{resetting} undoes the commits after it. Their changes stay in Changes.");
@@ -186,7 +186,7 @@ impl MainWindow {
     }
 
     pub(crate) fn reset_now(&mut self, sha: String, cx: &mut Context<Self>) {
-        let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
+        let branch = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
         let short = Self::short(&sha);
         self.run(
             "Resetting".into(),
@@ -209,8 +209,8 @@ impl MainWindow {
     }
 
     pub(crate) fn checkout_commit_now(&mut self, sha: String, asks: bool, cx: &mut Context<Self>) {
-        if self.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) {
-            self.notice = Some(Notice::error("Commit or stash your changes before checking out a commit.".into()));
+        if self.repo.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) {
+            self.repo.notice = Some(Notice::error("Commit or stash your changes before checking out a commit.".into()));
             cx.notify();
             return;
         }
@@ -226,7 +226,7 @@ impl MainWindow {
     }
 
     pub(crate) fn revert_now(&mut self, sha: String, cx: &mut Context<Self>) {
-        let summary = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
+        let summary = self.repo.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
         let message = summary.map_or_else(|| "Finished reverting.".to_string(), |s| format!("Reverted “{s}”."));
         self.run(
             "Reverting".into(),
@@ -234,7 +234,7 @@ impl MainWindow {
             move |rt, path, opts| espalier_git::run_undoable(rt, path, UndoableKind::Revert, 1, opts, || revert(rt, path, &sha, opts)),
             move |this, result| {
                 let result = result.map(|(result, done)| {
-                    this.select_next = done.as_ref().and_then(|d| d.undo.as_ref()).map(|u| u.result_tip.clone());
+                    this.repo.select_next = done.as_ref().and_then(|d| d.undo.as_ref()).map(|u| u.result_tip.clone());
                     this.note_undoable(done, &message);
                     result
                 });
@@ -246,15 +246,15 @@ impl MainWindow {
     pub(crate) fn open_branch_from_commit(&mut self, sha: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("Branch name", window, cx) {
             let label = Self::short(&sha);
-            let title = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
-            self.sheet = Some(Sheet::NewBranch { name, start: Some((sha, label, title)), from_default: false, picks: Vec::new() });
+            let title = self.repo.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).iter().find(|c| c.sha == sha)).map(|c| c.summary.clone());
+            self.repo.sheet = Some(Sheet::NewBranch { name, start: Some((sha, label, title)), from_default: false, picks: Vec::new() });
             cx.notify();
         }
     }
 
     pub(crate) fn open_new_tag(&mut self, sha: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("v1.0.0", window, cx) {
-            self.sheet = Some(Sheet::NewTag { name, sha });
+            self.repo.sheet = Some(Sheet::NewTag { name, sha });
             cx.notify();
         }
     }
@@ -275,7 +275,7 @@ impl MainWindow {
             move |rt, path, opts| espalier_git::delete_tag(rt, path, &name, opts).map(|_| name),
             |this, result| {
                 if let Ok(name) = &result {
-                    this.unqueue_tags(&this.path.clone(), std::slice::from_ref(name));
+                    this.unqueue_tags(&this.repo.path.clone(), std::slice::from_ref(name));
                 }
                 this.report_operation(result.map(|_| OperationResult::AlreadyUpToDate), String::new());
             },
@@ -287,7 +287,7 @@ impl MainWindow {
     /// Dragged commits dropped on a row: squashed into it, or moved above
     /// or below it.
     pub(crate) fn drop_commits(&mut self, dragged: &CommitDrag, target_ix: usize, zone: DropZone, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let Some(target) = self.listed_commits(s).get(target_ix).map(|c| c.sha.clone()) else { return };
         match zone {
             DropZone::Onto if dragged.shas.contains(&target) => {}

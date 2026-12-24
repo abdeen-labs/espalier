@@ -71,7 +71,7 @@ impl MainWindow {
     /// The sheet for the current branch, or GitHub's form in the browser
     /// when nobody is signed in to the repository's server.
     pub(crate) fn open_new_pull_request(&mut self, cx: &mut Context<Self>) {
-        let (Some(link), Some(runtime), Ok(s)) = (self.github.link.clone(), self.runtime.clone(), &self.snapshot) else { return };
+        let (Some(link), Some(runtime), Ok(s)) = (self.github.link.clone(), self.runtime.clone(), &self.repo.snapshot) else { return };
         if link.account.is_none() {
             return self.open_new_pull_request_page(cx);
         }
@@ -89,7 +89,7 @@ impl MainWindow {
         }
         let title = self.pull_request_field("Add a title", None, cx);
         self.pending_focus = Some(title.focus_handle(cx));
-        self.sheet = Some(Sheet::PullRequest(Box::new(PullRequestSheet {
+        self.repo.sheet = Some(Sheet::PullRequest(Box::new(PullRequestSheet {
             title,
             body: self.pull_request_field("Add a description", Some(10), cx),
             pick,
@@ -108,12 +108,12 @@ impl MainWindow {
     /// The branches on the remote pull requests go to (a fork's parent), and
     /// the default one chosen.
     pub(crate) fn base_pick(&self, runtime: &GitRuntime, cx: &mut Context<Self>) -> Option<BasePick> {
-        let (link, s) = (self.github.link.as_ref()?, self.snapshot.as_ref().ok()?);
+        let (link, s) = (self.github.link.as_ref()?, self.repo.snapshot.as_ref().ok()?);
         let is_fork = link.target_web != link.web;
         let target_url = format!("{}.git", link.target_web);
         let parent = self.github.remotes.iter().find(|(_, url)| is_fork && urls_match(url, &target_url)).map(|(name, _)| name.clone());
         let remote = parent.or_else(|| s.remotes.first().cloned())?;
-        let bases = branches_on_remote(runtime, &self.path, &remote, &ExecOptions::default()).unwrap_or_default();
+        let bases = branches_on_remote(runtime, &self.repo.path, &remote, &ExecOptions::default()).unwrap_or_default();
         let default = s.default_ref.as_deref().and_then(|r| r.strip_prefix("refs/heads/").or_else(|| r.strip_prefix("refs/remotes/")?.split_once('/').map(|(_, n)| n)));
         let default_base = default.filter(|d| bases.iter().any(|(name, _)| name == d)).map(String::from);
         Some(BasePick { bases, base: default_base.clone(), default_base, is_picking: false, filter: self.pull_request_field("Filter", None, cx) })
@@ -121,7 +121,7 @@ impl MainWindow {
 
     /// The open sheet's choice of base branch.
     fn base_pick_mut(&mut self) -> Option<&mut BasePick> {
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::PullRequest(sheet)) if !sheet.is_creating => Some(&mut sheet.pick),
             Some(Sheet::PreviewPullRequest(sheet)) => Some(&mut sheet.pick),
             _ => None,
@@ -141,7 +141,7 @@ impl MainWindow {
             FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
             FieldEvent::Submit | FieldEvent::Next => {
                 // Enter in the list of branches takes the first one.
-                let pick = match &this.sheet {
+                let pick = match &this.repo.sheet {
                     Some(Sheet::PullRequest(sheet)) => Some(&sheet.pick),
                     Some(Sheet::PreviewPullRequest(sheet)) => Some(&sheet.pick),
                     _ => None,
@@ -168,8 +168,8 @@ impl MainWindow {
     /// Fills in the title and description for the base chosen, off the main
     /// thread.
     fn seed_pull_request(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), Some(Sheet::PullRequest(sheet))) = (self.runtime.clone(), &self.sheet) else { return };
-        let (path, branch, head) = (self.path.clone(), sheet.branch.clone(), sheet.head_sha.clone());
+        let (Some(runtime), Some(Sheet::PullRequest(sheet))) = (self.runtime.clone(), &self.repo.sheet) else { return };
+        let (path, branch, head) = (self.repo.path.clone(), sheet.branch.clone(), sheet.head_sha.clone());
         let base = sheet.pick.sha_of(sheet.pick.base.as_ref()).map(String::from);
         let template_at = sheet.pick.sha_of(sheet.pick.default_base.as_ref()).map(String::from).or_else(|| base.clone()).unwrap_or_else(|| head.clone());
         let (asked, title) = (sheet.pick.base.clone(), sheet.title.clone());
@@ -179,7 +179,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let seed = task.await;
             this.update(cx, |this, cx| {
-                let Some(Sheet::PullRequest(sheet)) = &mut this.sheet else { return };
+                let Some(Sheet::PullRequest(sheet)) = &mut this.repo.sheet else { return };
                 if sheet.pick.base != asked || sheet.title != title || sheet.is_creating {
                     return;
                 }
@@ -201,7 +201,7 @@ impl MainWindow {
             pick.base = Some(name);
             pick.is_picking = false;
         }
-        match &self.sheet {
+        match &self.repo.sheet {
             Some(Sheet::PullRequest(sheet)) => {
                 self.pending_focus = Some(sheet.title.focus_handle(cx));
                 self.seed_pull_request(cx);
@@ -221,7 +221,7 @@ impl MainWindow {
         let link = self.github.link.clone();
         let account = link.as_ref().and_then(|l| l.account.clone());
         let (Some(link), Some(account), Some(base), true) = (link, account, sheet.pick.base.clone(), sheet.can_create(cx)) else {
-            self.sheet = Some(Sheet::PullRequest(sheet));
+            self.repo.sheet = Some(Sheet::PullRequest(sheet));
             return;
         };
         let new = NewPullRequest {
@@ -235,8 +235,8 @@ impl MainWindow {
         sheet.is_creating = true;
         sheet.pick.close();
         self.set_pull_request_read_only(&sheet, true, cx);
-        self.sheet = Some(Sheet::PullRequest(sheet));
-        let (transport, path) = (self.github.transport.clone(), self.path.clone());
+        self.repo.sheet = Some(Sheet::PullRequest(sheet));
+        let (transport, path) = (self.github.transport.clone(), self.repo.path.clone());
         let task = cx.background_executor().spawn(async move {
             let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
             api.create_pull_request(&link.target.0, &link.target.1, &new)
@@ -245,10 +245,10 @@ impl MainWindow {
             let result = task.await;
             this.update(cx, |this, cx| {
                 // Another repository may be open by now.
-                if this.path != path {
+                if this.repo.path != path {
                     return;
                 }
-                let Some(Sheet::PullRequest(mut sheet)) = this.sheet.take() else { return };
+                let Some(Sheet::PullRequest(mut sheet)) = this.repo.sheet.take() else { return };
                 match result {
                     Ok(pull) => {
                         let number = pull.number;
@@ -262,7 +262,7 @@ impl MainWindow {
                         sheet.problem = Some(problem);
                         sheet.is_creating = false;
                         this.set_pull_request_read_only(&sheet, false, cx);
-                        this.sheet = Some(Sheet::PullRequest(sheet));
+                        this.repo.sheet = Some(Sheet::PullRequest(sheet));
                     }
                 }
                 cx.notify();
@@ -310,7 +310,7 @@ impl MainWindow {
             .gap(px(8.))
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(Sheet::PullRequest(sheet)) = &mut this.sheet {
+                if let Some(Sheet::PullRequest(sheet)) = &mut this.repo.sheet {
                     sheet.is_draft ^= !sheet.is_creating;
                 }
                 cx.notify();
@@ -377,7 +377,7 @@ impl MainWindow {
     /// out last, then the rest, best matches of the filter first.
     fn base_groups(&self, pick: &BasePick, cx: &gpui::App) -> Vec<(Option<&'static str>, Vec<String>)> {
         let filter = pick.filter.read(cx).text().trim().to_lowercase();
-        let recent = self.snapshot.as_ref().map(|s| s.recent.as_slice()).unwrap_or_default();
+        let recent = self.repo.snapshot.as_ref().map(|s| s.recent.as_slice()).unwrap_or_default();
         let is_default = |name: &str| pick.default_base.as_deref() == Some(name);
         let is_recent = |name: &str| !is_default(name) && recent.iter().any(|r| r == name);
         let all = || pick.bases.iter().map(|(name, _)| name.clone());
@@ -410,7 +410,7 @@ impl MainWindow {
             }));
             for name in names {
                 let is_chosen = pick.base.as_ref() == Some(&name);
-                let color = self.snapshot.as_ref().ok().and_then(|s| s.branch_color(&name)).unwrap_or(d.trunk());
+                let color = self.repo.snapshot.as_ref().ok().and_then(|s| s.branch_color(&name)).unwrap_or(d.trunk());
                 let row = div()
                     .id(SharedString::from(format!("base-{name}")))
                     .h(px(30.))

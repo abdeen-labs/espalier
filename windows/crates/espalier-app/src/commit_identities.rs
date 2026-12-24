@@ -320,7 +320,7 @@ impl MainWindow {
     /// The account's name and email for the open repository's commits, or
     /// why it has none, and "From @octo on GitHub.com".
     pub(crate) fn commit_identity(&self) -> Option<(&IdentitySource, String)> {
-        let (_, source) = self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
+        let (_, source) = self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.repo.path))?;
         let key = self.identity_key()?;
         let (endpoint, login) = key.split_once("/users/")?;
         let login = self.store.preferences.identities.iter().find(|i| i.key == key).map_or(login, |i| &i.login);
@@ -329,14 +329,14 @@ impl MainWindow {
 
     /// The key of the account the open repository commits as.
     pub(crate) fn identity_key(&self) -> Option<String> {
-        self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
-        account_of(self.store.record(&self.path)?, self.github.accounts.accounts())
+        self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.repo.path))?;
+        account_of(self.store.record(&self.repo.path)?, self.github.accounts.accounts())
     }
 
     /// The login whose name and email the open repository commits with.
     pub(crate) fn commits_as(&self) -> Option<String> {
-        self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.path))?;
-        account_of(self.store.record(&self.path)?, self.github.accounts.accounts())?.rsplit('/').next().map(String::from)
+        self.identities.applied.as_ref()?.iter().find(|(path, _)| crate::store::same_path(path, &self.repo.path))?;
+        account_of(self.store.record(&self.repo.path)?, self.github.accounts.accounts())?.rsplit('/').next().map(String::from)
     }
 
     /// The accounts Settings lists: those signed in to, then the signed-out

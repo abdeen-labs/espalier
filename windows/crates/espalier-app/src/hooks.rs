@@ -51,29 +51,29 @@ fn tail(text: &str) -> &str {
 impl MainWindow {
     /// Whether the commit, or an operation going on after conflicts, runs.
     fn shows_hooks(&self) -> bool {
-        self.changes.committing || (self.busy.is_some() && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()))
+        self.repo.changes.committing || (self.repo.busy.is_some() && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()))
     }
 
     /// Follows a hook that started, wrote something, or ended.
     pub(crate) fn hook_changed(&mut self, hook: HookRun, cx: &mut Context<Self>) {
-        if !same_path(&hook.repository, &self.path) {
+        if !same_path(&hook.repository, &self.repo.path) {
             return;
         }
         let is_running = hook.state() == HookState::Running;
-        self.hook.hook = Some(hook);
-        self.hook.scroll.scroll_to_bottom();
-        if is_running && self.hook.since.is_none() && !self.hook.is_waiting {
-            self.hook.is_waiting = true;
+        self.repo.hook.hook = Some(hook);
+        self.repo.hook.scroll.scroll_to_bottom();
+        if is_running && self.repo.hook.since.is_none() && !self.repo.hook.is_waiting {
+            self.repo.hook.is_waiting = true;
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(DELAY).await;
                 let shows = this.update(cx, |this, cx| {
-                    this.hook.is_waiting = false;
-                    let runs = this.hook.hook.as_ref().is_some_and(|h| h.state() == HookState::Running);
+                    this.repo.hook.is_waiting = false;
+                    let runs = this.repo.hook.hook.as_ref().is_some_and(|h| h.state() == HookState::Running);
                     if runs && this.shows_hooks() {
-                        this.hook.since = Some(Instant::now());
+                        this.repo.hook.since = Some(Instant::now());
                         cx.notify();
                     }
-                    this.hook.since.is_some()
+                    this.repo.hook.since.is_some()
                 });
                 if shows.is_ok_and(|shows| shows) {
                     cx.background_executor().timer(MINIMUM).await;
@@ -82,7 +82,7 @@ impl MainWindow {
             })
             .detach();
         }
-        if self.hook.since.is_some() {
+        if self.repo.hook.since.is_some() {
             cx.notify();
         }
     }
@@ -90,25 +90,25 @@ impl MainWindow {
     /// Takes the line away once its operation is over and it showed for its
     /// shortest time.
     pub(crate) fn settle_hook_line(&mut self) {
-        let is_over = self.hook.hook.as_ref().is_none_or(|h| !same_path(&h.repository, &self.path))
-            || (!self.shows_hooks() && self.hook.since.is_some_and(|since| since.elapsed() >= MINIMUM));
+        let is_over = self.repo.hook.hook.as_ref().is_none_or(|h| !same_path(&h.repository, &self.repo.path))
+            || (!self.shows_hooks() && self.repo.hook.since.is_some_and(|since| since.elapsed() >= MINIMUM));
         if is_over {
-            self.hook.since = None;
-            self.hook.output_at = None;
+            self.repo.hook.since = None;
+            self.repo.hook.output_at = None;
         }
     }
 
     pub(crate) fn hook_was_aborted(&mut self) {
-        self.hook.was_aborted = true;
+        self.repo.hook.was_aborted = true;
     }
 
     /// Whether the user ended the last operation by its hook.
     pub(crate) fn take_hook_abort(&mut self) -> bool {
-        std::mem::take(&mut self.hook.was_aborted)
+        std::mem::take(&mut self.repo.hook.was_aborted)
     }
 
     pub(crate) fn close_hook_output(&mut self) -> bool {
-        self.hook.output_at.take().is_some()
+        self.repo.hook.output_at.take().is_some()
     }
 
     // MARK: Drawing
@@ -116,8 +116,8 @@ impl MainWindow {
     /// The composer's hook line: a banner in the status's color, or in
     /// Frost the glyph and the text in a row.
     pub(crate) fn hook_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.hook.since?;
-        let hook = self.hook.hook.as_ref()?;
+        self.repo.hook.since?;
+        let hook = self.repo.hook.hook.as_ref()?;
         let t = self.theme;
         let d = &t.definition;
         let is_inline = d.is_frost();
@@ -140,8 +140,8 @@ impl MainWindow {
             .flex()
             .gap(px(8.))
             .child(self.small_button("hook-output", "Show Output").on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
-                this.hook.output_at = Some(event.position());
-                this.hook.scroll.scroll_to_bottom();
+                this.repo.hook.output_at = Some(event.position());
+                this.repo.hook.scroll.scroll_to_bottom();
                 cx.notify();
             })))
             .child(
@@ -189,7 +189,7 @@ impl MainWindow {
             .id(id)
             .max_h(px(OUTPUT_HEIGHT))
             .overflow_y_scroll()
-            .track_scroll(&self.hook.scroll)
+            .track_scroll(&self.repo.hook.scroll)
             .p(px(padding))
             .text_color(t.col(t.definition.text))
             .child(tail(text).trim_end().to_string())
@@ -197,8 +197,8 @@ impl MainWindow {
 
     /// The Hook Output popover, over Show Output.
     pub(crate) fn hook_output(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let at = self.hook.output_at?;
-        let text = self.hook.hook.as_ref()?.output();
+        let at = self.repo.hook.output_at?;
+        let text = self.repo.hook.hook.as_ref()?.output();
         let t = self.theme;
         let d = &t.definition;
         let viewport = window.viewport_size();

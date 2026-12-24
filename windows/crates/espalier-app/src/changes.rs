@@ -128,6 +128,9 @@ pub(crate) struct Draft {
     co_authors: (bool, Vec<crate::co_authors::CoAuthor>),
 }
 
+/// The commit's label among the operations; the composer shows it.
+pub(crate) const COMMITTING: &str = "Committing";
+
 /// Files over this don't go on GitHub without Git LFS.
 const LARGE_FILE: u64 = 100 * 1024 * 1024;
 
@@ -175,21 +178,15 @@ impl ChangesState {
         }
     }
 
-    /// Starts afresh for another repository.
-    pub fn reset(&mut self, cx: &mut Context<MainWindow>) {
-        self.filter.clear();
-        self.inclusion.clear();
-        self.selected = None;
-        self.chosen.clear();
-        self.diff.clear();
-        self.committing = false;
-        self.error = None;
-        self.amending = None;
-        self.set_aside = None;
-        self.options = CommitOptions::default();
-        self.co_authors.reset(cx);
-        self.summary.update(cx, |f, cx| f.set_text("", cx));
-        self.description.update(cx, |f, cx| f.set_text("", cx));
+    /// Whether a commit message is typed.
+    pub fn has_message(&self, cx: &gpui::App) -> bool {
+        self.amending.is_none() && [&self.summary, &self.description].iter().any(|f| !f.read(cx).text().trim().is_empty())
+    }
+
+    /// Whether the composer holds anything that was typed or chosen for the
+    /// next commit.
+    pub fn has_draft(&self, cx: &gpui::App) -> bool {
+        self.has_message(cx) || self.set_aside.is_some() || !self.co_authors.authors.is_empty()
     }
 
     /// What's typed in the composer.
@@ -344,7 +341,7 @@ fn included_label(count: usize, total: usize) -> String {
 
 impl MainWindow {
     pub(crate) fn changed_files(&self) -> Vec<WorkingDirectoryFile> {
-        self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
+        self.repo.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
     }
 
     fn on_field_event(&mut self, event: &FieldEvent, is_summary: bool, cx: &mut Context<Self>) {
@@ -355,7 +352,7 @@ impl MainWindow {
             }
             FieldEvent::Key(key) => self.completions_key(*key, cx),
             FieldEvent::Next if is_summary => {
-                let handle = self.changes.description.read(cx).focus_handle(cx);
+                let handle = self.repo.changes.description.read(cx).focus_handle(cx);
                 self.pending_focus = Some(handle);
                 cx.notify();
             }
@@ -366,9 +363,9 @@ impl MainWindow {
 
     /// Selects a changed file and loads its diff.
     pub(crate) fn select_change(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.changes.selected = Some(path.to_string());
-        self.changes.chosen.clear();
-        self.changes.anchor = None;
+        self.repo.changes.selected = Some(path.to_string());
+        self.repo.changes.chosen.clear();
+        self.repo.changes.anchor = None;
         self.load_change_diff();
         cx.notify();
     }
@@ -376,9 +373,9 @@ impl MainWindow {
     /// The selected rows of the changed files.
     fn change_rows(&self, files: &[WorkingDirectoryFile]) -> Rows {
         let at = |path: &String| files.iter().position(|f| f.path == *path);
-        let Some(lead) = self.changes.selected.as_ref().and_then(at) else { return Rows::default() };
-        let anchor = self.changes.anchor.as_ref().and_then(at).unwrap_or(lead);
-        Rows { chosen: self.changes.chosen.iter().filter_map(at).chain([lead]).collect(), lead, anchor }
+        let Some(lead) = self.repo.changes.selected.as_ref().and_then(at) else { return Rows::default() };
+        let anchor = self.repo.changes.anchor.as_ref().and_then(at).unwrap_or(lead);
+        Rows { chosen: self.repo.changes.chosen.iter().filter_map(at).chain([lead]).collect(), lead, anchor }
     }
 
     /// The selected files' paths, as the list has them.
@@ -391,12 +388,12 @@ impl MainWindow {
         let files = self.visible_files();
         let path = |ix: usize| files.get(ix).map(|f| f.path.clone());
         let Some(lead) = path(rows.lead) else { return };
-        if self.changes.selected.as_ref() != Some(&lead) {
-            self.changes.selected = Some(lead);
+        if self.repo.changes.selected.as_ref() != Some(&lead) {
+            self.repo.changes.selected = Some(lead);
             self.load_change_diff();
         }
-        self.changes.anchor = path(rows.anchor);
-        self.changes.chosen = if rows.chosen.len() > 1 { rows.chosen.iter().filter_map(|ix| path(*ix)).collect() } else { Default::default() };
+        self.repo.changes.anchor = path(rows.anchor);
+        self.repo.changes.chosen = if rows.chosen.len() > 1 { rows.chosen.iter().filter_map(|ix| path(*ix)).collect() } else { Default::default() };
         cx.notify();
     }
 
@@ -406,7 +403,7 @@ impl MainWindow {
         let files = self.visible_files();
         let chosen = self.chosen_changes();
         if key == "space" && !modifiers.modified() {
-            let include = chosen.iter().any(|p| self.changes.check(p) != Check::On);
+            let include = chosen.iter().any(|p| self.repo.changes.check(p) != Check::On);
             self.include_files(&chosen, include, cx);
         } else if key == "enter" && !modifiers.modified() {
             let path = chosen.first().map(|p| self.full_path(p)).filter(|p| p.exists());
@@ -427,7 +424,7 @@ impl MainWindow {
     }
 
     pub(crate) fn full_path(&self, path: &str) -> std::path::PathBuf {
-        self.path.join(path.replace('/', "\\"))
+        self.repo.path.join(path.replace('/', "\\"))
     }
 
     /// Paths on disk, one per line.
@@ -436,7 +433,7 @@ impl MainWindow {
     }
 
     fn is_in_rebase(&self) -> bool {
-        self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. })))
+        self.repo.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. })))
     }
 
     /// Whether files can be discarded: while a rebase waits on conflicts,
@@ -444,7 +441,7 @@ impl MainWindow {
     pub(crate) fn can_discard(&self, paths: &[String]) -> bool {
         let files = self.changed_files();
         let untracked = |p: &String| files.iter().any(|f| f.path == *p && f.status.kind() == AppFileStatusKind::Untracked);
-        !paths.is_empty() && !self.changes.committing && (!self.is_in_rebase() || paths.iter().all(untracked))
+        !paths.is_empty() && !self.repo.changes.committing && (!self.is_in_rebase() || paths.iter().all(untracked))
     }
 
     /// "Discard Changes" or "Discard 3 Selected Changes", with an ellipsis
@@ -456,24 +453,24 @@ impl MainWindow {
 
     /// Puts files in the commit whole, or leaves them out.
     pub(crate) fn include_files(&mut self, paths: &[String], include: bool, cx: &mut Context<Self>) {
-        if self.changes.committing || self.is_in_rebase() {
+        if self.repo.changes.committing || self.is_in_rebase() {
             return;
         }
-        for path in paths.iter().filter(|p| !self.changes.uncommittable.contains(*p)) {
-            self.changes.inclusion.insert(path.clone(), if include { Inclusion::All } else { Inclusion::None });
+        for path in paths.iter().filter(|p| !self.repo.changes.uncommittable.contains(*p)) {
+            self.repo.changes.inclusion.insert(path.clone(), if include { Inclusion::All } else { Inclusion::None });
         }
         cx.notify();
     }
 
     pub(crate) fn load_change_diff(&mut self) {
         let files = self.changed_files();
-        let (Some(_), Some(path)) = (&self.runtime, self.changes.selected.clone()) else {
-            self.changes.diff.clear();
-            self.conflicts.text = None;
+        let (Some(_), Some(path)) = (&self.runtime, self.repo.changes.selected.clone()) else {
+            self.repo.changes.diff.clear();
+            self.repo.conflicts.text = None;
             return;
         };
         let Some(file) = files.iter().find(|f| f.path == path) else {
-            self.changes.diff.clear();
+            self.repo.changes.diff.clear();
             return;
         };
         let file = file.clone();
@@ -485,21 +482,30 @@ impl MainWindow {
     /// whose diff is the same, and loads the selected file's diff again.
     pub(crate) fn reconcile_changes(&mut self) {
         let files = self.changed_files();
-        self.changes.uncommittable = files.iter().filter(|f| submodule_change(f) == Some(SubmoduleChange::Inside)).map(|f| f.path.clone()).collect();
-        self.changes.inclusion.retain(|path, _| files.iter().any(|f| &f.path == path));
-        self.changes.chosen.retain(|path| files.iter().any(|f| &f.path == path));
-        if self.changes.selected.as_ref().is_none_or(|p| !files.iter().any(|f| &f.path == p)) {
-            self.changes.selected = files.first().map(|f| f.path.clone());
+        self.repo.changes.uncommittable = files.iter().filter(|f| submodule_change(f) == Some(SubmoduleChange::Inside)).map(|f| f.path.clone()).collect();
+        self.repo.changes.inclusion.retain(|path, _| files.iter().any(|f| &f.path == path));
+        self.repo.changes.chosen.retain(|path| files.iter().any(|f| &f.path == path));
+        if self.repo.changes.selected.as_ref().is_none_or(|p| !files.iter().any(|f| &f.path == p)) {
+            self.repo.changes.selected = files.first().map(|f| f.path.clone());
         }
         self.load_change_diff();
+    }
+
+    /// Chooses the lines chosen in the selected file's older diff in the one
+    /// just read.
+    pub(crate) fn carry_chosen_lines(&mut self) {
+        // The commit running has its lines already.
+        if self.repo.changes.committing {
+            return;
+        }
         if self.store.diff.hides_whitespace_in_changes {
             // Lines are chosen in the whole diff, not this one.
             return;
         }
         // Lines chosen in a diff that changed are chosen again by their
         // text in the new one.
-        if let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) {
-            if let Some(Inclusion::Lines(old, selection)) = self.changes.inclusion.get(&path).cloned() {
+        if let (Some(path), Some(Ok(diff))) = (self.repo.changes.selected.clone(), self.repo.changes.diff.value.clone()) {
+            if let Some(Inclusion::Lines(old, selection)) = self.repo.changes.inclusion.get(&path).cloned() {
                 if *old != *diff {
                     let carried = carry(&old, &selection, &diff);
                     self.set_lines(&path, &diff, carried);
@@ -509,14 +515,14 @@ impl MainWindow {
     }
 
     fn toggle_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        if self.changes.uncommittable.contains(path) || self.is_in_rebase() {
+        if self.repo.changes.uncommittable.contains(path) || self.is_in_rebase() {
             return;
         }
-        let next = match self.changes.check(path) {
+        let next = match self.repo.changes.check(path) {
             Check::On => Inclusion::None,
             Check::Off | Check::Mixed => Inclusion::All,
         };
-        self.changes.inclusion.insert(path.to_string(), next);
+        self.repo.changes.inclusion.insert(path.to_string(), next);
         cx.notify();
     }
 
@@ -525,17 +531,17 @@ impl MainWindow {
             return;
         }
         let mut files = self.visible_files();
-        files.retain(|f| !self.changes.uncommittable.contains(&f.path));
-        let all_on = files.iter().all(|f| self.changes.check(&f.path) == Check::On);
+        files.retain(|f| !self.repo.changes.uncommittable.contains(&f.path));
+        let all_on = files.iter().all(|f| self.repo.changes.check(&f.path) == Check::On);
         for f in files {
-            self.changes.inclusion.insert(f.path, if all_on { Inclusion::None } else { Inclusion::All });
+            self.repo.changes.inclusion.insert(f.path, if all_on { Inclusion::None } else { Inclusion::All });
         }
         cx.notify();
     }
 
     /// The selected file's line selection in `diff`.
     fn selection_in(&self, path: &str, diff: &Rc<FileDiff>) -> LineSelection {
-        match self.changes.inclusion(path) {
+        match self.repo.changes.inclusion(path) {
             Inclusion::All => LineSelection::all(),
             Inclusion::None => LineSelection::none(),
             Inclusion::Lines(old, selection) if old == diff => selection.clone(),
@@ -549,14 +555,14 @@ impl MainWindow {
             SelectionKind::None => Inclusion::None,
             SelectionKind::Partial => Inclusion::Lines(diff.clone(), selection),
         };
-        self.changes.inclusion.insert(path.to_string(), inclusion);
+        self.repo.changes.inclusion.insert(path.to_string(), inclusion);
     }
 
     /// Includes or leaves out `lines` of the selected file: all of them if
     /// any is left out, else none.
     pub(crate) fn toggle_lines(&mut self, lines: Vec<usize>, cx: &mut Context<Self>) {
-        let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) else { return };
-        if self.changes.committing || self.store.diff.hides_whitespace_in_changes {
+        let (Some(path), Some(Ok(diff))) = (self.repo.changes.selected.clone(), self.repo.changes.diff.value.clone()) else { return };
+        if self.repo.changes.committing || self.store.diff.hides_whitespace_in_changes {
             return;
         }
         let mut selection = self.selection_in(&path, &diff);
@@ -570,12 +576,12 @@ impl MainWindow {
 
     /// Whether lines of the selected file can be chosen now.
     pub(crate) fn can_choose_lines(&self) -> bool {
-        !self.changes.committing && !self.store.diff.hides_whitespace_in_changes
+        !self.repo.changes.committing && !self.store.diff.hides_whitespace_in_changes
     }
 
     /// Whether the commit takes a line of git's diff of the selected file.
     pub(crate) fn includes_line(&self, line: usize) -> bool {
-        match (&self.changes.selected, &self.changes.diff.value) {
+        match (&self.repo.changes.selected, &self.repo.changes.diff.value) {
             (Some(path), Some(Ok(diff))) => self.selection_in(path, diff).is_selected(line),
             _ => false,
         }
@@ -583,7 +589,7 @@ impl MainWindow {
 
     /// Includes or leaves out the changed lines in a range of git's diff.
     pub(crate) fn include_lines(&mut self, lines: std::ops::RangeInclusive<usize>, include: bool, cx: &mut Context<Self>) {
-        let (Some(path), Some(Ok(diff))) = (self.changes.selected.clone(), self.changes.diff.value.clone()) else { return };
+        let (Some(path), Some(Ok(diff))) = (self.repo.changes.selected.clone(), self.repo.changes.diff.value.clone()) else { return };
         if !self.can_choose_lines() {
             return;
         }
@@ -599,9 +605,9 @@ impl MainWindow {
     /// none is typed.
     pub(crate) fn composer_facts(&self, cx: &Context<Self>) -> (Vec<WorkingDirectoryFile>, Option<String>, String) {
         let included: Vec<WorkingDirectoryFile> =
-            self.changed_files().into_iter().filter(|f| self.changes.check(&f.path) != Check::Off).collect();
+            self.changed_files().into_iter().filter(|f| self.repo.changes.check(&f.path) != Check::Off).collect();
         let placeholder = (included.len() == 1).then(|| placeholder_summary(&included[0]));
-        let summary = self.changes.summary.read(cx).text().trim().to_string();
+        let summary = self.repo.changes.summary.read(cx).text().trim().to_string();
         (included, placeholder, summary)
     }
 
@@ -609,9 +615,9 @@ impl MainWindow {
     pub(crate) fn files_to_commit(&self) -> Vec<FileToCommit> {
         self.changed_files()
             .into_iter()
-            .filter(|f| self.changes.check(&f.path) != Check::Off)
+            .filter(|f| self.repo.changes.check(&f.path) != Check::Off)
             .map(|file| {
-                let lines = match self.changes.inclusion(&file.path) {
+                let lines = match self.repo.changes.inclusion(&file.path) {
                     Inclusion::Lines(diff, selection) => Some(((**diff).clone(), selection.clone())),
                     _ => None,
                 };
@@ -638,7 +644,7 @@ impl MainWindow {
             return self.commit_now(cx);
         }
         if let Some(refusal) = self.rule_refusal(cx) {
-            self.changes.error = Some(refusal);
+            self.repo.changes.error = Some(refusal);
             cx.notify();
             return;
         }
@@ -650,7 +656,7 @@ impl MainWindow {
         };
         let list = |names: &[String]| names.iter().map(|n| format!("• {n}")).collect::<Vec<_>>().join("\n");
         if answered < CommitGate::CoAuthors && self.takes_co_authors() {
-            let unknown = self.changes.co_authors.unknown();
+            let unknown = self.repo.changes.co_authors.unknown();
             if !unknown.is_empty() {
                 let message = if unknown.len() > 10 {
                     format!("{} users weren't found and won't be added as co-authors.", unknown.len())
@@ -667,7 +673,7 @@ impl MainWindow {
         let included = self.composer_facts(cx).0;
         let paths: Vec<String> = included.iter().map(|f| f.path.clone()).collect();
         let runtime = self.runtime.as_ref().filter(|_| answered < CommitGate::LargeFiles);
-        let large = runtime.map(|rt| oversized_files(rt, &self.path, &paths, LARGE_FILE, &ExecOptions::default())).unwrap_or_default();
+        let large = runtime.map(|rt| oversized_files(rt, &self.repo.path, &paths, LARGE_FILE, &ExecOptions::default())).unwrap_or_default();
         if !large.is_empty() {
             let message = format!(
                 "These files are larger than 100 MB:\n{}\n\nIf you commit them, you won't be able to push this repository to GitHub.com. Leave them out of the commit, or store large files with Git LFS.",
@@ -675,7 +681,7 @@ impl MainWindow {
             );
             return self.ask(question("Commit Large Files?", message, Confirmed::CommitLargeFiles), cx);
         }
-        let conflicted = if self.is_assisted() || self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) { Vec::new() } else { self.unresolved_among(&included) };
+        let conflicted = if self.is_assisted() || self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) { Vec::new() } else { self.unresolved_among(&included) };
         if !conflicted.is_empty() {
             let message = format!("These files still have unresolved conflicts:\n{}", list(&conflicted));
             return self.ask(question("Commit Conflicted Files?", message, Confirmed::CommitConflictedFiles), cx);
@@ -684,13 +690,13 @@ impl MainWindow {
     }
 
     pub(crate) fn toggle_commit_option(&mut self, option: CommitOption, cx: &mut Context<Self>) {
-        let options = &mut self.changes.options;
+        let options = &mut self.repo.changes.options;
         match option {
             CommitOption::SkipHooks => options.skip_hooks = !options.skip_hooks,
             CommitOption::SignOff => options.sign_off = !options.sign_off,
             CommitOption::AllowEmpty => options.allow_empty = !options.allow_empty,
             CommitOption::PushAfterCommitting => {
-                if let Some(record) = self.store.record_mut(&self.path) {
+                if let Some(record) = self.store.record_mut(&self.repo.path) {
                     record.pushes_after_committing = !record.pushes_after_committing;
                     self.store.save();
                 }
@@ -702,14 +708,14 @@ impl MainWindow {
     /// Whether this repository's commits are pushed once made. An amend
     /// never is, nor a commit outside a branch or in a merge.
     pub(crate) fn pushes_after_commit(&self) -> bool {
-        self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing)
-            && self.changes.amending.is_none()
-            && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none() && s.status.current_branch.is_some())
+        self.store.record(&self.repo.path).is_some_and(|r| r.pushes_after_committing)
+            && self.repo.changes.amending.is_none()
+            && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none() && s.status.current_branch.is_some())
     }
 
     /// What Commit and Push will do, under the button.
     fn push_caption(&self, files: usize) -> Option<String> {
-        let snapshot = self.snapshot.as_ref().ok()?;
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
         let branch = snapshot.status.current_branch.as_ref()?;
         let upstream = snapshot.status.current_upstream_branch.as_deref();
         let remote = upstream.map(|u| espalier_git::split_upstream(u, &snapshot.remotes).0).or_else(|| snapshot.remotes.first().cloned())?;
@@ -730,11 +736,11 @@ impl MainWindow {
     /// The Options menu, from its button in the composer's footer.
     fn commit_options_menu(&self) -> Vec<crate::menu::MenuEntry> {
         use crate::menu::{MenuAction, MenuEntry};
-        let options = &self.changes.options;
-        let is_amending = self.changes.amending.is_some();
+        let options = &self.repo.changes.options;
+        let is_amending = self.repo.changes.amending.is_some();
         let toggle = |label: &str, is_on, option| MenuEntry::choice(label, "", is_on, MenuAction::ToggleCommitOption(option));
-        let can_amend = self.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
-        let pushes = self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing);
+        let can_amend = self.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
+        let pushes = self.store.record(&self.repo.path).is_some_and(|r| r.pushes_after_committing);
         let mut entries = vec![
             if can_amend {
                 MenuEntry::choice("Amend Last Commit", "", is_amending, MenuAction::ToggleAmend)
@@ -761,7 +767,7 @@ impl MainWindow {
     fn footer_buttons(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let t = self.theme;
         let d = &t.definition;
-        let is_enabled = !self.changes.committing && !self.ai.is_generating();
+        let is_enabled = !self.repo.changes.committing && !self.ai.is_generating();
         let button = |id: &'static str, symbol: Icon, is_on: bool, help: &str| {
             let color = if is_on { d.palette.accent } else { d.text2 };
             div()
@@ -777,7 +783,7 @@ impl MainWindow {
         };
         let mut buttons = Vec::new();
         if self.takes_co_authors() {
-            let shown = self.changes.co_authors.shown;
+            let shown = self.repo.changes.co_authors.shown;
             let help = if shown { "Remove Co-Authors" } else { "Add Co-Authors" };
             buttons.push(
                 button("co-authors", Icon::CoAuthors, shown, help)
@@ -785,10 +791,10 @@ impl MainWindow {
                     .into_any_element(),
             );
         }
-        let options = &self.changes.options;
+        let options = &self.repo.changes.options;
         let is_default = *options == CommitOptions::default()
-            && self.changes.amending.is_none()
-            && !self.store.record(&self.path).is_some_and(|r| r.pushes_after_committing);
+            && self.repo.changes.amending.is_none()
+            && !self.store.record(&self.repo.path).is_some_and(|r| r.pushes_after_committing);
         buttons.push(
             button("commit-options", Icon::More, !is_default, "Commit Options")
                 .when(is_enabled, |b| {
@@ -806,16 +812,16 @@ impl MainWindow {
     fn can_commit(&self, cx: &Context<Self>) -> bool {
         let (included, placeholder, summary) = self.composer_facts(cx);
         let has_summary = !summary.is_empty() || placeholder.is_some_and(|p| !p.is_empty());
-        (!included.is_empty() || self.changes.amending.is_some() || self.changes.options.allow_empty) && has_summary && !self.changes.committing && !self.ai.is_generating()
+        (!included.is_empty() || self.repo.changes.amending.is_some() || self.repo.changes.options.allow_empty) && has_summary && !self.repo.changes.committing && !self.ai.is_generating()
     }
 
     pub(crate) fn commit_now(&mut self, cx: &mut Context<Self>) {
-        if self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) {
+        if self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_some()) {
             self.continue_operation(cx);
             return;
         }
         if let Some(path) = self.unresolved_file().filter(|_| self.is_assisted()) {
-            self.changes.error = Some(format!("Resolve the conflicts in {path} first."));
+            self.repo.changes.error = Some(format!("Resolve the conflicts in {path} first."));
             cx.notify();
             return;
         }
@@ -824,59 +830,70 @@ impl MainWindow {
         }
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
-        let amend = self.changes.amending.is_some();
-        if (included.is_empty() && !amend && !self.changes.options.allow_empty) || summary.is_empty() || self.changes.committing || self.ai.is_generating() {
+        let amend = self.repo.changes.amending.is_some();
+        if (included.is_empty() && !amend && !self.repo.changes.options.allow_empty) || summary.is_empty() || self.repo.changes.committing || self.repo.busy.is_some() || self.ai.is_generating() {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
-        let description = self.changes.description.read(cx).text().trim_end().to_string();
+        let description = self.repo.changes.description.read(cx).text().trim_end().to_string();
         let message = if description.trim().is_empty() { summary } else { format!("{summary}\n\n{description}") };
         let files = self.files_to_commit();
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         if amend {
             self.begin_rewrite();
         }
-        self.changes.committing = true;
+        self.repo.changes.committing = true;
+        // Nothing else starts in the repository until the commit is made.
+        self.repo.busy = Some(COMMITTING.into());
         self.take_hook_abort();
-        self.changes.error = None;
-        self.changes.set_read_only(true, cx);
-        let trailers = if self.takes_co_authors() { self.changes.co_authors.trailers() } else { Vec::new() };
-        let how = CommitOptions { amend, trailers, ..self.changes.options.clone() };
+        self.repo.changes.error = None;
+        self.repo.changes.set_read_only(true, cx);
+        let trailers = if self.takes_co_authors() { self.repo.changes.co_authors.trailers() } else { Vec::new() };
+        let how = CommitOptions { amend, trailers, ..self.repo.changes.options.clone() };
         let pushes = self.pushes_after_commit();
         cx.notify();
-        let task = cx.background_executor().spawn(async move { commit_files(&runtime, &path, &message, &files, &how, &ExecOptions::default()) });
+        let task = self.locked(path.clone(), cx, {
+            let path = path.clone();
+            move || commit_files(&runtime, &path, &message, &files, &how, &ExecOptions::default())
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.changes.committing = false;
-                this.changes.set_read_only(false, cx);
-                match result {
-                    Ok(_) => {
-                        this.changes.inclusion.clear();
-                        this.changes.amending = None;
-                        this.changes.options.allow_empty = false;
-                        this.clear_search(cx);
-                        // What was typed before amending comes back.
-                        let next = this.changes.set_aside.take().unwrap_or_else(|| Draft { co_authors: this.changes.draft(cx).co_authors, ..Default::default() });
-                        this.changes.put_back(next, cx);
-                        this.reload();
-                        this.finish_rewrite();
-                        if pushes {
-                            this.push_commits(cx);
-                        }
-                    }
-                    Err(error) => {
-                        this.rewrite = None;
-                        if !this.take_hook_abort() {
-                            this.fail(&error, None);
-                        }
-                    }
-                }
+                this.in_repository(&path, cx, |this, cx| this.commit_ended(result, pushes, cx));
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Clears the composer after a commit, reads the repository again, and
+    /// pushes when that's on.
+    fn commit_ended(&mut self, result: Result<String, espalier_git::GitError>, pushes: bool, cx: &mut Context<Self>) {
+        let label = self.repo.busy.take();
+        self.repo.changes.set_read_only(false, cx);
+        if let Err(error) = result {
+            self.repo.changes.committing = false;
+            self.repo.rewrite = None;
+            if !self.take_hook_abort() {
+                self.fail(&error, None);
+            }
+            // A hook may have changed files.
+            return self.refresh(cx);
+        }
+        self.repo.changes.inclusion.clear();
+        self.repo.changes.amending = None;
+        self.repo.changes.options.allow_empty = false;
+        self.clear_search(cx);
+        // What was typed before amending comes back.
+        let next = self.repo.changes.set_aside.take().unwrap_or_else(|| Draft { co_authors: self.repo.changes.draft(cx).co_authors, ..Default::default() });
+        self.repo.changes.put_back(next, cx);
+        self.settle(label, cx, move |this, cx| {
+            this.repo.changes.committing = false;
+            if pushes {
+                this.push_commits(cx);
+            }
+        });
     }
 }
 
@@ -927,10 +944,10 @@ impl MainWindow {
         let t = self.theme;
         let total = self.changed_files().len();
         let files = self.visible_files();
-        let included = files.iter().filter(|f| self.changes.check(&f.path) != Check::Off).count();
+        let included = files.iter().filter(|f| self.repo.changes.check(&f.path) != Check::Off).count();
         let all = if files.is_empty() {
             Check::Off
-        } else if files.iter().all(|f| self.changes.check(&f.path) == Check::On) {
+        } else if files.iter().all(|f| self.repo.changes.check(&f.path) == Check::On) {
             Check::On
         } else if included == 0 {
             Check::Off
@@ -957,7 +974,7 @@ impl MainWindow {
             .items_center()
             .gap(px(CHECKBOX_TITLE_SPACING))
             .child(
-                checkbox(&t, all, !files.is_empty() && !self.changes.committing && !self.is_in_rebase())
+                checkbox(&t, all, !files.is_empty() && !self.repo.changes.committing && !self.is_in_rebase())
                     .id("include-all")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
             )
@@ -968,7 +985,7 @@ impl MainWindow {
             gpui::MouseButton::Right,
             cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                 use crate::menu::{MenuAction, MenuEntry};
-                if !this.changes.committing && !this.is_in_rebase() {
+                if !this.repo.changes.committing && !this.is_in_rebase() {
                     let item = if this.changed_files().is_empty() { MenuEntry::disabled } else { MenuEntry::item };
                     this.open_menu(event.position, vec![item("Discard All Changes…", MenuAction::DiscardAll), item("Stash All Changes", MenuAction::StashAll)], cx);
                 }
@@ -1032,14 +1049,14 @@ impl MainWindow {
     /// and its line counts as pills; the butter highlight when selected.
     fn file_row(&self, file: &WorkingDirectoryFile, cx: &mut Context<Self>) -> AnyElement {
         let t = self.theme;
-        let selected = self.changes.selected.as_deref() == Some(file.path.as_str()) || self.changes.chosen.contains(&file.path);
+        let selected = self.repo.changes.selected.as_deref() == Some(file.path.as_str()) || self.repo.changes.chosen.contains(&file.path);
         let (name, dir) = split_path(&file.path);
         let submodule = submodule_change(file);
-        let check = match self.changes.check(&file.path) {
+        let check = match self.repo.changes.check(&file.path) {
             Check::On if submodule == Some(SubmoduleChange::Partly) => Check::Mixed,
             check => check,
         };
-        let can_toggle = !self.changes.committing && !self.is_in_rebase() && submodule != Some(SubmoduleChange::Inside);
+        let can_toggle = !self.repo.changes.committing && !self.is_in_rebase() && submodule != Some(SubmoduleChange::Inside);
         let help = match submodule {
             Some(SubmoduleChange::Inside) => Some("This submodule has uncommitted changes, so its change can't be committed here."),
             Some(SubmoduleChange::Partly) => {
@@ -1088,7 +1105,7 @@ impl MainWindow {
         let conflict = self.file_conflict(file);
         if let Some(conflict) = &conflict {
             row = row.child(self.conflict_status(conflict));
-        } else if let Some((added, deleted)) = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied() {
+        } else if let Some((added, deleted)) = self.repo.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied() {
             row = row.child(self.row_count_pills(added, deleted));
         }
         row = if selected {
@@ -1124,7 +1141,7 @@ impl MainWindow {
             self.select_change(path, cx);
             chosen = vec![path.to_string()];
         }
-        if self.changes.committing {
+        if self.repo.changes.committing {
             return;
         }
         if chosen.len() > 1 && !self.is_in_rebase() {
@@ -1189,7 +1206,7 @@ impl MainWindow {
     fn several_files(&self, chosen: &[String], cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let can_include = !self.changes.committing && !self.is_in_rebase();
+        let can_include = !self.repo.changes.committing && !self.is_in_rebase();
         let can_discard = self.can_discard(chosen);
         let button = |id: &'static str, label: &str, glyph: Icon, enabled: bool| {
             self.quiet_button(id, "").when(!enabled, |b| b.opacity(0.45)).child(div().flex().items_center().gap(px(6.)).child(icon(glyph, 12., t.col(d.text2))).child(label.to_string()))
@@ -1259,7 +1276,7 @@ impl MainWindow {
     fn composer(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let (included, placeholder, summary) = self.composer_facts(cx);
-        self.changes
+        self.repo.changes
             .summary
             .update(cx, |f, cx| f.set_placeholder(placeholder.clone().unwrap_or_else(|| DEFAULT_PLACEHOLDER.into()), cx));
         let is_split = t.definition.is_frost();
@@ -1269,13 +1286,13 @@ impl MainWindow {
         let assisted = self.is_assisted();
         let sparkle = if assisted { None } else { self.sparkle(cx) };
         // A merge's commit takes no options.
-        let has_footer = self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none());
+        let has_footer = self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none());
         let buttons = if has_footer { self.footer_buttons(cx) } else { Vec::new() };
         let (beside, footer) = if has_footer { (None, Some(author)) } else { (Some(author), None) };
         let message = if assisted {
             self.assisted_card_content(cx)
         } else {
-            let focused = self.changes.focused;
+            let focused = self.repo.changes.focused;
             let fields = div()
                 .child(
                     div()
@@ -1287,9 +1304,9 @@ impl MainWindow {
                         .px(px(NOTE_CARD_PADDING))
                         .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
                         .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
-                        .child(div().flex_1().min_w_0().child(self.changes.summary.clone()))
+                        .child(div().flex_1().min_w_0().child(self.repo.changes.summary.clone()))
                         .children(self.message_rules_hint(cx))
-                        .when(self.store.preferences.warns_of_long_summaries && self.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
+                        .when(self.store.preferences.warns_of_long_summaries && self.repo.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
                             row.child(
                                 div()
                                     .id("summary-length")
@@ -1308,7 +1325,7 @@ impl MainWindow {
                         .py(px(DESCRIPTION_PADDING))
                         .when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING)))
                         .children((focused == Some(ComposerField::Description)).then(|| crate::protection::focus_wash(&t, false)))
-                        .child(self.changes.description.clone()),
+                        .child(self.repo.changes.description.clone()),
                 )
                 .children(self.completions_list(cx));
             self.sized_message_fields(fields, cx)
@@ -1323,7 +1340,7 @@ impl MainWindow {
             .flex_col()
             .child(message)
             // The field's ring, on the card's edge.
-            .children(self.changes.focused.map(|_| {
+            .children(self.repo.changes.focused.map(|_| {
                 div()
                     .absolute()
                     .inset(px(-1.))
@@ -1352,27 +1369,27 @@ impl MainWindow {
                     .child(author)
             }));
 
-        let branch = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
-        let amending = self.changes.amending.is_some();
-        let merging = self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Merge { .. })));
-        let enabled = (!included.is_empty() || amending || self.changes.options.allow_empty)
+        let branch = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
+        let amending = self.repo.changes.amending.is_some();
+        let merging = self.repo.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Merge { .. })));
+        let enabled = (!included.is_empty() || amending || self.repo.changes.options.allow_empty)
             && (!summary.is_empty() || placeholder.is_some())
-            && !self.changes.committing
+            && !self.repo.changes.committing
             && !self.ai.is_generating();
         let pushes = self.pushes_after_commit() && !assisted;
         let blocked = if assisted { self.assisted_disabled_reason(included.len()) } else { None };
-        let enabled = if assisted { blocked.is_none() && !self.changes.committing && self.busy.is_none() } else { enabled };
+        let enabled = if assisted { blocked.is_none() && !self.repo.changes.committing && self.repo.busy.is_none() } else { enabled };
         let (assisted_lead, trail) = if assisted { self.assisted_button(included.len()) } else { Default::default() };
         let lead = if assisted {
             assisted_lead
         } else if amending {
-            if self.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
+            if self.repo.changes.committing { "Amending Last Commit".to_string() } else { "Amend Last Commit".to_string() }
         } else if self.ai.is_generating() {
             "Generating Commit Details".to_string()
         } else if pushes {
-            if self.changes.committing { "Committing".to_string() } else { "Commit and Push".to_string() }
+            if self.repo.changes.committing { "Committing".to_string() } else { "Commit and Push".to_string() }
         } else {
-            let verb = if self.changes.committing { "Committing" } else { "Commit" };
+            let verb = if self.repo.changes.committing { "Committing" } else { "Commit" };
             match included.len() {
                 0 => verb.to_string(),
                 1 => format!("{verb} 1 File"),
@@ -1381,7 +1398,7 @@ impl MainWindow {
         };
         let help = if assisted {
             blocked
-        } else if enabled || self.changes.committing || self.ai.is_generating() {
+        } else if enabled || self.repo.changes.committing || self.ai.is_generating() {
             None
         } else if summary.is_empty() && placeholder.is_none() {
             Some("Enter a summary to commit")
@@ -1390,8 +1407,8 @@ impl MainWindow {
         } else {
             Some("Select one or more files to commit")
         };
-        let hides_branch = amending || pushes || self.ai.is_generating() || (assisted && self.changes.committing);
-        let caption = (pushes && (!included.is_empty() || self.changes.options.allow_empty)).then(|| self.push_caption(included.len())).flatten();
+        let hides_branch = amending || pushes || self.ai.is_generating() || (assisted && self.repo.changes.committing);
+        let caption = (pushes && (!included.is_empty() || self.repo.changes.options.allow_empty)).then(|| self.push_caption(included.len())).flatten();
         let mut column = div()
             .flex_shrink_0()
             .flex()
@@ -1409,15 +1426,15 @@ impl MainWindow {
             .children(self.hook_line(cx))
             // The panel over the place has a merge's Commit Merge.
             .children((!merging).then(|| {
-                self.pillow(lead, if hides_branch { None } else { branch }, trail, self.changes.committing || self.ai.is_generating(), enabled)
+                self.pillow(lead, if hides_branch { None } else { branch }, trail, self.repo.changes.committing || self.ai.is_generating(), enabled)
                     .id("commit")
                     .on_click(cx.listener(|this, _, _, cx| this.commit(cx)))
                     .when_some(help, |b, help| b.tooltip(crate::tooltip::tooltip(&t, help)))
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                            let can_amend = this.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
-                            let label = if this.changes.amending.is_some() { "Stop Amending" } else { "Amend Last Commit" };
+                            let can_amend = this.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
+                            let label = if this.repo.changes.amending.is_some() { "Stop Amending" } else { "Amend Last Commit" };
                             let item = if can_amend {
                                 crate::menu::MenuEntry::item(label, crate::menu::MenuAction::ToggleAmend)
                             } else {
@@ -1437,7 +1454,7 @@ impl MainWindow {
                 .children(is_split.then(|| div().mx(px(-COMPOSER_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
                 .child(row);
         }
-        if let Some(error) = &self.changes.error {
+        if let Some(error) = &self.repo.changes.error {
             column = column.child(sans(div(), &t, 12.0, 500).text_color(t.col(t.definition.delete)).child(error.clone()));
         }
         column
@@ -1516,21 +1533,21 @@ impl MainWindow {
         if files.is_empty() && self.operation().is_none() {
             return card.child(self.no_changes_suggestions(cx));
         }
-        let Some(file) = self.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else {
+        let Some(file) = self.repo.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else {
             return card;
         };
-        let counts = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied().unwrap_or((0, 0));
+        let counts = self.repo.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied().unwrap_or((0, 0));
         let accessory = match self.resolve_capsule(file, cx) {
             Some(capsule) => capsule,
             None => self.count_pills(counts.0, counts.1).into_any_element(),
         };
-        let full = self.path.join(&file.path);
+        let full = self.repo.path.join(&file.path);
         let open = full.exists().then_some(full);
         let header = self.diff_header(DiffPlace::Changes, (&file.path, file.old_path.as_deref(), file.status.kind()), accessory, open, cx);
         if let Some(blocks) = self.conflict_blocks(&file.path, cx) {
             return card.child(header).child(blocks);
         }
-        let staging = match &self.changes.diff.value {
+        let staging = match &self.repo.changes.diff.value {
             Some(Ok(diff)) if file.status.kind() != AppFileStatusKind::Conflicted => Some(Staging {
                 selection: self.selection_in(&file.path, diff),
                 is_enabled: self.can_choose_lines(),

@@ -211,10 +211,10 @@ impl MainWindow {
                 known.chosen.extend(clone.request.account.clone().map(|key| (clone.request.path.clone(), key)));
             }
             // A worktree uses its repository's.
-            if let Some(key) = self.store.record(&self.path).and_then(|r| r.account.clone()) {
-                known.chosen.push((self.path.clone(), key));
+            if let Some(key) = self.store.record(&self.repo.path).and_then(|r| r.account.clone()) {
+                known.chosen.push((self.repo.path.clone(), key));
             }
-            known.automatic = self.github.link.as_ref().and_then(|l| l.account.as_ref()).map(|a| (self.path.clone(), a.key()));
+            known.automatic = self.github.link.as_ref().and_then(|l| l.account.as_ref()).map(|a| (self.repo.path.clone(), a.key()));
             known.uses_manager = self.store.preferences.uses_credential_manager;
         }
         self.settle_prompt_sign_in(cx);
@@ -273,20 +273,20 @@ impl MainWindow {
         let Ask::Account { host, .. } = &prompt.waiting.ask else { return };
         let is_dot_com = host == "github.com";
         prompt.signing_in = Some(keys);
-        self.sheet_behind = self.sheet.take();
+        self.repo.sheet_behind = self.repo.sheet.take();
         self.open_sign_in(!is_dot_com, None, cx);
     }
 
     /// Goes on once the sign-in opened from the question has closed.
     fn settle_prompt_sign_in(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.sheet, Some(Sheet::SignIn(_))) {
+        if matches!(self.repo.sheet, Some(Sheet::SignIn(_))) {
             return;
         }
         let Some(prompt) = &mut self.prompts.shown else { return };
         let Some(before) = prompt.signing_in.take() else { return };
         prompt.takes_focus = true;
-        if self.sheet.is_none() {
-            self.sheet = self.sheet_behind.take();
+        if self.repo.sheet.is_none() {
+            self.repo.sheet = self.repo.sheet_behind.take();
         }
         let Ask::Account { host, .. } = &prompt.waiting.ask else { return };
         let there: Vec<&Account> = self.github.accounts.accounts().iter().filter(|a| server_of(a) == *host && !a.is_expired(SystemTime::now())).collect();

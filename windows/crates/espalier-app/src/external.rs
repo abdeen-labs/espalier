@@ -43,7 +43,7 @@ impl MainWindow {
 
     /// Opens the next request, once nothing is in front of it.
     pub(crate) fn open_next_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.requests.is_empty() && self.ready_link.is_none()) || self.sheet.is_some() || self.shows_prompt() || self.notice.as_ref().is_some_and(|n| n.is_error()) || self.busy.is_some() || self.ai_conflicts.is_shown() {
+        if (self.requests.is_empty() && self.ready_link.is_none()) || self.repo.sheet.is_some() || self.shows_prompt() || self.repo.notice.as_ref().is_some_and(|n| n.is_error()) || self.repo.busy.is_some() || self.repo.ai_conflicts.is_shown() {
             return;
         }
         cx.notify();
@@ -55,7 +55,7 @@ impl MainWindow {
             Request::Show => {}
             Request::Folder(path) => self.add_paths(&[path], cx),
             Request::Unknown(link) if crate::integration::pass_on(&link, &self.store.preferences.previous_link_apps) => {}
-            Request::Unknown(link) => self.notice = Some(Notice::error(format!("Espalier can't open this link: {link}"))),
+            Request::Unknown(link) => self.repo.notice = Some(Notice::error(format!("Espalier can't open this link: {link}"))),
             Request::Repository(link) if link.pull_request.is_some() => self.find_linked_pull_request(link, cx),
             Request::Repository(link) => self.open_link(PendingLink { link, pull: None }, window, cx),
         }
@@ -67,7 +67,7 @@ impl MainWindow {
         let host = parse_remote(&link.url).map_or_else(|| link.url.clone(), |r| r.hostname);
         let found = link_of(&link.url, self.github.accounts.accounts());
         let Some((account, target)) = found.and_then(|l| Some((l.account?, l.target))) else {
-            self.notice = Some(Notice::error(format!("Sign in to {host} to check out this pull request.")));
+            self.repo.notice = Some(Notice::error(format!("Sign in to {host} to check out this pull request.")));
             return;
         };
         let transport = self.github.transport.clone();
@@ -79,7 +79,7 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 match result {
                     Ok(pull) => this.ready_link = Some(PendingLink { link, pull: Some(pull) }),
-                    Err(error) => this.notice = Some(Notice::error(error.to_string())),
+                    Err(error) => this.repo.notice = Some(Notice::error(error.to_string())),
                 }
                 cx.notify();
             })
@@ -98,8 +98,8 @@ impl MainWindow {
         // The one that's open comes first, then the list's order.
         let known = |url: &str| {
             let is_match = |path: &std::path::Path| self.store.record(path).and_then(|r| r.remote.as_deref()).is_some_and(|remote| urls_match(remote, url));
-            if is_match(&self.path) {
-                return Some(self.path.clone());
+            if is_match(&self.repo.path) {
+                return Some(self.repo.path.clone());
             }
             self.store.repositories.iter().map(|r| r.path.clone()).find(|path| path.exists() && is_match(path))
         };
@@ -110,7 +110,7 @@ impl MainWindow {
             }
             None => {
                 self.open_clone_sheet(Some(pending.link.url.clone()), window, cx);
-                if let Some(Sheet::CloneRepository(sheet)) = &mut self.sheet {
+                if let Some(Sheet::CloneRepository(sheet)) = &mut self.repo.sheet {
                     sheet.link = Some(pending);
                 }
             }
@@ -122,15 +122,15 @@ impl MainWindow {
     /// the user agrees.
     pub(crate) fn continue_link(&mut self, pending: PendingLink, cx: &mut Context<Self>) {
         let PendingLink { link, pull } = pending;
-        let repository = self.store.display_name(&self.path);
-        if let Some(file) = link.file.as_deref().and_then(|file| file_within(&self.path, file)) {
+        let repository = self.store.display_name(&self.repo.path);
+        if let Some(file) = link.file.as_deref().and_then(|file| file_within(&self.repo.path, file)) {
             let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", file.display())).spawn();
         }
-        let current = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
+        let current = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone());
         if let Some(pull) = pull {
             let mut message = format!("Check out the pull request #{} \u{201C}{}\u{201D} in {repository}?", pull.number, pull.title);
             if let Some(repo) = &pull.head.repo {
-                let remotes = self.runtime.as_ref().and_then(|rt| espalier_git::remote_urls(rt, &self.path, &Default::default()).ok()).unwrap_or_default();
+                let remotes = self.runtime.as_ref().and_then(|rt| espalier_git::remote_urls(rt, &self.repo.path, &Default::default()).ok()).unwrap_or_default();
                 let is_known = remotes.iter().any(|(_, url)| urls_match(url, &repo.clone_url));
                 if !is_known {
                     message.push_str(&format!("\n\nThis adds the remote {}{} ({}).", espalier_git::FORK_REMOTE_PREFIX, repo.owner.login, repo.clone_url));
@@ -168,7 +168,7 @@ impl MainWindow {
         };
         match result {
             Ok(()) => self.store.preferences.opens_desktop_links = on,
-            Err(message) => self.notice = Some(Notice::error(message)),
+            Err(message) => self.repo.notice = Some(Notice::error(message)),
         }
         self.store.save();
         cx.notify();
@@ -183,7 +183,7 @@ impl MainWindow {
             Ok(folder) => ("Command Line Tool Installed", format!("The command line tool is in {}, which is now in your Path. Terminals you open from now on have the espalier command.", folder.display())),
             Err(message) => ("Couldn't Install the Command Line Tool", message),
         };
-        self.sheet = Some(Sheet::Report { title: title.into(), message });
+        self.repo.sheet = Some(Sheet::Report { title: title.into(), message });
         cx.notify();
     }
 
@@ -196,8 +196,8 @@ impl MainWindow {
 
     /// Fetches, so the branch is there, then switches to it.
     pub(crate) fn check_out_linked_branch(&mut self, branch: String, cx: &mut Context<Self>) {
-        let repository = self.store.display_name(&self.path);
-        let remotes = self.snapshot.as_ref().map(|s| s.remotes.clone()).unwrap_or_default();
+        let repository = self.store.display_name(&self.repo.path);
+        let remotes = self.repo.snapshot.as_ref().map(|s| s.remotes.clone()).unwrap_or_default();
         let name = branch.clone();
         self.run(
             format!("Checking out {branch}"),
@@ -210,13 +210,13 @@ impl MainWindow {
                 let failed = |message: String| Some(Notice::error(message));
                 match result {
                     Ok((Some(reference), fetched)) => {
-                        this.next_checkout = Some(reference);
+                        this.repo.next_checkout = Some(reference);
                         if let Err(error) = fetched {
-                            this.notice = failed(espalier_git::describe_error(&error));
+                            this.repo.notice = failed(espalier_git::describe_error(&error));
                         }
                     }
-                    Ok((None, _)) => this.notice = failed(format!("Couldn't find a branch named {branch} in {repository}.")),
-                    Err(error) => this.notice = failed(espalier_git::describe_error(&error)),
+                    Ok((None, _)) => this.repo.notice = failed(format!("Couldn't find a branch named {branch} in {repository}.")),
+                    Err(error) => this.repo.notice = failed(espalier_git::describe_error(&error)),
                 }
             },
         );

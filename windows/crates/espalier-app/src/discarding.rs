@@ -149,7 +149,7 @@ fn discard_message(paths: &[String]) -> String {
 
 impl MainWindow {
     fn changed(&self) -> Vec<WorkingDirectoryFile> {
-        self.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
+        self.repo.snapshot.as_ref().map(|s| s.status.files.clone()).unwrap_or_default()
     }
 
     pub(crate) fn request_discard_files(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
@@ -184,8 +184,8 @@ impl MainWindow {
 
     pub(crate) fn request_discard_lines(&mut self, path: String, lines: Vec<usize>, cx: &mut Context<Self>) {
         let Some(file) = self.changed().into_iter().find(|f| f.path == path) else { return };
-        let Some(Ok(diff)) = self.changes.diff.value.clone() else { return };
-        if self.changes.selected.as_deref() != Some(path.as_str()) {
+        let Some(Ok(diff)) = self.repo.changes.diff.value.clone() else { return };
+        if self.repo.changes.selected.as_deref() != Some(path.as_str()) {
             return;
         }
         let mut selection = LineSelection::none();
@@ -202,7 +202,7 @@ impl MainWindow {
 
     /// Undo, asking first when there are changes or it's a merge commit.
     pub(crate) fn request_undo(&mut self, sha: String, cx: &mut Context<Self>) {
-        let Ok(snapshot) = &self.snapshot else { return };
+        let Ok(snapshot) = &self.repo.snapshot else { return };
         let is_merge = snapshot.commits.iter().find(|c| c.sha == sha).is_some_and(|c| c.parent_shas.len() > 1);
         let clean = snapshot.status.files.is_empty();
         if clean && !is_merge {
@@ -240,13 +240,13 @@ impl MainWindow {
                         log::warn!("The Recycle Bin refused a discarded file: {why}");
                         files
                     }
-                    Err(error) => return this.notice = Some(Notice::error(error.to_string())),
+                    Err(error) => return this.repo.notice = Some(Notice::error(error.to_string())),
                 };
                 for p in paths.iter().filter(|p| !waiting.iter().any(|f| f.path == **p)) {
-                    this.changes.inclusion.remove(p);
+                    this.repo.changes.inclusion.remove(p);
                 }
                 if !waiting.is_empty() {
-                    this.waiting_sheets.push(crate::branches::Sheet::Confirm {
+                    this.repo.waiting_sheets.push(crate::branches::Sheet::Confirm {
                         title: "Discard Changes Permanently?".into(),
                         message: "Couldn't move the discarded changes to the Recycle Bin. This can happen on a drive without a Recycle Bin, or when Espalier isn't allowed to move the files.\n\nIf you discard them permanently, you can't get them back from the Recycle Bin.".into(),
                         button: "Permanently Discard Changes".into(),
@@ -281,11 +281,11 @@ impl MainWindow {
                     move |this, result| match result {
                         Ok(()) => {
                             // Its chosen lines are read again from the new diff.
-                            if matches!(this.changes.inclusion.get(&name), Some(Inclusion::Lines(..))) {
-                                this.changes.inclusion.remove(&name);
+                            if matches!(this.repo.changes.inclusion.get(&name), Some(Inclusion::Lines(..))) {
+                                this.repo.changes.inclusion.remove(&name);
                             }
                         }
-                        Err(error) => this.notice = Some(Notice::error(error.to_string())),
+                        Err(error) => this.repo.notice = Some(Notice::error(error.to_string())),
                     },
                 );
             }
@@ -304,7 +304,7 @@ impl MainWindow {
             Confirmed::UpdateLfsFilters(paths) => self.update_lfs_filters(paths, cx),
             Confirmed::EditGlobalConfig => {
                 if let Some(Err(message)) = self.runtime.as_ref().map(crate::settings::open_global_config) {
-                    self.notice = Some(Notice::error(message));
+                    self.repo.notice = Some(Notice::error(message));
                 }
             }
             Confirmed::DeleteRemoteBranch { remote, branch } => self.delete_remote_branch_now(remote, branch, cx),
@@ -326,14 +326,14 @@ impl MainWindow {
                 let Some(runtime) = self.runtime.clone() else { return };
                 // The commit's message comes back to the composer.
                 let message = runtime
-                    .git(&["log", "-1", "--format=%B", &sha], &self.path, "getCommitMessage", &ExecOptions::default())
+                    .git(&["log", "-1", "--format=%B", &sha], &self.repo.path, "getCommitMessage", &ExecOptions::default())
                     .map(|o| o.stdout_text())
                     .unwrap_or_default();
                 if let Ok(Some(tags)) = runtime
-                    .git(&["tag", "--points-at", &sha], &self.path, "getTags", &ExecOptions::default())
+                    .git(&["tag", "--points-at", &sha], &self.repo.path, "getTags", &ExecOptions::default())
                     .map(|o| Some(o.stdout_text()).filter(|t| !t.trim().is_empty()))
                 {
-                    self.notice = Some(Notice::error(format!("This commit has the tag {}, so it can't be undone.", tags.trim().lines().next().unwrap_or_default())));
+                    self.repo.notice = Some(Notice::error(format!("This commit has the tag {}, so it can't be undone.", tags.trim().lines().next().unwrap_or_default())));
                     cx.notify();
                     return;
                 }
@@ -344,10 +344,10 @@ impl MainWindow {
                     move |rt, path, opts| undo_commit(rt, path, &sha, opts),
                     move |this, result| match result {
                         Ok(()) => {
-                            this.pending_message = Some(message);
-                            this.place = Place::Changes;
+                            this.repo.pending_message = Some(message);
+                            this.repo.place = Place::Changes;
                         }
-                        Err(error) => this.notice = Some(Notice::error(error.to_string())),
+                        Err(error) => this.repo.notice = Some(Notice::error(error.to_string())),
                     },
                 );
             }
@@ -357,8 +357,8 @@ impl MainWindow {
     /// The commit to show in the last-commit row: HEAD's, when it hasn't
     /// been pushed and nothing is being amended.
     pub(crate) fn undoable_commit(&self) -> Option<&espalier_git::Commit> {
-        let snapshot = self.snapshot.as_ref().ok()?;
-        if self.changes.amending.is_some() {
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
+        if self.repo.changes.amending.is_some() {
             return None;
         }
         let tip = snapshot.status.current_tip.as_deref()?;
@@ -370,11 +370,11 @@ impl MainWindow {
     /// Or stops, putting back what was there.
     pub(crate) fn toggle_amend(&mut self, cx: &mut Context<Self>) {
         self.choose_all_work(false, cx);
-        if self.changes.amending.is_some() {
+        if self.repo.changes.amending.is_some() {
             self.stop_amending(cx);
             return;
         }
-        let was_pushed = self.snapshot.as_ref().is_ok_and(|s| {
+        let was_pushed = self.repo.snapshot.as_ref().is_ok_and(|s| {
             s.status.current_branch.is_some() && s.status.current_tip.as_ref().is_some_and(|tip| !s.local_commits.contains(tip))
         });
         if was_pushed {
@@ -385,28 +385,28 @@ impl MainWindow {
     }
 
     fn start_amending(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), Ok(snapshot)) = (&self.runtime, &self.snapshot) else { return };
+        let (Some(runtime), Ok(snapshot)) = (&self.runtime, &self.repo.snapshot) else { return };
         let Some(tip) = snapshot.status.current_tip.clone() else { return };
         let message = runtime
-            .git(&["log", "-1", "--format=%B", &tip], &self.path, "getCommitMessage", &ExecOptions::default())
+            .git(&["log", "-1", "--format=%B", &tip], &self.repo.path, "getCommitMessage", &ExecOptions::default())
             .map(|o| o.stdout_text())
             .unwrap_or_default();
-        self.changes.set_aside = Some(self.changes.draft(cx));
+        self.repo.changes.set_aside = Some(self.repo.changes.draft(cx));
         // The co-authors shown while amending are the commit's.
-        self.changes.co_authors.shown = false;
-        self.changes.amending = Some(tip);
+        self.repo.changes.co_authors.shown = false;
+        self.repo.changes.amending = Some(tip);
         self.set_message(&message, cx);
-        self.place = Place::Changes;
-        self.pending_focus = Some(gpui::Focusable::focus_handle(self.changes.summary.read(cx), cx));
+        self.repo.place = Place::Changes;
+        self.pending_focus = Some(gpui::Focusable::focus_handle(self.repo.changes.summary.read(cx), cx));
         cx.notify();
     }
 
     pub(crate) fn stop_amending(&mut self, cx: &mut Context<Self>) {
-        if self.changes.amending.take().is_none() {
+        if self.repo.changes.amending.take().is_none() {
             return;
         }
-        let draft = self.changes.set_aside.take().unwrap_or_default();
-        self.changes.put_back(draft, cx);
+        let draft = self.repo.changes.set_aside.take().unwrap_or_default();
+        self.repo.changes.put_back(draft, cx);
         cx.notify();
     }
 
@@ -420,10 +420,10 @@ impl MainWindow {
             Some((summary, rest)) => (summary.trim_end(), rest.trim_start_matches(['\n', '\r'])),
             None => (message, ""),
         };
-        self.changes.summary.update(cx, |f, cx| f.set_text(summary, cx));
-        self.changes.description.update(cx, |f, cx| f.set_text(description, cx));
+        self.repo.changes.summary.update(cx, |f, cx| f.set_text(summary, cx));
+        self.repo.changes.description.update(cx, |f, cx| f.set_text(description, cx));
         if let Some((_, authors)) = split {
-            self.changes.co_authors.restore(authors);
+            self.repo.changes.co_authors.restore(authors);
         }
     }
 }
@@ -436,7 +436,7 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let sha = commit.sha.clone();
-        let enabled = self.busy.is_none() && !self.changes.committing;
+        let enabled = self.repo.busy.is_none() && !self.repo.changes.committing;
         let undo = div()
             .id("undo-commit")
             .h(px(24.))
@@ -481,7 +481,7 @@ impl MainWindow {
 
     /// The note while amending, with Stop amending (AmendBanner).
     pub(crate) fn amend_banner(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.changes.amending.as_ref()?;
+        self.repo.changes.amending.as_ref()?;
         let t = self.theme;
         let d = &t.definition;
         let accent = d.palette.accent;

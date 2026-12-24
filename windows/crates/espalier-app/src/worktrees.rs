@@ -61,13 +61,19 @@ fn worktree_detail(worktree: &Worktree) -> String {
 
 impl MainWindow {
     pub(crate) fn worktrees(&self) -> &[Worktree] {
-        self.snapshot.as_ref().map_or(&[], |s| &s.worktrees)
+        self.repo.snapshot.as_ref().map_or(&[], |s| &s.worktrees)
     }
 
     /// Moves this repository to the worktree at `path`.
     pub(crate) fn switch_worktree(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.popover = None;
-        self.store.move_repository(&self.path, &path);
+        self.store.move_repository(&self.repo.path, &path);
+        if self.parked.is_elsewhere {
+            // Another repository is open: this one is at the worktree when
+            // it is again.
+            self.repo.path = path;
+            return;
+        }
         self.show_repository(path, cx);
     }
 
@@ -75,7 +81,7 @@ impl MainWindow {
         self.popover = None;
         if worktree.is_missing() {
             self.request_remove_worktree(worktree.path.clone(), None, cx);
-        } else if !same_folder(&worktree.path, &self.path) && self.busy.is_none() {
+        } else if !same_folder(&worktree.path, &self.repo.path) && self.repo.busy.is_none() {
             self.switch_worktree(worktree.path.clone(), cx);
         }
         cx.notify();
@@ -87,7 +93,7 @@ impl MainWindow {
     /// one is given.
     pub(crate) fn open_add_worktree(&mut self, reference: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         self.popover = None;
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let branch = reference.and_then(|r| s.branch_at(r)).map(|(n, _)| n.to_string());
         // A repository's own name, whichever worktree is in use.
         let repository = self.worktrees().iter().find(|w| w.is_main).map_or(s.name.clone(), Worktree::name);
@@ -115,12 +121,12 @@ impl MainWindow {
         let branch = field("Branch name", branch.unwrap_or_default(), cx);
         let handle = name.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.sheet = Some(Sheet::AddWorktree(AddWorktreeSheet { name, directory, branch }));
+        self.repo.sheet = Some(Sheet::AddWorktree(AddWorktreeSheet { name, directory, branch }));
         cx.notify();
     }
 
     fn resolve_worktree_branch(&self, name: &str) -> Option<WorktreeBranch> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let locals: Vec<_> = s
             .branches
             .iter()
@@ -149,7 +155,7 @@ impl MainWindow {
         let effective = if sanitized.is_empty() { placeholder.clone() } else { sanitized.clone() };
         let branch = if effective.is_empty() { None } else { self.resolve_worktree_branch(&effective) };
         let conflict = match &branch {
-            Some(WorktreeBranch::New(new) | WorktreeBranch::Remote { name: new, .. }) => self.snapshot.as_ref().ok().and_then(|s| {
+            Some(WorktreeBranch::New(new) | WorktreeBranch::Remote { name: new, .. }) => self.repo.snapshot.as_ref().ok().and_then(|s| {
                 let conflict = espalier_git::ref_name_conflict(new, s.branches.iter().map(|b| b.name.as_str()))?;
                 Some(if conflict.is_same_name {
                     format!("A branch named {} already exists.", conflict.existing)
@@ -186,10 +192,10 @@ impl MainWindow {
         let (Some(path), Some(branch)) = (facts.path, facts.branch) else { return };
         let label = format!("Creating worktree {}", path.file_name().unwrap_or_default().to_string_lossy());
         self.run(label, cx, move |rt, repository, opts| add_worktree(rt, repository, &path, &branch, opts), move |this, result| match result {
-            Ok(worktree) => this.next_worktree = Some(worktree.path),
+            Ok(worktree) => this.repo.next_worktree = Some(worktree.path),
             Err(error) => {
                 // The sheet comes back with what was typed.
-                this.sheet = Some(Sheet::AddWorktree(sheet));
+                this.repo.sheet = Some(Sheet::AddWorktree(sheet));
                 this.fail(&error, None);
             }
         });
@@ -245,7 +251,7 @@ impl MainWindow {
 
     /// The branches whose names have what's typed, under the field.
     fn branch_suggestions(&self, typed: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let query = typed.to_lowercase();
         let names = || s.branches.iter().map(|b| &b.name).chain(s.remote_branches.iter().map(|(n, _)| n));
         if query.is_empty() || names().any(|n| n == typed) {
@@ -285,7 +291,7 @@ impl MainWindow {
                     .cursor_pointer()
                     .hover(|s| s.bg(t.col(d.selection)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(Sheet::AddWorktree(sheet)) = &this.sheet {
+                        if let Some(Sheet::AddWorktree(sheet)) = &this.repo.sheet {
                             sheet.branch.clone().update(cx, |f, cx| f.set_text(&chosen, cx));
                         }
                         cx.notify();
@@ -303,7 +309,7 @@ impl MainWindow {
         let current = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if let Some(name) = self.name_field("Worktree name", window, cx) {
             name.update(cx, |field, cx| field.set_text(&current, cx));
-            self.sheet = Some(Sheet::RenameWorktree { name, path });
+            self.repo.sheet = Some(Sheet::RenameWorktree { name, path });
             cx.notify();
         }
     }
@@ -320,10 +326,10 @@ impl MainWindow {
     }
 
     pub(crate) fn rename_worktree_now(&mut self, path: PathBuf, name: String, cx: &mut Context<Self>) {
-        let is_current = same_folder(&path, &self.path);
+        let is_current = same_folder(&path, &self.repo.path);
         let label = format!("Renaming {}", path.file_name().unwrap_or_default().to_string_lossy());
         self.run(label, cx, move |rt, repository, opts| rename_worktree(rt, repository, &path, &name, opts), move |this, result| match result {
-            Ok(moved) if is_current => this.next_worktree = Some(moved),
+            Ok(moved) if is_current => this.repo.next_worktree = Some(moved),
             Ok(_) => {}
             Err(error) => this.fail(&error, None),
         });
@@ -354,7 +360,7 @@ impl MainWindow {
     }
 
     pub(crate) fn remove_worktree_now(&mut self, path: PathBuf, force: bool, is_missing: bool, for_branch: Option<String>, cx: &mut Context<Self>) {
-        let is_current = same_folder(&path, &self.path);
+        let is_current = same_folder(&path, &self.repo.path);
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let target = path.clone();
         self.run(
@@ -364,13 +370,13 @@ impl MainWindow {
             move |this, result| match result {
                 Ok(main) => {
                     if is_current {
-                        this.next_worktree = Some(main);
+                        this.repo.next_worktree = Some(main);
                     }
-                    this.next_checkout = for_branch;
+                    this.repo.next_checkout = for_branch;
                 }
                 // Git keeps a worktree with changes unless it's forced.
                 Err(error @ GitError::Failed { .. }) if !force => {
-                    this.sheet = Some(Sheet::Confirm {
+                    this.repo.sheet = Some(Sheet::Confirm {
                         title: "Delete Worktree Failed".into(),
                         message: format!("Couldn't delete the worktree {name}.\n\n{}", describe_branch_error(&error)),
                         button: "Delete Anyway".into(),
@@ -386,7 +392,7 @@ impl MainWindow {
     // MARK: The popover's group
 
     pub(crate) fn worktree_menu(&self, worktree: &Worktree) -> Vec<MenuEntry> {
-        let can_change = worktree.can_change() && self.busy.is_none();
+        let can_change = worktree.can_change() && self.repo.busy.is_none();
         let item = |label: &str, action| if can_change { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
         let path = worktree.path.clone();
         vec![
@@ -429,7 +435,7 @@ impl MainWindow {
     pub(crate) fn worktree_row(&self, worktree: &Worktree, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = self.theme;
         let d = &t.definition;
-        let is_current = same_folder(&worktree.path, &self.path);
+        let is_current = same_folder(&worktree.path, &self.repo.path);
         let (opened, menu) = (worktree.clone(), worktree.clone());
         let mark = if worktree.is_missing() {
             div().w(px(15.)).flex().justify_center().child(icon(Icon::StatusUnknown, 13., t.col(d.text3)))
@@ -519,7 +525,7 @@ impl MainWindow {
     }
 
     pub(crate) fn show_worktrees(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::store::same_path(&path, &self.path) && !self.open_repository(&path, cx) {
+        if !crate::store::same_path(&path, &self.repo.path) && !self.open_repository(&path, cx) {
             return;
         }
         self.popover = None;
@@ -533,34 +539,34 @@ impl MainWindow {
     // MARK: Rewritten branches
 
     pub(crate) fn upstream_tip(&self, branch: &str) -> Option<String> {
-        self.snapshot.as_ref().ok()?.upstream_tips.get(branch).cloned()
+        self.repo.snapshot.as_ref().ok()?.upstream_tips.get(branch).cloned()
     }
 
     /// Notes where the current branch is before the app rewrites it. A
     /// rewrite that stopped for conflicts keeps its start.
     pub(crate) fn begin_rewrite(&mut self) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         if s.in_progress.is_some() {
             return;
         }
         let (Some(branch), Some(tip)) = (s.status.current_branch.clone(), s.status.current_tip.clone()) else { return };
-        self.rewrite = self.upstream_tip(&branch).map(|upstream_tip| RewriteStart { branch, tip, upstream_tip });
+        self.repo.rewrite = self.upstream_tip(&branch).map(|upstream_tip| RewriteStart { branch, tip, upstream_tip });
     }
 
     /// Once a rewrite is done, remembers that pushing the branch has to
     /// replace the upstream it was pushed to. Only when the branch had all
     /// of the upstream before, so forcing drops nothing the user never had.
     pub(crate) fn finish_rewrite(&mut self) {
-        let (Ok(s), Some(start)) = (self.snapshot.clone(), &self.rewrite) else { return };
+        let (Ok(s), Some(start)) = (self.repo.snapshot.clone(), &self.repo.rewrite) else { return };
         if s.in_progress.is_some() {
             return;
         }
         let start = start.clone();
-        self.rewrite = None;
+        self.repo.rewrite = None;
         let tip = s.branches.iter().find(|b| b.name == start.branch).map(|b| b.tip.clone());
         let Some(runtime) = self.runtime.clone().filter(|_| tip.is_some_and(|t| t != start.tip)) else { return };
-        let had_all = is_ancestor(&runtime, &self.path, &start.upstream_tip, &start.tip, &ExecOptions::default()).unwrap_or(false);
-        if let Some(record) = self.store.record_mut(&self.path) {
+        let had_all = is_ancestor(&runtime, &self.repo.path, &start.upstream_tip, &start.tip, &ExecOptions::default()).unwrap_or(false);
+        if let Some(record) = self.store.record_mut(&self.repo.path) {
             if had_all {
                 record.rewritten.insert(start.branch, start.upstream_tip);
             } else {
@@ -573,7 +579,7 @@ impl MainWindow {
     /// The upstream's commit a rewritten branch replaces, while the
     /// upstream is still there.
     pub(crate) fn rewrite_lease(&self, branch: &str) -> Option<String> {
-        let recorded = self.store.record(&self.path)?.rewritten.get(branch)?.clone();
+        let recorded = self.store.record(&self.repo.path)?.rewritten.get(branch)?.clone();
         (self.upstream_tip(branch).as_ref() == Some(&recorded)).then_some(recorded)
     }
 }

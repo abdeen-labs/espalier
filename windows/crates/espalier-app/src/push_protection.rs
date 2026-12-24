@@ -61,7 +61,7 @@ impl MainWindow {
     /// for something else.
     pub(crate) fn offer_bypass(&mut self, error: &GitError) -> bool {
         let Some(secrets) = blocked_secrets(error) else { return false };
-        self.sheet = Some(Sheet::PushProtection(Box::new(PushProtection {
+        self.repo.sheet = Some(Sheet::PushProtection(Box::new(PushProtection {
             secrets,
             bypassed: HashSet::new(),
             expanded: HashSet::new(),
@@ -72,7 +72,7 @@ impl MainWindow {
     }
 
     fn push_protection(&mut self) -> Option<&mut PushProtection> {
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::PushProtection(sheet)) => Some(sheet),
             _ => None,
         }
@@ -85,7 +85,7 @@ impl MainWindow {
             if !sheet.is_bypassing {
                 sheet.asking = None;
             }
-            self.sheet = Some(Sheet::PushProtection(sheet));
+            self.repo.sheet = Some(Sheet::PushProtection(sheet));
         }
     }
 
@@ -102,7 +102,7 @@ impl MainWindow {
         };
         sheet.is_bypassing = true;
         cx.notify();
-        let (transport, path, id) = (self.github.transport.clone(), self.path.clone(), secret.id.clone());
+        let (transport, path, id) = (self.github.transport.clone(), self.repo.path.clone(), secret.id.clone());
         let task = cx.background_executor().spawn(async move {
             let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
             api.bypass_push_protection(&link.own.0, &link.own.1, reason, &secret.id, &secret.bypass_url)
@@ -110,7 +110,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if this.path != path {
+                if this.repo.path != path {
                     return;
                 }
                 if let Some(sheet) = this.push_protection() {
@@ -132,11 +132,11 @@ impl MainWindow {
 
     /// Says why, over the sheet, which comes back once that's closed.
     fn bypass_failed(&mut self, message: String, cx: &mut Context<Self>) {
-        if matches!(self.sheet, Some(Sheet::PushProtection(_))) {
-            self.sheet_behind = self.sheet.take();
-            self.sheet = Some(Sheet::Report { title: "Error".into(), message });
+        if matches!(self.repo.sheet, Some(Sheet::PushProtection(_))) {
+            self.repo.sheet_behind = self.repo.sheet.take();
+            self.repo.sheet = Some(Sheet::Report { title: "Error".into(), message });
         } else {
-            self.notice = Some(Notice::error(message));
+            self.repo.notice = Some(Notice::error(message));
         }
         cx.notify();
     }
@@ -290,7 +290,7 @@ impl MainWindow {
     /// Exposing a secret is never the default: it's the quiet button beside
     /// Cancel.
     pub(crate) fn expose_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(Sheet::PushProtection(sheet)) = &self.sheet else { return None };
+        let Some(Sheet::PushProtection(sheet)) = &self.repo.sheet else { return None };
         sheet.asking?;
         let expose = cx.listener(|this, _: &ClickEvent, _, cx| this.bypass_now(cx));
         let button = self.sheet_button("alternative-sheet", "Allow Me to Expose This Secret".into(), false, expose);
@@ -298,6 +298,6 @@ impl MainWindow {
     }
 
     pub(crate) fn is_bypassing_secret(&self) -> bool {
-        matches!(&self.sheet, Some(Sheet::PushProtection(sheet)) if sheet.is_bypassing)
+        matches!(&self.repo.sheet, Some(Sheet::PushProtection(sheet)) if sheet.is_bypassing)
     }
 }

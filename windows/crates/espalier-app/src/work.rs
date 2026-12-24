@@ -447,7 +447,7 @@ impl MainWindow {
     /// Notes that the open worktree was opened, or left, now.
     pub(crate) fn note_opened(&mut self) {
         if self.has_repository() {
-            self.work.saved.records.entry(key_of(&self.path)).or_default().opened(now());
+            self.work.saved.records.entry(key_of(&self.repo.path)).or_default().opened(now());
             self.work.saved.save();
         }
     }
@@ -488,7 +488,7 @@ impl MainWindow {
             let others = self.work.known.get(&repository).into_iter().flat_map(|k| &k.worktrees).map(|p| key_of(p));
             rows.extend(others.filter(|k| *k != repository).map(|k| row(k, false)));
         }
-        let open = self.shows_repository().then(|| key_of(&self.path));
+        let open = self.shows_repository().then(|| key_of(&self.repo.path));
         let inputs: Vec<Input> = rows
             .iter()
             .map(|r| Input {
@@ -540,7 +540,7 @@ impl MainWindow {
         let paths: Vec<PathBuf> = self.store.repositories.iter().map(|r| r.path.clone()).collect();
         for path in paths {
             // The open repository has its own hourly fetch.
-            let fetches = fetches && !same_path(&path, &self.path);
+            let fetches = fetches && !same_path(&path, &self.repo.path);
             self.read_soon(&path, fetches, cx);
         }
     }
@@ -587,7 +587,7 @@ impl MainWindow {
             return;
         };
         self.work.unreadable.remove(&repository);
-        let open = key_of(&self.path);
+        let open = key_of(&self.repo.path);
         let mut paths = Vec::new();
         for (path, state) in read.worktrees {
             let key = key_of(&path);
@@ -719,33 +719,28 @@ impl MainWindow {
     pub(crate) fn open_work(&mut self, repository: &str, worktree: &str, route: Route, cx: &mut Context<Self>) {
         let Some(listed) = self.listed(repository) else { return };
         let path = self.worktree_path(worktree).unwrap_or_else(|| listed.clone());
-        if !same_path(&path, &self.path) {
-            if self.busy.is_some() {
-                self.notice = Some(Notice::note("Another operation is in progress".into()));
-                cx.notify();
-                return;
-            }
+        if !same_path(&path, &self.repo.path) {
             self.note_opened();
             self.store.move_repository(&listed, &path);
             self.show_repository(path, cx);
         }
         self.leave_home();
         self.note_opened();
-        match route {
-            Route::Open => {}
-            Route::Changes => self.show_place(Place::Changes, cx),
-            Route::AllWork => {
-                self.show_place(Place::Changes, cx);
-                self.choose_all_work(true, cx);
-            }
-            Route::Checks(number) | Route::PullRequest(number) => self.show_place(Place::PullRequest(number), cx),
-            Route::Pull => {
-                if matches!(self.sync_action(), Some(espalier_git::SyncAction::Pull { .. })) && self.busy.is_none() {
-                    self.run_sync(cx);
+        self.when_loaded(cx, move |this, cx| match route {
+                Route::Open => {}
+                Route::Changes => this.show_place(Place::Changes, cx),
+                Route::AllWork => {
+                    this.show_place(Place::Changes, cx);
+                    this.choose_all_work(true, cx);
                 }
-            }
-            Route::CreatePullRequest => self.create_pull_request(None, cx),
-        }
+                Route::Checks(number) | Route::PullRequest(number) => this.show_place(Place::PullRequest(number), cx),
+                Route::Pull => {
+                    if matches!(this.sync_action(), Some(espalier_git::SyncAction::Pull { .. })) && this.repo.busy.is_none() {
+                        this.run_sync(cx);
+                    }
+                }
+                Route::CreatePullRequest => this.create_pull_request(None, cx),
+        });
         cx.notify();
     }
 
@@ -764,7 +759,7 @@ impl MainWindow {
 
     /// Whether the open repository is busy with this worktree's files.
     fn is_busy_in(&self, worktree: &str) -> bool {
-        self.busy.is_some() && key_of(&self.path) == worktree
+        self.repo.busy.is_some() && key_of(&self.repo.path) == worktree
     }
 
     fn after_step(&mut self, worktree: &str, cx: &mut Context<Self>) {
@@ -780,7 +775,7 @@ impl MainWindow {
     fn push_work(&mut self, piece: &Piece, cx: &mut Context<Self>) {
         let (Some(runtime), Some(path)) = (self.runtime.clone(), self.worktree_path(&piece.worktree)) else { return };
         if self.is_busy_in(&piece.worktree) {
-            self.notice = Some(Notice::note("Another operation is in progress".into()));
+            self.repo.notice = Some(Notice::note("Another operation is in progress".into()));
             return;
         }
         let key = piece.worktree.clone();
@@ -788,7 +783,7 @@ impl MainWindow {
         let listed = self.listed(&piece.repository).unwrap_or_else(|| path.clone());
         let tags = self.store.record(&listed).map(|r| r.tags_to_push.clone()).unwrap_or_default();
         let sent = tags.clone();
-        let job = cx.background_executor().spawn(async move { espalier_git::push_worktree(&runtime, &path, &sent, &ExecOptions::default()) });
+        let job = self.locked(path.clone(), cx, move || espalier_git::push_worktree(&runtime, &path, &sent, &ExecOptions::default()));
         cx.spawn(async move |this, cx| {
             let pushed = job.await;
             this.update(cx, |this, cx| {
@@ -866,12 +861,12 @@ impl MainWindow {
         let Some(runtime) = self.runtime.clone() else { return };
         let key = key_of(&request.worktree);
         if self.is_busy_in(&key) {
-            self.notice = Some(Notice::note("Another operation is in progress".into()));
+            self.repo.notice = Some(Notice::note("Another operation is in progress".into()));
             return;
         }
         self.work.running.insert(key.clone());
         let asked = request.clone();
-        let job = cx.background_executor().spawn(async move { espalier_git::clean_up(&runtime, &asked.worktree, &asked, kind, &ExecOptions::default()) });
+        let job = self.locked(asked.worktree.clone(), cx, move || espalier_git::clean_up(&runtime, &asked.worktree, &asked, kind, &ExecOptions::default()));
         cx.spawn(async move |this, cx| {
             let cleaned = job.await;
             this.update(cx, |this, cx| {
@@ -887,7 +882,7 @@ impl MainWindow {
                                 this.store.save();
                             }
                         }
-                        if same_path(&this.path, &removed) {
+                        if same_path(&this.repo.path, &removed) {
                             let is_home = this.work.is_home;
                             this.show_repository(main.clone(), cx);
                             this.work.is_home = is_home;
@@ -979,7 +974,7 @@ impl MainWindow {
         if failures.is_empty() {
             let repositories = counted(fetched, "repository", "repositories");
             let message = if stopped > 0 { format!("Fetch All stopped after {repositories}.") } else { format!("Fetched {repositories}.") };
-            self.notice = Some(Notice::done(message));
+            self.repo.notice = Some(Notice::done(message));
             return;
         }
         failures.sort_by_key(|f| f.to_lowercase());
@@ -993,7 +988,7 @@ impl MainWindow {
 
     /// An alert with a title of its own, closed with OK.
     fn report_in_alert(&mut self, title: String, message: String) {
-        self.sheet = Some(crate::branches::Sheet::Report { title, message });
+        self.repo.sheet = Some(crate::branches::Sheet::Report { title, message });
     }
 
     /// Push All's worktrees now, with each repository's name and branch.
@@ -1077,7 +1072,7 @@ impl MainWindow {
             this.update(cx, |this, cx| {
                 this.work.is_pushing_all = false;
                 if problems.is_empty() {
-                    this.notice = Some(Notice::done(format!("Pushed {}.", counted(pushed, "branch", "branches"))));
+                    this.repo.notice = Some(Notice::done(format!("Pushed {}.", counted(pushed, "branch", "branches"))));
                 } else {
                     let count = crate::formatting::count;
                     let title = if pushed == 0 { "No Branches Were Pushed".into() } else { format!("Pushed {} of {} Branches", count(pushed), count(total)) };
@@ -1190,8 +1185,8 @@ impl MainWindow {
 
     /// Says what a look in a folder found: in a toast and in Settings.
     fn tell_scan(&mut self, is_success: bool, message: String) {
-        if self.notice.is_none() {
-            self.notice = Some(if is_success { Notice::done(message.clone()) } else { Notice::note(message.clone()) });
+        if self.repo.notice.is_none() {
+            self.repo.notice = Some(if is_success { Notice::done(message.clone()) } else { Notice::note(message.clone()) });
         }
         self.work.scan_report = Some((is_success, message));
     }

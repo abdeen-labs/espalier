@@ -80,7 +80,7 @@ impl MainWindow {
             log::error!("Could not install the global Git LFS filters.");
             if is_lfs_filter_mismatch(&error) {
                 let _ = this.update(cx, |this, cx| {
-                    this.waiting_sheets.push(filters_question(Vec::new()));
+                    this.repo.waiting_sheets.push(filters_question(Vec::new()));
                     cx.notify();
                 });
             }
@@ -107,7 +107,7 @@ impl MainWindow {
         let t = self.theme;
         let choose = |value: bool| {
             move |this: &mut Self, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Self>| {
-                if let Some(Sheet::ForkUse { is_for_fork, .. }) = &mut this.sheet {
+                if let Some(Sheet::ForkUse { is_for_fork, .. }) = &mut this.repo.sheet {
                     *is_for_fork = value;
                 }
                 cx.notify();
@@ -149,7 +149,7 @@ impl MainWindow {
             self.store.save();
         }
         self.github.accounts_changed();
-        self.reload();
+        self.reload(cx);
         cx.notify();
     }
 
@@ -174,7 +174,7 @@ impl MainWindow {
                         format!("{these} Git LFS. Initialize Git LFS to contribute to {them}.\n\n{list}")
                     }
                 };
-                this.waiting_sheets.push(question("Initialize Git LFS", message, "Initialize Git LFS", Confirmed::InitializeLfs { paths, answer: None }));
+                this.repo.waiting_sheets.push(question("Initialize Git LFS", message, "Initialize Git LFS", Confirmed::InitializeLfs { paths, answer: None }));
                 cx.notify();
             });
         })
@@ -183,25 +183,25 @@ impl MainWindow {
 
     /// Asks what waits for the open sheet to close.
     pub(crate) fn ask_next_waiting(&mut self, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.sheet_behind.is_some() || self.busy.is_some() {
+        if self.repo.sheet.is_some() || self.repo.sheet_behind.is_some() || self.repo.busy.is_some() {
             return;
         }
-        if !self.waiting_sheets.is_empty() {
+        if !self.repo.waiting_sheets.is_empty() {
             self.suppresses_question = false;
-            self.sheet = Some(self.waiting_sheets.remove(0));
+            self.repo.sheet = Some(self.repo.waiting_sheets.remove(0));
             cx.notify();
             return;
         }
         // A clone turns out to be a fork once GitHub has told of it.
         let Some(path) = &self.asks_fork_use else { return };
-        if !same_path(path, &self.path) {
+        if !same_path(path, &self.repo.path) {
             self.asks_fork_use = None;
             return;
         }
         let Some((parent, fork)) = self.github.link.as_ref().and_then(crate::github::Link::fork_names) else { return };
-        let is_for_fork = self.store.record(&self.path).is_some_and(|r| r.contributes_to_fork);
+        let is_for_fork = self.store.record(&self.repo.path).is_some_and(|r| r.contributes_to_fork);
         self.asks_fork_use = None;
-        self.sheet = Some(Sheet::ForkUse { path: self.path.clone(), parent, fork, is_for_fork });
+        self.repo.sheet = Some(Sheet::ForkUse { path: self.repo.path.clone(), parent, fork, is_for_fork });
         cx.notify();
     }
 
@@ -213,14 +213,14 @@ impl MainWindow {
             move |rt, _, opts| initialize_lfs(rt, &paths, answer.as_ref(), &espalier_git::RecycleBin, opts),
             move |window, result| match result {
                 Ok(LfsOutcome::Done(failures)) if failures.is_empty() => {}
-                Ok(LfsOutcome::Done(failures)) => window.notice = Some(Notice::error(failures.join("\n"))),
+                Ok(LfsOutcome::Done(failures)) => window.repo.notice = Some(Notice::error(failures.join("\n"))),
                 Ok(LfsOutcome::AskAboutHooks(asked)) => {
                     let message = format!("Git LFS replaces these hooks:\n\n{}\n\nThe old hooks are moved to the Recycle Bin.", bulleted(&hook_names(&asked)));
                     let answer = Some(LfsAnswer { asked, replaces: true });
-                    window.waiting_sheets.push(question("Replace Hooks?", message, "Replace Hooks", Confirmed::InitializeLfs { paths: asked_for, answer }));
+                    window.repo.waiting_sheets.push(question("Replace Hooks?", message, "Replace Hooks", Confirmed::InitializeLfs { paths: asked_for, answer }));
                 }
                 Err(error) if is_lfs_filter_mismatch(&error) => {
-                    window.waiting_sheets.push(filters_question(asked_for));
+                    window.repo.waiting_sheets.push(filters_question(asked_for));
                 }
                 Err(error) => window.fail(&error, None),
             },

@@ -4,7 +4,7 @@
 // SheetScaffold's frame), drawn as a card over a scrim.
 
 use espalier_git::{
-    create_branch, describe_error, switch_to, ChangesStrategy, CheckoutTarget, ExecOptions, GitError,
+    create_branch, describe_error, switch_to, ChangesStrategy, CheckoutTarget, GitError,
     SwitchOutcome,
 };
 use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
@@ -161,20 +161,20 @@ impl MainWindow {
 
     /// Switches, asking first about commits left behind if `asks`.
     pub(crate) fn switch_unless_leaving(&mut self, reference: &str, asks: bool, cx: &mut Context<Self>) {
-        let Ok(snapshot) = &self.snapshot else { return };
+        let Ok(snapshot) = &self.repo.snapshot else { return };
         let Some(target) = snapshot.checkout_target(reference) else { return };
         let is_current = matches!(&target, CheckoutTarget::Local(name) if snapshot.status.current_branch.as_ref() == Some(name));
-        if self.busy.is_some() || is_current {
+        if self.repo.busy.is_some() || is_current {
             return;
         }
         if let Some(operation) = &snapshot.in_progress {
-            self.notice = Some(Notice::error(format!("Finish or abort the {} first.", operation.name().to_lowercase())));
+            self.repo.notice = Some(Notice::error(format!("Finish or abort the {} first.", operation.name().to_lowercase())));
             cx.notify();
             return;
         }
         // A branch another worktree has checked out is worked on there.
         if let CheckoutTarget::Local(name) = &target {
-            if let Some(holder) = espalier_git::worktree_holding(&snapshot.worktrees, name, &self.path).cloned() {
+            if let Some(holder) = espalier_git::worktree_holding(&snapshot.worktrees, name, &self.repo.path).cloned() {
                 if holder.is_missing() {
                     self.request_remove_worktree(holder.path, Some(reference.to_string()), cx);
                 } else {
@@ -186,13 +186,13 @@ impl MainWindow {
         if asks && self.asks_to_leave(crate::undo::Leave::Branch(reference.to_string()), cx) {
             return;
         }
-        let Ok(snapshot) = &self.snapshot else { return };
+        let Ok(snapshot) = &self.repo.snapshot else { return };
         match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
             (Some(current), false) => {
                 use crate::preferences::ChangesStrategy as Preferred;
                 match self.store.preferences.changes_strategy {
                     Preferred::Ask => {
-                        self.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
+                        self.repo.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
                         cx.notify();
                     }
                     Preferred::Bring => self.run_switch(target, ChangesStrategy::Bring, cx),
@@ -211,7 +211,7 @@ impl MainWindow {
             SwitchOutcome::SwitchedWithConflicts(sha) => espalier_git::conflicted_restore(rt, path, &sha, true, opts).unwrap_or_default(),
         }), move |this, result| match result {
             Ok(None) => {
-                this.changes.inclusion.clear();
+                this.repo.changes.inclusion.clear();
             }
             Ok(Some(restore)) => this.note_conflicted_restore(restore),
             Err(error) => this.fail(&error, None),
@@ -221,7 +221,7 @@ impl MainWindow {
     /// Opens the New Branch sheet.
     pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.name_field("Branch name", window, cx) {
-            self.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some(), picks: Vec::new() });
+            self.repo.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some(), picks: Vec::new() });
             cx.notify();
         }
     }
@@ -229,7 +229,7 @@ impl MainWindow {
     /// The New Branch sheet for a branch to copy commits to.
     pub(crate) fn open_branch_for_picks(&mut self, shas: Vec<String>, named: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_new_branch(window, cx);
-        if let Some(Sheet::NewBranch { name, picks, .. }) = &mut self.sheet {
+        if let Some(Sheet::NewBranch { name, picks, .. }) = &mut self.repo.sheet {
             *picks = shas;
             name.update(cx, |field, cx| field.set_text(named, cx));
         }
@@ -239,7 +239,7 @@ impl MainWindow {
     /// The default branch as a start for a new one, by its full ref and
     /// name, when HEAD is on another branch.
     fn default_start(&self) -> Option<(String, String)> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let current = s.status.current_branch.as_deref()?;
         s.status.current_tip.as_ref()?;
         let reference = s.default_ref.clone()?;
@@ -249,7 +249,7 @@ impl MainWindow {
 
     /// A name field for a sheet, focused, that confirms the sheet on Return.
     pub(crate) fn name_field(&mut self, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TextField>> {
-        if self.busy.is_some() || self.snapshot.is_err() {
+        if self.repo.busy.is_some() || self.repo.snapshot.is_err() {
             return None;
         }
         let t = self.theme;
@@ -282,7 +282,7 @@ impl MainWindow {
         let Question { title, message, button, action } = question;
         if self.asks_before(&action) {
             self.suppresses_question = false;
-            self.sheet = Some(Sheet::Confirm { title, message, button, action, alternative: None });
+            self.repo.sheet = Some(Sheet::Confirm { title, message, button, action, alternative: None });
             cx.notify();
         } else {
             self.run_confirmed(action, cx);
@@ -322,12 +322,12 @@ impl MainWindow {
             Confirmed::DiscardFiles(files) => confirm.discard || files.len() > 1,
             Confirmed::DiscardLines { .. } => confirm.discard,
             Confirmed::DiscardPermanently(_) => confirm.discard_permanently,
-            Confirmed::Quit => confirm.quit_with_message || self.busy.is_some() || self.is_cloning(),
+            Confirmed::Quit => confirm.quit_with_message || self.repo.busy.is_some() || self.is_cloning(),
             Confirmed::DiscardStash { .. } => confirm.discard_stash,
             // Undoing a merge always asks.
             Confirmed::UndoCommit { sha } => {
                 confirm.undo_commit
-                    || self.snapshot.as_ref().is_ok_and(|s| s.commits.iter().any(|c| c.sha == *sha && c.parent_shas.len() > 1))
+                    || self.repo.snapshot.as_ref().is_ok_and(|s| s.commits.iter().any(|c| c.sha == *sha && c.parent_shas.len() > 1))
             }
             // Removing a missing one to check out its branch always asks.
             Confirmed::RemoveWorktree { for_branch, .. } => confirm.remove_worktree || for_branch.is_some(),
@@ -346,22 +346,22 @@ impl MainWindow {
             return self.confirm_prompt(cx);
         }
         // Return presses an error's button.
-        if self.sheet.is_none() && self.welcome.is_some() && self.notice.is_none() {
+        if self.repo.sheet.is_none() && self.welcome.is_some() && self.repo.notice.is_none() {
             return self.confirm_welcome(cx);
         }
-        if self.sheet.is_none() && self.notice.as_ref().is_some_and(|n| n.is_error()) {
+        if self.repo.sheet.is_none() && self.repo.notice.as_ref().is_some_and(|n| n.is_error()) {
             return self.confirm_error(cx);
         }
         if !self.can_confirm_sheet(cx) {
             return;
         }
-        if matches!(self.sheet, Some(Sheet::SignIn(_))) {
+        if matches!(self.repo.sheet, Some(Sheet::SignIn(_))) {
             return self.confirm_sign_in(cx);
         }
-        if matches!(self.sheet, Some(Sheet::Provider(_))) {
+        if matches!(self.repo.sheet, Some(Sheet::Provider(_))) {
             return self.confirm_provider(cx);
         }
-        match self.sheet.take() {
+        match self.repo.sheet.take() {
             Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
             Some(Sheet::CloneRepository(sheet)) => self.resolve_and_clone(sheet, cx),
             Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
@@ -391,8 +391,8 @@ impl MainWindow {
             }
             Some(Sheet::CherryPick { shas, pick, is_on_current }) => match &pick.selected {
                 Some(reference) if self.can_cherry_pick(Some(reference), is_on_current) => self.cherry_pick_to(shas, reference, cx),
-                None if self.pick_matches_nothing(&pick) => self.branch_for_picks = Some((pick.query().trim().to_string(), shas)),
-                _ => self.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current }),
+                None if self.pick_matches_nothing(&pick) => self.repo.branch_for_picks = Some((pick.query().trim().to_string(), shas)),
+                _ => self.repo.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current }),
             },
             Some(Sheet::Squash(sheet)) => self.squash_with(&sheet, cx),
             Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
@@ -447,31 +447,27 @@ impl MainWindow {
     /// Makes a branch from the default one, then checks it out as any other,
     /// so uncommitted changes are asked about.
     fn create_from_default(&mut self, name: String, start: &str, cx: &mut Context<Self>) {
-        let Some(runtime) = self.runtime.clone() else { return };
-        match espalier_git::create_branch_only(&runtime, &self.path, &name, start, &ExecOptions::default()) {
-            Ok(()) => {
-                self.reload();
-                self.request_switch(&format!("refs/heads/{name}"), cx);
-            }
-            Err(error) => self.fail(&error, None),
-        }
-        cx.notify();
+        let (start, reference) = (start.to_string(), format!("refs/heads/{name}"));
+        self.run(format!("Creating {name}"), cx, move |rt, path, opts| espalier_git::create_branch_only(rt, path, &name, &start, opts), move |this, result| match result {
+            Ok(()) => this.repo.next_checkout = Some(reference),
+            Err(error) => this.fail(&error, None),
+        });
     }
 
     /// Whether the open sheet's default button does anything yet.
     fn can_confirm_sheet(&self, cx: &gpui::App) -> bool {
-        match &self.sheet {
+        match &self.repo.sheet {
             Some(Sheet::CloneRepository(sheet)) => return sheet.can_clone(cx),
             Some(Sheet::CreateRepository(sheet)) => return sheet.can_create(cx),
             _ => {}
         }
-        let Ok(s) = &self.snapshot else { return true };
+        let Ok(s) = &self.repo.snapshot else { return true };
         let valid = |name: &Entity<TextField>, renaming: Option<&str>| {
             let (sanitized, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
             let is_allowed = self.branch_name_rule(&sanitized).is_none_or(|(_, is_warning)| is_warning);
             !sanitized.is_empty() && Some(sanitized.as_str()) != renaming && is_allowed && !messages.iter().any(|(is_error, _)| *is_error)
         };
-        match &self.sheet {
+        match &self.repo.sheet {
             Some(Sheet::NewBranch { name, .. }) => valid(name, None),
             Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
             Some(Sheet::NewTag { name, .. }) => matches!(self.tag_name(name.read(cx).text()), (name, None) if !name.is_empty()),
@@ -500,21 +496,21 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.hold_prompt_focus(window, cx);
         }
-        if let Some((name, picks)) = self.branch_for_picks.take() {
+        if let Some((name, picks)) = self.repo.branch_for_picks.take() {
             self.open_branch_for_picks(picks, &name, window, cx);
         }
-        match &self.sheet {
+        match &self.repo.sheet {
             Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
             Some(Sheet::Confirm { .. } | Sheet::PushProtection(_) | Sheet::AccountRepositories(_) | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
                 self.focus_sheet(window, cx);
             }
             Some(_) => {}
-            None if self.sheet_behind.is_some() => {
-                self.sheet = self.sheet_behind.take();
+            None if self.repo.sheet_behind.is_some() => {
+                self.repo.sheet = self.repo.sheet_behind.take();
                 self.settle_publish_account(cx);
                 cx.notify();
             }
-            None if self.ai_conflicts.is_shown() || self.notice.as_ref().is_some_and(|n| n.is_error()) => self.focus_sheet(window, cx),
+            None if self.repo.ai_conflicts.is_shown() || self.repo.notice.as_ref().is_some_and(|n| n.is_error()) => self.focus_sheet(window, cx),
             None => {
                 if let Some(Some(handle)) = self.focus_before_sheet.take() {
                     window.focus(&handle, cx);
@@ -535,20 +531,20 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.cancel_prompt(cx);
         }
-        if let Some(Sheet::CreateFork(crate::protection::ForkStep::Forking)) = &self.sheet {
+        if let Some(Sheet::CreateFork(crate::protection::ForkStep::Forking)) = &self.repo.sheet {
             return;
         }
-        if let Some(Sheet::Confirm { action: Confirmed::UpdateUpstream(path, _), .. }) = &self.sheet {
+        if let Some(Sheet::Confirm { action: Confirmed::UpdateUpstream(path, _), .. }) = &self.repo.sheet {
             let path = path.clone();
             self.ignore_upstream(&path);
         }
         // Hooks that stay don't keep Git LFS from the other repositories.
-        if let Some(Sheet::Confirm { action: Confirmed::InitializeLfs { paths, answer: Some(answer) }, .. }) = &self.sheet {
+        if let Some(Sheet::Confirm { action: Confirmed::InitializeLfs { paths, answer: Some(answer) }, .. }) = &self.repo.sheet {
             let (paths, answer) = (paths.clone(), espalier_git::LfsAnswer { replaces: false, ..answer.clone() });
-            self.sheet = None;
+            self.repo.sheet = None;
             return self.initialize_lfs_now(paths, Some(answer), cx);
         }
-        let stays = match &mut self.sheet {
+        let stays = match &mut self.repo.sheet {
             Some(Sheet::Provider(sheet)) => sheet.close_model(),
             // GitHub may have created it already.
             Some(Sheet::PullRequest(sheet)) => sheet.pick.close() || sheet.is_creating(),
@@ -560,69 +556,16 @@ impl MainWindow {
             _ => false,
         };
         if !stays {
-            self.sheet = None;
+            self.repo.sheet = None;
         }
         cx.notify();
-    }
-
-    /// Runs `job` with git off the main thread, showing `label` meanwhile,
-    /// then hands its result to `done` and reads the repository again.
-    pub(crate) fn run<T: Send + 'static>(
-        &mut self,
-        label: String,
-        cx: &mut Context<Self>,
-        job: impl FnOnce(&espalier_git::GitRuntime, &std::path::Path, &ExecOptions) -> Result<T, GitError> + Send + 'static,
-        done: impl FnOnce(&mut Self, Result<T, GitError>) + 'static,
-    ) {
-        let Some(runtime) = self.runtime.clone() else { return };
-        if self.busy.is_some() {
-            return;
-        }
-        let path = self.path.clone();
-        self.busy = Some(label);
-        self.notice = None;
-        self.take_hook_abort();
-        cx.notify();
-        let task = cx.background_executor().spawn(async move { job(&runtime, &path, &ExecOptions::default()) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.busy = None;
-                done(this, result);
-                if this.take_hook_abort() {
-                    this.notice.take_if(|n| n.is_error());
-                }
-                // The operation may have left for another worktree.
-                match this.next_worktree.take() {
-                    Some(path) => this.switch_worktree(path, cx),
-                    None => this.reload(),
-                }
-                this.finish_rewrite();
-                this.settle_stash_restore(cx);
-                if let Some(reference) = this.next_checkout.take() {
-                    this.request_switch(&reference, cx);
-                }
-                if let Some(retry) = this.next_retry.take() {
-                    retry(this, cx);
-                }
-                if std::mem::take(&mut this.ai_conflicts.continues) {
-                    this.continue_operation(cx);
-                }
-                if std::mem::take(&mut this.github.creates_after_push) {
-                    this.open_new_pull_request(cx);
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     // MARK: Drawing
 
     /// The Stashed Changes row under the files (StashedChangesRow's card).
     pub(crate) fn stashed_changes_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let snapshot = self.snapshot.as_ref().ok()?;
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
         let newest = snapshot.current_stashes().next()?.sha.clone();
         let count = snapshot.current_stashes().count();
         let t = self.theme;
@@ -684,7 +627,7 @@ impl MainWindow {
         if self.shows_prompt() {
             return self.prompt_layer(cx);
         }
-        let sheet = self.sheet.as_ref()?;
+        let sheet = self.repo.sheet.as_ref()?;
         let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
             Sheet::CloneRepository(sheet) => return self.clone_layer(sheet, cx),
             Sheet::CreateRepository(sheet) => return self.create_layer(sheet, cx),
@@ -726,7 +669,7 @@ impl MainWindow {
                 for (strategy, title, description) in choices {
                     let id = if strategy == ChangesStrategy::Bring { "choice-bring" } else { "choice-leave" };
                     let choose = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.sheet {
+                        if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.repo.sheet {
                             *choice = strategy;
                         }
                         cx.notify();
@@ -792,7 +735,7 @@ impl MainWindow {
 
     /// The tag a typed name makes, and why it can't.
     fn tag_name(&self, text: &str) -> (String, Option<String>) {
-        let Ok(s) = &self.snapshot else { return (String::new(), None) };
+        let Ok(s) = &self.repo.snapshot else { return (String::new(), None) };
         let branches: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).chain(s.remote_branches.iter().map(|(name, _)| name.as_str())).collect();
         let tags: Vec<&str> = s.tags.iter().map(|(name, _)| name.as_str()).collect();
         crate::branch_place::validate_tag_name(text, &branches, &tags)
@@ -810,7 +753,7 @@ impl MainWindow {
             None if !text.is_empty() && name != text => Some(self.icon_line(crate::icons::Icon::Info, d.text3, d.text2, format!("Will be created as {name}"))),
             None => None,
         };
-        let mut tags: Vec<&String> = self.snapshot.iter().flat_map(|s| &s.tags).map(|(name, _)| name).filter(|name| name.contains(text)).collect();
+        let mut tags: Vec<&String> = self.repo.snapshot.iter().flat_map(|s| &s.tags).map(|(name, _)| name).filter(|name| name.contains(text)).collect();
         tags.sort_by(|a, b| crate::sidebar::natural_cmp(b, a));
         tags.truncate(3);
         let previous = if tags.is_empty() {
@@ -828,7 +771,7 @@ impl MainWindow {
     /// can't be used.
     fn branch_name_content(&self, name: &Entity<TextField>, renaming: Option<&str>, cx: &gpui::App) -> Div {
         let content = self.name_sheet_content(name);
-        let Ok(s) = &self.snapshot else { return content };
+        let Ok(s) = &self.repo.snapshot else { return content };
         let (sanitized, mut messages) = validate_branch_name(name.read(cx).text(), s, renaming);
         messages.extend(self.branch_name_rule(&sanitized).map(|(text, is_warning)| (!is_warning, text)));
         content.children(messages.into_iter().map(|(is_error, text)| {
@@ -851,7 +794,7 @@ impl MainWindow {
     }
 
     fn set_new_branch_base(&mut self, value: bool, cx: &mut Context<Self>) {
-        if let Some(Sheet::NewBranch { from_default, .. }) = &mut self.sheet {
+        if let Some(Sheet::NewBranch { from_default, .. }) = &mut self.repo.sheet {
             *from_default = value;
         }
         cx.notify();
@@ -862,7 +805,7 @@ impl MainWindow {
     fn new_branch_base(&self, start: Option<&(String, String, Option<String>)>, from_default: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let status = self.snapshot.as_ref().ok().map(|s| &s.status);
+        let status = self.repo.snapshot.as_ref().ok().map(|s| &s.status);
         let current = status.and_then(|s| s.current_branch.clone());
         if let (None, Some((_, default)), Some(current)) = (start, self.default_start(), &current) {
             let on_default = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_new_branch_base(true, cx));
@@ -896,7 +839,7 @@ impl MainWindow {
             }
             (_, Some(name), _) => {
                 let base = format!("Your new branch will be based on your currently checked out branch ({name}).");
-                let has_default = self.snapshot.as_ref().is_ok_and(|s| s.default_ref.is_some());
+                let has_default = self.repo.snapshot.as_ref().is_ok_and(|s| s.default_ref.is_some());
                 if has_default { format!("{base} {name} is the default branch for your repository.") } else { base }
             }
         };
@@ -924,9 +867,9 @@ impl MainWindow {
                     .gap(px(8.))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.sheet {
+                        if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.repo.sheet {
                             *include_upstream = !*include_upstream;
-                        } else if let Some(Sheet::Confirm { action: Confirmed::SignOut { clears_assignments, .. }, .. }) = &mut this.sheet {
+                        } else if let Some(Sheet::Confirm { action: Confirmed::SignOut { clears_assignments, .. }, .. }) = &mut this.repo.sheet {
                             *clears_assignments = !*clears_assignments;
                         } else {
                             this.suppresses_question = !this.suppresses_question;
@@ -942,7 +885,7 @@ impl MainWindow {
     fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::discarding::Confirmed;
         // A sheet that only shows something has nothing to cancel.
-        let cancel = (!matches!(self.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::ForkUse { .. }))).then(|| match &self.sheet {
+        let cancel = (!matches!(self.repo.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::ForkUse { .. }))).then(|| match &self.repo.sheet {
             Some(Sheet::Confirm { action, .. }) => match action {
                 Confirmed::SignIn(_) | Confirmed::InitializeLfs { answer: None, .. } | Confirmed::UpdateLfsFilters(_) => "Not Now".into(),
                 Confirmed::InitializeLfs { .. } => "Don't Replace".into(),
@@ -978,7 +921,7 @@ impl MainWindow {
                 header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
             }
         }
-        let sheet = self.sheet.as_ref().filter(|_| !self.shows_prompt());
+        let sheet = self.repo.sheet.as_ref().filter(|_| !self.shows_prompt());
         let alternative = match sheet {
             None if self.offers_another_account() => {
                 let choose = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose_another_account(cx));
@@ -986,7 +929,7 @@ impl MainWindow {
             }
             Some(Sheet::Confirm { alternative: Some((label, _)), .. }) => {
                 let answer = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                    if let Some(Sheet::Confirm { alternative: Some((_, action)), .. }) = this.sheet.take() {
+                    if let Some(Sheet::Confirm { alternative: Some((_, action)), .. }) = this.repo.sheet.take() {
                         this.run_confirmed(action, cx);
                     }
                     cx.notify();
@@ -1136,7 +1079,7 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let size = if d.is_frost() { 15. } else { 17. };
-        let symbol = match self.sheet.as_ref().filter(|_| !self.shows_prompt()) {
+        let symbol = match self.repo.sheet.as_ref().filter(|_| !self.shows_prompt()) {
             Some(Sheet::Confirm { action, .. }) if action.is_critical() => Some((Icon::StatusWarning, d.modified)),
             Some(Sheet::PushProtection(sheet)) if !sheet.is_asking() => Some((Icon::Untrusted, d.destructive[1])),
             _ => None,

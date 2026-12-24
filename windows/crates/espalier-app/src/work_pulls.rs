@@ -369,7 +369,7 @@ impl MainWindow {
     /// else about its branch than was heard here: one was just made.
     pub(crate) fn compare_open_pull(&mut self, cx: &mut Context<Self>) {
         let number = self.current_pull_request().map(|p| p.number);
-        let Some(entry) = self.work_pulls.entries.get_mut(&key_of(&self.path)) else { return };
+        let Some(entry) = self.work_pulls.entries.get_mut(&key_of(&self.repo.path)) else { return };
         if entry.loaded.is_some() && entry.open_number() != number {
             entry.is_due = true;
             self.ask_about_pulls_soon(cx);
@@ -459,7 +459,7 @@ impl MainWindow {
             *failures += 1;
             *until = now + backoff(*failures, wait).as_secs() as i64;
         }
-        let open = self.shows_repository().then(|| key_of(&self.path));
+        let open = self.shows_repository().then(|| key_of(&self.repo.path));
         for (branch, answer) in answers.branches {
             // It may have switched to another branch since.
             let Some(entry) = self.work_pulls.entries.get_mut(&branch.worktree).filter(|e| e.branch == branch.name) else { continue };

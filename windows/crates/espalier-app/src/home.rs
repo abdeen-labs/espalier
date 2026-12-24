@@ -51,12 +51,12 @@ impl MainWindow {
                 return true;
             }
             Ok(RepositoryType::Bare) => {
-                self.notice = Some(Notice::error("This folder is a bare repository, which Espalier doesn't support.".into()));
+                self.repo.notice = Some(Notice::error("This folder is a bare repository, which Espalier doesn't support.".into()));
                 cx.notify();
                 return false;
             }
             _ => {
-                self.notice = Some(Notice::error(format!("{} isn't a Git repository.", path.display())));
+                self.repo.notice = Some(Notice::error(format!("{} isn't a Git repository.", path.display())));
                 cx.notify();
                 return false;
             }
@@ -76,48 +76,45 @@ impl MainWindow {
         true
     }
 
-    /// Shows `path` in the window, starting it afresh.
+    /// Shows the repository at `path` in the window: as it was left when an
+    /// operation runs in it or a message is typed, else afresh.
     pub(crate) fn show_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.palette = None;
+        self.popover = None;
         self.hide_clone();
-        let previous = std::mem::replace(&mut self.path, path);
-        self.store.note_recent(&previous, &self.path);
         self.work.is_home = false;
         self.note_opened();
-        self.popover = None;
-        self.sheet = None;
-        self.sheet_behind = None;
-        self.notice = None;
-        self.is_working_copy_selected = false;
-        self.selected_commit = None;
-        self.chosen_commits.clear();
-        self.reorder = None;
-        self.changeset = None;
-        self.selected_file = None;
-        self.diff.clear();
-        self.stash.diff.clear();
-        self.changes.reset(cx);
-        self.all_work.reset();
+        if same_path(&path, &self.repo.path) {
+            self.repo.path = path;
+            return self.reload_then(cx, |this, cx| this.loaded(cx));
+        }
+        let previous = self.repo.path.clone();
         self.reset_generation(cx);
-        self.stash = Default::default();
-        self.branch = Default::default();
-        self.rewrite = None;
-        self.history_limit = crate::repo::HISTORY_PAGE;
-        self.simple = Default::default();
+        let was_parked = self.take_model(path, cx);
+        self.store.note_recent(&previous, &self.repo.path);
         self.sidebar_filter.update(cx, |f, cx| f.set_text("", cx));
-        self.snapshot = Err(String::new());
-        self.reload();
-        self.place = if self.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty()) {
-            crate::views::Place::Changes
-        } else {
-            crate::views::Place::History
-        };
-        self.start_upkeep(cx);
+        self.reload_then(cx, move |this, cx| {
+            if !was_parked {
+                let is_changed = this.repo.snapshot.as_ref().is_ok_and(|s| !s.status.files.is_empty());
+                this.repo.place = if is_changed { crate::views::Place::Changes } else { crate::views::Place::History };
+            }
+            this.loaded(cx);
+        });
         cx.notify();
     }
 
+    /// The repository has been read for the first time since it opened.
+    fn loaded(&mut self, cx: &mut Context<Self>) {
+        if !self.parked.is_elsewhere {
+            self.start_upkeep(cx);
+        }
+        for waiting in std::mem::take(&mut self.repo.when_loaded) {
+            waiting(self, cx);
+        }
+    }
+
     pub(crate) fn has_repository(&self) -> bool {
-        !self.path.as_os_str().is_empty()
+        !self.repo.path.as_os_str().is_empty()
     }
 
     /// Add: the folder picker, then each folder chosen.
@@ -145,7 +142,7 @@ impl MainWindow {
             if !self.open_repository(path, cx) {
                 refused.push(path.clone());
             } else if self.store.repositories.len() > count {
-                added.push(self.path.clone());
+                added.push(self.repo.path.clone());
             }
         }
         self.offer_lfs(added, cx);
@@ -153,13 +150,13 @@ impl MainWindow {
             return cx.notify();
         }
         // The questions say it.
-        self.notice = None;
+        self.repo.notice = None;
         let report = |title: &str, message: String| Sheet::Report { title: title.into(), message };
         match &refused[..] {
             [path] => {
                 let kind = self.runtime.as_ref().map(|rt| espalier_git::repository_type(rt, path, &ExecOptions::default()));
                 if let Some(Ok(RepositoryType::Bare)) = kind {
-                    self.waiting_sheets.push(report("This folder is a bare repository.", format!("Espalier doesn't support bare repositories.\n\n{}", path.display())));
+                    self.repo.waiting_sheets.push(report("This folder is a bare repository.", format!("Espalier doesn't support bare repositories.\n\n{}", path.display())));
                 } else {
                     let question = Question {
                         title: format!("{} isn't a Git repository.", path.display()),
@@ -174,7 +171,7 @@ impl MainWindow {
                 let list: Vec<String> = refused.iter().take(MAX_FOLDERS_TO_LIST).map(|p| format!("- {}", p.display())).collect();
                 let more = refused.len().saturating_sub(MAX_FOLDERS_TO_LIST);
                 let more = if more > 0 { format!("\n\n(and {more} more)") } else { String::new() };
-                self.waiting_sheets.push(report("Couldn't add these folders.", format!("The following paths aren't Git repositories:\n\n{}{more}", list.join("\n"))));
+                self.repo.waiting_sheets.push(report("Couldn't add these folders.", format!("The following paths aren't Git repositories:\n\n{}{more}", list.join("\n"))));
             }
         }
         cx.notify();
@@ -188,7 +185,7 @@ impl MainWindow {
             self.store.preferences.watched_folder_exclusions.push(path.to_path_buf());
         }
         self.store.remove(path);
-        if same_path(path, &self.path) {
+        if same_path(path, &self.repo.path) {
             let is_home = self.work.is_home;
             match self.store.selected.clone() {
                 Some(next) => {
@@ -196,12 +193,12 @@ impl MainWindow {
                     self.work.is_home = is_home;
                 }
                 None => {
-                    self.path = PathBuf::new();
-                    self.snapshot = Err(String::new());
+                    self.take_model(PathBuf::new(), cx);
                     self.popover = None;
                 }
             }
         }
+        self.forget_model(path);
         cx.notify();
     }
 
@@ -222,7 +219,7 @@ impl MainWindow {
             return cx.notify();
         }
         self.hide_clone();
-        if !same_path(&path, &self.path) {
+        if !same_path(&path, &self.repo.path) {
             self.open_repository(&path, cx);
         } else if self.is_on_home() {
             self.leave_home();
@@ -339,7 +336,7 @@ impl MainWindow {
             let Ok(Ok(Some(paths))) = paths.await else { return };
             let Some(chosen) = paths.into_iter().next() else { return };
             this.update(cx, |this, cx| {
-                let field = match &this.sheet {
+                let field = match &this.repo.sheet {
                     Some(Sheet::CloneRepository(s)) => s.path_field().clone(),
                     Some(Sheet::CreateRepository(s)) => s.path_field().clone(),
                     Some(Sheet::AddWorktree(s)) => s.directory.clone(),

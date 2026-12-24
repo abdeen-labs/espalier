@@ -118,7 +118,7 @@ impl MainWindow {
     /// Starts, stops or restarts the loop when what it's for changed.
     pub(crate) fn follow_notifications(&mut self, cx: &mut Context<Self>) {
         let link = self.github.link.as_ref().filter(|_| self.store.preferences.notifies && self.github.pulls.is_some());
-        let watched = link.and_then(|l| Some((self.path.clone(), l.account.as_ref()?.key(), l.target.clone())));
+        let watched = link.and_then(|l| Some((self.repo.path.clone(), l.account.as_ref()?.key(), l.target.clone())));
         if watched == self.notifying.watched {
             return;
         }
@@ -188,7 +188,7 @@ impl MainWindow {
             }
             shown.ok()
         };
-        self.notifying.shown.push((id, self.path.clone(), notification, toast));
+        self.notifying.shown.push((id, self.repo.path.clone(), notification, toast));
         if self.notifying.shown.len() > MAXIMUM_KEPT {
             self.notifying.shown.remove(0);
         }
@@ -203,15 +203,15 @@ impl MainWindow {
             return;
         }
         // A sheet being filled in stays in front.
-        let is_free = self.sheet.is_none();
-        if (!same_path(&self.path, &path) || self.work.is_home) && !self.open_repository(&path, cx) {
+        let is_free = self.repo.sheet.is_none();
+        if (!same_path(&self.repo.path, &path) || self.work.is_home) && !self.open_repository(&path, cx) {
             return;
         }
         let number = notification.number;
         let title = notification.body.split(&format!(" #{number}\n")).next().unwrap_or_default().to_string();
-        self.show_place(Place::PullRequest(number), cx);
+        self.when_loaded(cx, move |this, cx| this.show_place(Place::PullRequest(number), cx));
         if let Some(event) = notification.event.filter(|_| is_free) {
-            self.sheet = Some(Sheet::PullRequestEvent(Box::new(EventSheet { number, title, event })));
+            self.repo.sheet = Some(Sheet::PullRequestEvent(Box::new(EventSheet { number, title, event })));
         }
         cx.notify();
     }

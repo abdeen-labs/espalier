@@ -116,7 +116,7 @@ impl MainWindow {
                 }
             }
             Failure::LocalChanges(_) => {
-                let has_branch = self.snapshot.as_ref().is_ok_and(|s| s.status.current_branch.is_some() && s.status.current_tip.is_some());
+                let has_branch = self.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_branch.is_some() && s.status.current_tip.is_some());
                 details.title = None;
                 if let Some(retry) = retry.filter(|_| has_branch) {
                     message += "\n\nYou can stash your changes now and restore them afterward.";
@@ -143,19 +143,19 @@ impl MainWindow {
             }
         }
         details.scroll.scroll_to_bottom();
-        self.notice = Some(Notice { message, tone: Tone::Error, details: Box::new(details) });
+        self.repo.notice = Some(Notice { message, tone: Tone::Error, details: Box::new(details) });
     }
 
     /// The rebase git refused to start another over, when it can't go on.
     fn leftover_rebase(&self, error: &GitError) -> Option<LeftoverRebase> {
         let GitError::Failed { stderr, .. } = error else { return None };
         let runtime = self.runtime.as_ref().filter(|_| stderr.contains("there is already a rebase-"))?;
-        leftover_rebase(&git_dir(runtime, &self.path, &ExecOptions::default()).ok()?)
+        leftover_rebase(&git_dir(runtime, &self.repo.path, &ExecOptions::default()).ok()?)
     }
 
     /// The error's button, or closing it when there's no way out.
     pub(crate) fn confirm_error(&mut self, cx: &mut Context<Self>) {
-        let Some(notice) = self.notice.take_if(|n| n.is_error()) else { return };
+        let Some(notice) = self.repo.notice.take_if(|n| n.is_error()) else { return };
         match notice.details.recovery {
             None => {}
             Some(Recovery::Fetch) => self.fetch_now(cx),
@@ -164,18 +164,18 @@ impl MainWindow {
             Some(Recovery::SignIn { endpoint, retry }) => {
                 let account = self.github.accounts.accounts().iter().find(|a| a.endpoint == endpoint).cloned();
                 self.open_sign_in(!espalier_github::is_dot_com(&endpoint), account.as_ref(), cx);
-                self.retry_after_sign_in = retry;
+                self.repo.retry_after_sign_in = retry;
             }
             Some(Recovery::ClearRebaseAndRetry(retry)) => {
                 self.run("Clearing the old rebase".into(), cx, clear_leftover_rebase, move |this, result| match result {
-                    Ok(()) => this.next_retry = Some(retry),
+                    Ok(()) => this.repo.next_retry = Some(retry),
                     Err(error) => this.fail(&error, None),
                 });
             }
             Some(Recovery::StashAndRetry(retry)) => {
-                let Some(branch) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
+                let Some(branch) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
                 self.run("Stashing changes".into(), cx, move |rt, path, opts| create_stash_entry(rt, path, &branch, opts).map(|_| ()), move |this, result| match result {
-                    Ok(()) => this.next_retry = Some(retry),
+                    Ok(()) => this.repo.next_retry = Some(retry),
                     Err(error) => this.fail(&error, None),
                 });
             }
@@ -184,10 +184,10 @@ impl MainWindow {
     }
 
     pub(crate) fn alert_layer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.sheet.is_some() {
+        if self.repo.sheet.is_some() {
             return None;
         }
-        let notice = self.notice.as_ref().filter(|n| n.is_error())?;
+        let notice = self.repo.notice.as_ref().filter(|n| n.is_error())?;
         let details = &notice.details;
         let (cancel, confirm) = match &details.recovery {
             Some(recovery) => {
@@ -226,7 +226,7 @@ impl MainWindow {
 
     /// Copy, at the start of the buttons under git's output.
     pub(crate) fn copy_output(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let output = self.notice.as_ref().filter(|n| n.is_error() && self.sheet.is_none())?.details.output.clone()?;
+        let output = self.repo.notice.as_ref().filter(|n| n.is_error() && self.repo.sheet.is_none())?.details.output.clone()?;
         let t = self.theme;
         Some(
             div().mr_auto().child(

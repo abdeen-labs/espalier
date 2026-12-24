@@ -494,7 +494,7 @@ impl MainWindow {
             column = column.child(item(Icon::FileMore, div().child(text).into_any_element()));
         }
         if diff.url.is_some() {
-            let path = self.path.join(&diff.path);
+            let path = self.repo.path.join(&diff.path);
             column = column.child(
                 div()
                     .mt(px(8.))

@@ -45,7 +45,6 @@ pub struct AiState {
     popover: Option<(Point<Pixels>, SparklePopover, Feature)>,
     /// Where the sparkle was last clicked.
     clicked: Option<Point<Pixels>>,
-    pub(crate) assisted: crate::assisted::Assisted,
 }
 
 /// Answers from a file, for looking at debug builds without a provider.
@@ -73,7 +72,7 @@ impl Transport for CannedTransport {
 impl AiState {
     pub fn load() -> Self {
         let (settings, transport) = Self::sources();
-        Self { settings, transport, run: None, generated: None, failure: None, popover: None, clicked: None, assisted: Default::default() }
+        Self { settings, transport, run: None, generated: None, failure: None, popover: None, clicked: None }
     }
 
     fn sources() -> (AiSettings, Arc<dyn Transport>) {
@@ -103,15 +102,15 @@ enum Sparkle {
 
 impl MainWindow {
     fn has_changes_to_describe(&self) -> bool {
-        self.changes.amending.is_some() || self.changed_files().iter().any(|f| self.changes.check(&f.path) != crate::changes::Check::Off)
+        self.repo.changes.amending.is_some() || self.changed_files().iter().any(|f| self.repo.changes.check(&f.path) != crate::changes::Check::Off)
     }
 
     /// Whether Generate Commit Message does anything now.
     pub(crate) fn can_generate_message(&self) -> bool {
         self.store.preferences.ai_enabled
-            && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
-            && self.busy.is_none()
-            && !self.changes.committing
+            && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
+            && self.repo.busy.is_none()
+            && !self.repo.changes.committing
             && !self.is_assisted()
             && self.has_changes_to_describe()
     }
@@ -128,7 +127,7 @@ impl MainWindow {
     /// Generates the message once a model is chosen, what's typed may be
     /// replaced, and the user agreed to what's sent. Each is asked in turn.
     pub(crate) fn generate_unless_unsure(&mut self, may_replace: bool, cx: &mut Context<Self>) {
-        if self.ai.is_generating() || !self.store.preferences.ai_enabled || self.snapshot.as_ref().map_or(true, |s| s.in_progress.is_some()) {
+        if self.ai.is_generating() || !self.store.preferences.ai_enabled || self.repo.snapshot.as_ref().map_or(true, |s| s.in_progress.is_some()) {
             return;
         }
         self.ai.failure = None;
@@ -148,7 +147,7 @@ impl MainWindow {
         if !self.can_generate_message() {
             return;
         }
-        let is_typed = [&self.changes.summary, &self.changes.description].iter().any(|f| !f.read(cx).text().trim().is_empty());
+        let is_typed = [&self.repo.changes.summary, &self.repo.changes.description].iter().any(|f| !f.read(cx).text().trim().is_empty());
         if is_typed && !may_replace {
             let question = Question {
                 title: "Replace Commit Message?".into(),
@@ -159,7 +158,7 @@ impl MainWindow {
             return self.ask(question, cx);
         }
         if let Status::NeedsConsent(disclosure) = status {
-            self.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
+            self.repo.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
             return;
         }
         self.start_generation(cx);
@@ -171,7 +170,7 @@ impl MainWindow {
             Ok(()) if feature == Feature::ConflictResolution => self.start_ai_conflicts(None, cx),
             Ok(()) if self.is_assisted() => self.commit_assisted(cx),
             Ok(()) => self.start_generation(cx),
-            Err(message) if feature == Feature::ConflictResolution => self.ai_conflicts.start_error = Some(message),
+            Err(message) if feature == Feature::ConflictResolution => self.repo.ai_conflicts.start_error = Some(message),
             Err(message) => self.ai.failure = Some(Failure { message, is_fixed_in_settings: false }),
         }
         cx.notify();
@@ -188,8 +187,8 @@ impl MainWindow {
             }
         };
         let files = self.files_to_commit();
-        let (path, transport) = (self.path.clone(), self.ai.transport.clone());
-        let amending = self.changes.amending.clone();
+        let (path, transport) = (self.repo.path.clone(), self.ai.transport.clone());
+        let amending = self.repo.changes.amending.clone();
         let tip = self.current_tip();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.ai.run = Some(cancelled.clone());
@@ -213,7 +212,7 @@ impl MainWindow {
                 }
                 this.ai.run = None;
                 this.set_message_read_only(false, cx);
-                let still_meant = this.current_tip() == tip && this.changes.amending == amending && this.ai.settings.status(FEATURE) == Status::Ready;
+                let still_meant = this.current_tip() == tip && this.repo.changes.amending == amending && this.ai.settings.status(FEATURE) == Status::Ready;
                 match result {
                     Ok(message) if still_meant => this.take_generated(message, cx),
                     Ok(_) => {}
@@ -228,17 +227,17 @@ impl MainWindow {
     }
 
     fn take_generated(&mut self, message: CommitMessage, cx: &mut Context<Self>) {
-        self.changes.summary.update(cx, |f, cx| f.set_text(&message.title, cx));
-        self.changes.description.update(cx, |f, cx| f.set_text(&message.description, cx));
+        self.repo.changes.summary.update(cx, |f, cx| f.set_text(&message.title, cx));
+        self.repo.changes.description.update(cx, |f, cx| f.set_text(&message.description, cx));
         self.ai.generated = Some((message.title, message.description));
     }
 
     pub(crate) fn current_tip(&self) -> Option<String> {
-        self.snapshot.as_ref().ok().and_then(|s| s.status.current_tip.clone())
+        self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_tip.clone())
     }
 
     fn set_message_read_only(&self, read_only: bool, cx: &mut Context<Self>) {
-        for field in [&self.changes.summary, &self.changes.description] {
+        for field in [&self.repo.changes.summary, &self.repo.changes.description] {
             field.update(cx, |f, cx| f.set_read_only(read_only, cx));
         }
     }
@@ -255,11 +254,9 @@ impl MainWindow {
     /// AI was turned off.
     pub(crate) fn reset_generation(&mut self, cx: &mut Context<Self>) {
         self.cancel_generation(cx);
-        self.reset_assisted();
         self.ai.failure = None;
         self.ai.popover = None;
         self.ai.generated = None;
-        self.ai_conflicts = Default::default();
     }
 
     /// Asks for a provider or a model under the button clicked at `at`.
@@ -273,7 +270,7 @@ impl MainWindow {
 
     pub(crate) fn remove_ai_provider(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Err(message) = self.ai.settings.remove(id) {
-            self.notice = Some(crate::branches::Notice::error(message));
+            self.repo.notice = Some(crate::branches::Notice::error(message));
         }
         cx.notify();
     }
@@ -283,7 +280,7 @@ impl MainWindow {
     /// The composer's sparkle, or None while AI is off or a merge is being
     /// committed.
     pub(crate) fn sparkle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.store.preferences.ai_enabled || self.snapshot.as_ref().map_or(true, |s| s.in_progress.is_some()) {
+        if !self.store.preferences.ai_enabled || self.repo.snapshot.as_ref().map_or(true, |s| s.in_progress.is_some()) {
             return None;
         }
         let t = self.theme;
@@ -292,7 +289,7 @@ impl MainWindow {
         let model = self.ai.settings.model(FEATURE).map(|(_, m)| m.name.clone());
         let title = model.as_ref().map_or("Generate Commit Message".to_string(), |m| format!("Generate Commit Message with {m}"));
         let is_written_by_model = || {
-            let typed = (self.changes.summary.read(cx).text(), self.changes.description.read(cx).text());
+            let typed = (self.repo.changes.summary.read(cx).text(), self.repo.changes.description.read(cx).text());
             self.ai.generated.as_ref().is_some_and(|(s, b)| (s.as_str(), b.as_str()) == typed)
         };
         let (state, help) = if self.ai.is_generating() {
@@ -427,7 +424,7 @@ impl MainWindow {
                                 this.ai.popover = None;
                                 match this.ai.settings.choose_model(feature, ix) {
                                     Ok(()) if is_conflict => this.start_ai_conflicts(Some(at), cx),
-                                    Err(message) if is_conflict => this.ai_conflicts.start_error = Some(message),
+                                    Err(message) if is_conflict => this.repo.ai_conflicts.start_error = Some(message),
                                     // The card says it's ready.
                                     Ok(()) if this.is_assisted() => {}
                                     Ok(()) => this.generate_unless_unsure(false, cx),

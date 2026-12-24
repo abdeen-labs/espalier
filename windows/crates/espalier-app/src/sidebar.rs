@@ -76,7 +76,7 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 impl MainWindow {
     /// Goes to a place, loading what it shows.
     pub(crate) fn show_place(&mut self, place: Place, cx: &mut Context<Self>) {
-        self.place = place.clone();
+        self.repo.place = place.clone();
         match place {
             Place::Tag(name) => self.reveal_tag(&name),
             Place::Branch(reference) => self.open_branch(&reference),
@@ -89,7 +89,7 @@ impl MainWindow {
 
     /// Selects a tag's commit in the history and scrolls to it.
     pub(crate) fn reveal_tag(&mut self, name: &str) {
-        let Some(sha) = self.snapshot.as_ref().ok().and_then(|s| s.tags.iter().find(|(n, _)| n == name)).map(|(_, sha)| sha.clone()) else { return };
+        let Some(sha) = self.repo.snapshot.as_ref().ok().and_then(|s| s.tags.iter().find(|(n, _)| n == name)).map(|(_, sha)| sha.clone()) else { return };
         self.reveal(&sha, name);
     }
 
@@ -166,7 +166,7 @@ impl MainWindow {
     fn place_row(&self, id: String, glyph: Icon, tint: Option<Dynamic>, title: String, place: Place, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = &self.theme;
         let d = &t.definition;
-        let selected = self.place == place;
+        let selected = self.repo.place == place;
         let color = match tint {
             _ if selected => d.sidebar_selection_icon,
             // Frost's symbols are plain.
@@ -458,7 +458,7 @@ impl MainWindow {
         let d = &t.definition;
         let color = if row.is_remote { s.remote_branch_color(&row.name) } else { s.branch_color(&row.name).unwrap_or(d.trunk()) };
         let place = Place::Branch(row.reference.clone());
-        let selected = self.place == place;
+        let selected = self.repo.place == place;
         let weight = if selected && d.sidebar_selection_is_bold { 700 } else { 500 };
         let count_color = t.col(if selected { d.sidebar_selection_text } else { d.text3 });
         let (reference, menu_reference) = (row.reference.clone(), row.reference.clone());
@@ -512,7 +512,7 @@ impl MainWindow {
 
     fn tag_row(&self, name: &str, sha: &str, cx: &mut Context<Self>) -> AnyElement {
         let (menu_name, menu_sha) = (name.to_string(), sha.to_string());
-        let is_waiting = self.is_waiting_to_be_pushed(name) && self.snapshot.as_ref().is_ok_and(|s| !s.remotes.is_empty());
+        let is_waiting = self.is_waiting_to_be_pushed(name) && self.repo.snapshot.as_ref().is_ok_and(|s| !s.remotes.is_empty());
         let arrow = is_waiting.then(|| {
             div()
                 .id(SharedString::from(format!("not-pushed-{name}")))
@@ -541,7 +541,7 @@ impl MainWindow {
     fn stash_row(&self, entry: &espalier_git::StashEntry, cx: &mut Context<Self>) -> AnyElement {
         let sha = entry.sha.clone();
         self.place_row(format!("stash:{sha}"), Icon::Stashes, Some(STASHES), entry.title().to_string(), Place::Stash(sha.clone()), cx)
-            .children(self.stash.counts.get(&sha).map(|n| self.count_pill(*n)))
+            .children(self.repo.stash.counts.get(&sha).map(|n| self.count_pill(*n)))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {

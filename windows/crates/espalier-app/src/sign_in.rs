@@ -44,7 +44,7 @@ impl MainWindow {
     /// Opens the sheet: for GitHub.com, or an Enterprise server, whose
     /// address and client ID are filled in when signing in again.
     pub(crate) fn open_sign_in(&mut self, enterprise: bool, again: Option<&Account>, cx: &mut Context<Self>) {
-        self.retry_after_sign_in = None;
+        self.repo.retry_after_sign_in = None;
         let look = FieldLook::body(&self.theme);
         let field = |placeholder: &'static str, text: String, cx: &mut Context<Self>| {
             let field = cx.new(|cx| TextField::new(cx, placeholder, false, look.clone()));
@@ -65,7 +65,7 @@ impl MainWindow {
             self.pending_focus = Some(gpui::Focusable::focus_handle(first.read(cx), cx));
         }
         self.sign_ins += 1;
-        self.sheet = Some(Sheet::SignIn(SignInSheet {
+        self.repo.sheet = Some(Sheet::SignIn(SignInSheet {
             id: self.sign_ins,
             endpoint: (!enterprise).then(Endpoint::dot_com),
             address,
@@ -81,7 +81,7 @@ impl MainWindow {
     }
 
     fn sign_in_sheet(&mut self, id: u64) -> Option<&mut SignInSheet> {
-        match &mut self.sheet {
+        match &mut self.repo.sheet {
             Some(Sheet::SignIn(sheet)) if sheet.id == id => Some(sheet),
             _ => None,
         }
@@ -89,7 +89,7 @@ impl MainWindow {
 
     /// The sheet's button: checks the address, or gets another code.
     pub(crate) fn confirm_sign_in(&mut self, cx: &mut Context<Self>) {
-        let Some(Sheet::SignIn(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::SignIn(sheet)) = &mut self.repo.sheet else { return };
         match &mut sheet.step {
             Step::Address { is_checking: true, .. } | Step::GettingCode | Step::Code(_) | Step::Done(..) => return,
             Step::Address { error, is_checking } => {
@@ -125,7 +125,7 @@ impl MainWindow {
     /// Gets a code, then asks the server every few seconds whether it was
     /// entered, until it was, it expired, or the sheet closed.
     fn request_sign_in_code(&mut self, cx: &mut Context<Self>) {
-        let Some(Sheet::SignIn(sheet)) = &self.sheet else { return };
+        let Some(Sheet::SignIn(sheet)) = &self.repo.sheet else { return };
         let (id, Some(endpoint)) = (sheet.id, sheet.endpoint.clone()) else { return };
         let transport = self.github.transport.clone();
         cx.spawn(async move |this, cx| {
@@ -223,7 +223,7 @@ impl MainWindow {
                     let _ = this.update(cx, |this, cx| {
                         if this.sign_in_sheet(id).is_some() {
                             this.cancel_sheet(cx);
-                            if let Some(retry) = this.retry_after_sign_in.take() {
+                            if let Some(retry) = this.repo.retry_after_sign_in.take() {
                                 retry(this, cx);
                             }
                         }
@@ -238,7 +238,7 @@ impl MainWindow {
 
     /// Asks which repositories use the account, once it's signed in.
     pub(crate) fn offer_repositories_after_sign_in(&mut self) {
-        if let Some(Sheet::SignIn(sheet)) = &mut self.sheet {
+        if let Some(Sheet::SignIn(sheet)) = &mut self.repo.sheet {
             sheet.offers_repositories = true;
         }
     }

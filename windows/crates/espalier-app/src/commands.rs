@@ -454,7 +454,7 @@ impl MainWindow {
                 let _ = handle.update(cx, |_, window, cx| {
                     let _ = this.update(cx, |this, cx| {
                         // A sheet or an alert has the window to itself.
-                        if this.sheet.is_none() && !this.shows_prompt() && this.command_action(command).is_some() {
+                        if this.repo.sheet.is_none() && !this.shows_prompt() && this.command_action(command).is_some() {
                             this.menu = None;
                             if command != C::CommandPalette {
                                 this.palette = None;
@@ -515,20 +515,20 @@ impl MainWindow {
             C::Edit(Edit::Undo) => self.offered_undo().map(|u| format!("Undo {}", u.operation.kind.title())),
             C::ToggleInspector if self.shows_commit_info => Some("Hide Inspector".into()),
             C::ToggleSidebar if !self.is_sidebar_hidden() => Some("Hide Sidebar".into()),
-            C::Amend if self.changes.amending.is_some() => Some("Stop Amending".into()),
+            C::Amend if self.repo.changes.amending.is_some() => Some("Stop Amending".into()),
             C::DiscardAll if !self.store.preferences.confirm.discard && self.changed_count() < 2 => Some("Discard All Changes".into()),
             C::CreatePullRequest if self.current_pull_request().is_some() => Some("View Pull Request on GitHub".into()),
-            C::AllWork if self.place == Place::Changes && self.shows_all_work() => Some("Hide All Work".into()),
+            C::AllWork if self.repo.place == Place::Changes && self.shows_all_work() => Some("Hide All Work".into()),
             C::MarkViewed if self.selected_is_viewed() == Some(true) => Some("Mark Not Viewed".into()),
-            C::StashedChanges if matches!(self.place, Place::Stash(_)) => Some("Hide Stashed Changes".into()),
-            C::UpdateFromDefault => self.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| {
+            C::StashedChanges if matches!(self.repo.place, Place::Stash(_)) => Some("Hide Stashed Changes".into()),
+            C::UpdateFromDefault => self.repo.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| {
                 let name = if b.name.chars().count() > 25 { b.name.chars().take(24).chain(['…']).collect() } else { b.name.clone() };
                 format!("Update from {name}")
             }),
             C::Alias if self.has_alias() => Some("Change Alias…".into()),
             C::Delete if self.is_changes_list_focused => Some(self.discard_title(self.chosen_changes().len())),
-            C::CherryPick | C::Squash | C::Reorder if self.chosen_commits.len() > 1 && self.shows_commits() => {
-                let n = crate::formatting::count(self.chosen_commits.len());
+            C::CherryPick | C::Squash | C::Reorder if self.repo.chosen_commits.len() > 1 && self.shows_commits() => {
+                let n = crate::formatting::count(self.repo.chosen_commits.len());
                 let verb = match command {
                     C::CherryPick => "Cherry-pick",
                     C::Squash => "Squash",
@@ -544,11 +544,11 @@ impl MainWindow {
     }
 
     fn has_alias(&self) -> bool {
-        self.store.record(&self.path).is_some_and(|r| r.alias.is_some())
+        self.store.record(&self.repo.path).is_some_and(|r| r.alias.is_some())
     }
 
     pub(crate) fn is_on_default_branch(&self) -> bool {
-        let Ok(s) = &self.snapshot else { return false };
+        let Ok(s) = &self.repo.snapshot else { return false };
         let current = s.status.current_branch.as_deref().unwrap_or_default();
         s.default_ref.as_deref().is_some_and(|r| r == format!("refs/heads/{current}"))
     }
@@ -557,7 +557,7 @@ impl MainWindow {
         match command {
             C::SplitDiff => self.store.diff.is_split,
             C::WrapLines => self.store.diff.wraps_lines,
-            C::HideWhitespace => match self.place {
+            C::HideWhitespace => match self.repo.place {
                 Place::Changes => self.store.diff.hides_whitespace_in_changes,
                 Place::PullRequest(_) => self.store.diff.hides_whitespace_in_pull_requests,
                 _ => self.store.diff.hides_whitespace_in_history,
@@ -569,7 +569,7 @@ impl MainWindow {
     }
 
     fn changed_count(&self) -> usize {
-        self.snapshot.as_ref().map_or(0, |s| s.status.files.len())
+        self.repo.snapshot.as_ref().map_or(0, |s| s.status.files.len())
     }
 
     pub(crate) fn editor(&self) -> Option<integrations::Tool> {
@@ -590,16 +590,16 @@ impl MainWindow {
 
     /// The commit the Commit and Go menus are about.
     fn chosen_commit(&self) -> Option<(usize, &espalier_git::Commit)> {
-        if matches!(self.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_)) {
+        if matches!(self.repo.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_)) {
             return None;
         }
-        let ix = self.selected_commit.filter(|_| self.chosen_commits.is_empty())?;
-        self.listed_commits(self.snapshot.as_ref().ok()?).get(ix).map(|c| (ix, c))
+        let ix = self.repo.selected_commit.filter(|_| self.repo.chosen_commits.is_empty())?;
+        self.listed_commits(self.repo.snapshot.as_ref().ok()?).get(ix).map(|c| (ix, c))
     }
 
     /// The current branch's full ref, which the Branch menu is about.
     fn current_reference(&self) -> Option<String> {
-        let current = self.snapshot.as_ref().ok()?.status.current_branch.as_ref()?;
+        let current = self.repo.snapshot.as_ref().ok()?.status.current_branch.as_ref()?;
         Some(format!("refs/heads/{current}"))
     }
 
@@ -625,8 +625,8 @@ impl MainWindow {
         if (self.is_on_home() || self.shown_clone().is_some()) && !is_general {
             return None;
         }
-        let snapshot = self.snapshot.as_ref().ok();
-        let idle = self.busy.is_none() && snapshot.is_some_and(|s| s.in_progress.is_none());
+        let snapshot = self.repo.snapshot.as_ref().ok();
+        let idle = self.repo.busy.is_none() && snapshot.is_some_and(|s| s.in_progress.is_none());
         let done = |can: bool| can.then_some(None);
         // The commit's own menu says what can be done with it.
         let from_commit = |matches: fn(&MenuAction) -> bool| {
@@ -653,17 +653,17 @@ impl MainWindow {
             C::SplitDiff | C::HideWhitespace | C::WrapLines | C::ToggleSidebar | C::ImageDiff(_) => done(true),
             C::Back => done(self.can_step_trail(false)),
             C::Forward => done(self.can_step_trail(true)),
-            C::GoToCommit => done(self.busy.is_none() && self.shows_commits() && self.listed_comparison().is_none()),
+            C::GoToCommit => done(self.repo.busy.is_none() && self.shows_commits() && self.listed_comparison().is_none()),
             C::Bigger => done(self.store.preferences.code_size_stepped(true).is_some()),
             C::Smaller => done(self.store.preferences.code_size_stepped(false).is_some()),
             C::ActualSize => done(self.store.preferences.code_size != 1.),
             C::ShowChanges | C::ReviewChanges | C::ShowHistory | C::NextPlace | C::PreviousPlace | C::Scope(_) | C::ShowInExplorer | C::ShowWorktrees | C::RemoveRepository => {
                 done(snapshot.is_some())
             }
-            C::PreviewPullRequest => done(self.busy.is_none() && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
-            C::RepositorySettings => done(snapshot.is_some() && self.busy.is_none()),
-            C::Alias => snapshot.map(|_| Some(MenuAction::RepositoryAlias(self.path.clone()))),
-            C::RemoveAlias => self.has_alias().then(|| Some(MenuAction::RemoveAlias(self.path.clone()))),
+            C::PreviewPullRequest => done(self.repo.busy.is_none() && self.github.link.is_some() && snapshot?.status.current_tip.is_some() && !self.is_on_default_branch()),
+            C::RepositorySettings => done(snapshot.is_some() && self.repo.busy.is_none()),
+            C::Alias => snapshot.map(|_| Some(MenuAction::RepositoryAlias(self.repo.path.clone()))),
+            C::RemoveAlias => self.has_alias().then(|| Some(MenuAction::RemoveAlias(self.repo.path.clone()))),
             C::PublishRepository => done(self.can_publish_repository()),
             C::AllWork => done(self.can_show_all_work()),
             C::MarkViewed => done(self.selected_is_viewed().is_some()),
@@ -672,7 +672,7 @@ impl MainWindow {
             C::Search => done(snapshot.is_some()),
             C::FindInDiff => done(self.shown_diff.get().is_some() || snapshot.is_some()),
             C::FindSelection => done(self.shown_diff.get().and_then(|p| self.selection_to_find(p)).is_some()),
-            C::NextMatch | C::PreviousMatch => done(self.shown_diff.get().is_some() || self.search.is_on()),
+            C::NextMatch | C::PreviousMatch => done(self.shown_diff.get().is_some() || self.repo.search.is_on()),
             C::FilterSidebar => done(snapshot.is_some()),
             C::ToggleInspector => done(snapshot.is_some() && self.place_shows_commits()),
             C::OpenWith => done(snapshot.is_some()),
@@ -681,10 +681,10 @@ impl MainWindow {
             C::FirstParent => done(self.relative_of_commit(command).is_some() || self.unloaded_parent(0).is_some()),
             C::SecondParent => done(self.relative_of_commit(command).is_some() || self.unloaded_parent(1).is_some()),
             C::Child => done(self.relative_of_commit(command).is_some()),
-            C::Push => done(self.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::Push { .. } | SyncAction::PublishBranch { .. }))),
-            C::ForcePush => done(self.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::ForcePush { .. }))),
-            C::Pull => done(self.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::Pull { .. }))),
-            C::Fetch => done(self.busy.is_none() && snapshot.is_some_and(|s| !s.remotes.is_empty())),
+            C::Push => done(self.repo.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::Push { .. } | SyncAction::PublishBranch { .. }))),
+            C::ForcePush => done(self.repo.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::ForcePush { .. }))),
+            C::Pull => done(self.repo.busy.is_none() && matches!(self.sync_action(), Some(SyncAction::Pull { .. }))),
+            C::Fetch => done(self.repo.busy.is_none() && snapshot.is_some_and(|s| !s.remotes.is_empty())),
             C::StashAll => done(idle && self.changed_count() > 0 && self.stash_refusal().is_none()),
             C::DiscardAll => done(idle && self.changed_count() > 0),
             C::NewWorktree | C::NewBranch | C::SwitchBranch => done(idle),
@@ -701,7 +701,7 @@ impl MainWindow {
                 let current = self.current_reference().filter(|_| idle && !self.is_on_default_branch())?;
                 Some(Some(MenuAction::DeleteBranch(current)))
             }
-            C::Commit => done(self.busy.is_none() && self.place == Place::Changes && !self.shows_all_work()),
+            C::Commit => done(self.repo.busy.is_none() && self.repo.place == Place::Changes && !self.shows_all_work()),
             C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
             C::GoToMessage => done(snapshot.is_some()),
             C::Amend => done(idle && snapshot.is_some_and(|s| s.status.current_tip.is_some())),
@@ -740,7 +740,7 @@ impl MainWindow {
     /// The listed commit a Go command leads to.
     fn relative_of_commit(&self, command: Command) -> Option<usize> {
         let (_, commit) = self.chosen_commit()?;
-        let commits = self.listed_commits(self.snapshot.as_ref().ok()?);
+        let commits = self.listed_commits(self.repo.snapshot.as_ref().ok()?);
         match command {
             // The child on the commit's own line, or else the nearest.
             C::Child => {
@@ -772,7 +772,7 @@ impl MainWindow {
             C::AddLocalRepository => self.add_repository(cx),
             C::CloneRepository => self.open_clone_sheet(None, window, cx),
             C::Settings => self.open_settings(None, cx),
-            C::RepositorySettings => self.open_repository_settings(self.path.clone(), cx),
+            C::RepositorySettings => self.open_repository_settings(self.repo.path.clone(), cx),
             C::PublishRepository => self.open_publish_sheet(cx),
             C::Alias | C::RemoveAlias => {}
             C::Quit => {
@@ -801,7 +801,7 @@ impl MainWindow {
             // A search of the commits goes on while the diff isn't in use.
             C::NextMatch | C::PreviousMatch => {
                 let forward = command == C::NextMatch;
-                let is_in_diff = self.diff_find.get_mut().is_shown || self.diff_focus.is_focused(window) || !self.search.is_on();
+                let is_in_diff = self.diff_find.get_mut().is_shown || self.diff_focus.is_focused(window) || !self.repo.search.is_on();
                 match self.shown_diff.get().filter(|_| is_in_diff) {
                     Some(place) => self.step_diff_find(place, forward, cx),
                     None => self.step_match(forward, cx),
@@ -810,11 +810,11 @@ impl MainWindow {
             C::SplitDiff => self.change_diff_preferences(|p| p.is_split = !p.is_split, cx),
             C::WrapLines => self.change_diff_preferences(|p| p.wraps_lines = !p.wraps_lines, cx),
             C::HideWhitespace => {
-                if matches!(self.place, Place::PullRequest(_)) {
+                if matches!(self.repo.place, Place::PullRequest(_)) {
                     self.change_diff_preferences(|p| p.hides_whitespace_in_pull_requests = !p.hides_whitespace_in_pull_requests, cx);
                     return;
                 }
-                let in_changes = self.place == Place::Changes;
+                let in_changes = self.repo.place == Place::Changes;
                 self.change_diff_preferences(
                     |p| {
                         let hides = if in_changes { &mut p.hides_whitespace_in_changes } else { &mut p.hides_whitespace_in_history };
@@ -845,31 +845,31 @@ impl MainWindow {
             C::StashAll => self.stash_all(cx),
             C::DiscardAll => self.request_discard_all(cx),
             C::SwitchRepository => self.toggle_repository_popover(window, cx),
-            C::RemoveRepository => self.request_remove_repository(self.path.clone(), cx),
+            C::RemoveRepository => self.request_remove_repository(self.repo.path.clone(), cx),
             C::OpenInEditor => {
-                let opened = self.editor().map(|editor| integrations::open_in_editor(&editor, &self.path));
+                let opened = self.editor().map(|editor| integrations::open_in_editor(&editor, &self.repo.path));
                 self.report_opening(opened);
             }
-            C::OpenWith => self.open_with_sheet(self.path.clone(), cx),
+            C::OpenWith => self.open_with_sheet(self.repo.path.clone(), cx),
             C::OpenInTerminal => {
-                let opened = self.shell().map(|shell| integrations::open_in_shell(&shell, &self.path));
+                let opened = self.shell().map(|shell| integrations::open_in_shell(&shell, &self.repo.path));
                 self.report_opening(opened);
             }
-            C::ShowInExplorer => self.report_opening(Some(std::process::Command::new("explorer.exe").arg(&self.path).spawn().map(|_| ()))),
+            C::ShowInExplorer => self.report_opening(Some(std::process::Command::new("explorer.exe").arg(&self.repo.path).spawn().map(|_| ()))),
             C::NewWorktree => self.open_add_worktree(None, window, cx),
-            C::ShowWorktrees => self.show_worktrees(self.path.clone(), window, cx),
+            C::ShowWorktrees => self.show_worktrees(self.repo.path.clone(), window, cx),
             C::NewBranch => self.open_new_branch(window, cx),
             C::SwitchBranch => self.toggle_branch_popover(None, window, cx),
             C::Integrate(method) => self.toggle_branch_popover(Some(method), window, cx),
             C::CompareToBranch => self.open_compare_to_branch(window, cx),
             C::UpdateFromDefault => {
-                if let Some(name) = self.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| b.name.clone()) {
+                if let Some(name) = self.repo.snapshot.as_ref().ok().and_then(|s| s.base.as_ref()).map(|b| b.name.clone()) {
                     self.request_merge(name, false, cx);
                 }
             }
             C::StashedChanges => {
-                let stash = self.snapshot.as_ref().ok().and_then(|s| s.current_stashes().next()).map(|e| Place::Stash(e.sha.clone()));
-                let place = stash.filter(|_| !matches!(self.place, Place::Stash(_))).unwrap_or(Place::Changes);
+                let stash = self.repo.snapshot.as_ref().ok().and_then(|s| s.current_stashes().next()).map(|e| Place::Stash(e.sha.clone()));
+                let place = stash.filter(|_| !matches!(self.repo.place, Place::Stash(_))).unwrap_or(Place::Changes);
                 self.show_place(place, cx);
             }
             C::PreviewPullRequest => self.open_preview(cx),
@@ -886,14 +886,14 @@ impl MainWindow {
             C::GoToMessage => {
                 self.show_place(Place::Changes, cx);
                 self.choose_all_work(false, cx);
-                self.pending_focus = Some(self.changes.summary.read(cx).focus_handle(cx));
+                self.pending_focus = Some(self.repo.changes.summary.read(cx).focus_handle(cx));
             }
             C::Amend => self.toggle_amend(cx),
             C::ReportIssue => cx.open_url("https://github.com/abdeen-labs/espalier/issues/new"),
             C::Home => self.show_home(cx),
             C::CommandPalette => self.toggle_palette(window, cx),
             C::WatchFolder => self.choose_watched_folder(cx),
-            C::KeyboardShortcuts => self.sheet = Some(Sheet::KeyboardShortcuts),
+            C::KeyboardShortcuts => self.repo.sheet = Some(Sheet::KeyboardShortcuts),
             C::InstallCommandLineTool => self.install_command_line_tool(cx),
             C::ShowLogs => self.show_logs(cx),
             C::About => self.open_about(cx),
@@ -904,17 +904,17 @@ impl MainWindow {
 
     pub(crate) fn report_opening(&mut self, opened: Option<std::io::Result<()>>) {
         if let Some(Err(error)) = opened {
-            self.notice = Some(Notice::error(format!("Couldn't open the repository there: {error}")));
+            self.repo.notice = Some(Notice::error(format!("Couldn't open the repository there: {error}")));
         }
     }
 
     /// The next or previous of the sidebar's places, around the ends.
     fn step_place(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let mut places = vec![Place::Changes, Place::History];
         places.extend(self.github.pulls.iter().flatten().map(|p| Place::PullRequest(p.number)));
         places.extend(s.stashes.iter().map(|e| Place::Stash(e.sha.clone())));
-        let at = places.iter().position(|p| *p == self.place).unwrap_or(1);
+        let at = places.iter().position(|p| *p == self.repo.place).unwrap_or(1);
         let next = if forward { at + 1 } else { at + places.len() - 1 } % places.len();
         self.show_place(places.swap_remove(next), cx);
     }
@@ -922,21 +922,27 @@ impl MainWindow {
     /// Whether the app can quit now; asks when it would lose a commit
     /// message or stop an operation (QuitGuard).
     pub(crate) fn may_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        let has_message = self.changes.amending.is_none() && [&self.changes.summary, &self.changes.description].iter().any(|f| !f.read(cx).text().trim().is_empty());
-        let loses_message = has_message && self.store.preferences.confirm.quit_with_message;
+        let mut drafts = self.parked_drafts(cx);
+        if self.repo.changes.has_message(cx) {
+            drafts.insert(0, self.repo.path.clone());
+        }
+        let loses_message = !drafts.is_empty() && self.store.preferences.confirm.quit_with_message;
         let mut messages = Vec::new();
-        if self.busy.is_some() {
+        let is_busy = self.repo.busy.is_some() || self.parked_busy();
+        if is_busy {
             messages.push("Quitting now can leave the repository in an unfinished state.".to_string());
         } else if self.is_cloning() {
             messages.push("Quitting now cancels the clone.".to_string());
         }
         if loses_message {
-            messages.push(format!("Your commit message in {} will be lost.", self.store.display_name(&self.path)));
+            let names: Vec<String> = drafts.iter().map(|path| self.store.display_name(path)).collect();
+            let what = if names.len() == 1 { "commit message" } else { "commit messages" };
+            messages.push(format!("Your {what} in {} will be lost.", crate::syncing::listed(&names)));
         }
         if messages.is_empty() {
             return true;
         }
-        let title = if self.busy.is_some() {
+        let title = if is_busy {
             "Quit while an operation is running?"
         } else if self.is_cloning() {
             "Quit while a clone is running?"

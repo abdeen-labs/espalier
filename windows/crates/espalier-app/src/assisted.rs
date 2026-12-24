@@ -169,25 +169,25 @@ impl MainWindow {
 
     /// Assisted needs AI on, and neither amends nor finishes a merge.
     fn has_mode_switch(&self) -> bool {
-        self.store.preferences.ai_enabled && self.changes.amending.is_none() && self.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
+        self.store.preferences.ai_enabled && self.repo.changes.amending.is_none() && self.repo.snapshot.as_ref().is_ok_and(|s| s.in_progress.is_none())
     }
 
     /// A run that's going, or whose undo or push can be retried, keeps its
     /// card whatever the mode, so it stays in reach.
     fn is_assisted_pending(&self) -> bool {
-        matches!(self.ai.assisted.state, State::Running(_) | State::RecoveryNeeded(..) | State::PushFailed(_))
+        matches!(self.repo.assisted.state, State::Running(_) | State::RecoveryNeeded(..) | State::PushFailed(_))
     }
 
     pub(crate) fn is_assisted(&self) -> bool {
-        self.is_assisted_pending() || (self.has_mode_switch() && self.store.record(&self.path).is_some_and(|r| r.commits_with_ai))
+        self.is_assisted_pending() || (self.has_mode_switch() && self.store.record(&self.repo.path).is_some_and(|r| r.commits_with_ai))
     }
 
     pub(crate) fn is_committing_with_ai(&self) -> bool {
-        matches!(self.ai.assisted.state, State::Running(_))
+        matches!(self.repo.assisted.state, State::Running(_))
     }
 
     fn set_commits_with_ai(&mut self, commits_with_ai: bool, cx: &mut Context<Self>) {
-        if let Some(record) = self.store.record_mut(&self.path) {
+        if let Some(record) = self.store.record_mut(&self.repo.path) {
             record.commits_with_ai = commits_with_ai;
             self.store.save();
         }
@@ -197,8 +197,8 @@ impl MainWindow {
     /// Why Commit is disabled in Assisted, given whether there's anything
     /// to commit.
     pub(crate) fn assisted_disabled_reason(&self, included: usize) -> Option<&'static str> {
-        let can_be_empty = self.changes.options.allow_empty;
-        match &self.ai.assisted.state {
+        let can_be_empty = self.repo.changes.options.allow_empty;
+        match &self.repo.assisted.state {
             State::Running(Phase::Pushing) => Some("Pushing…"),
             State::Running(_) => Some("Committing with AI…"),
             State::RecoveryNeeded(..) => Some("Retry undoing the last assisted commit first."),
@@ -214,7 +214,7 @@ impl MainWindow {
 
     /// The Commit button's words around the branch in Assisted.
     pub(crate) fn assisted_button(&self, included: usize) -> (String, &'static str) {
-        if self.is_committing_with_ai() && !matches!(self.ai.assisted.state, State::Running(Phase::Pushing)) {
+        if self.is_committing_with_ai() && !matches!(self.repo.assisted.state, State::Running(Phase::Pushing)) {
             return ("Committing with AI".into(), "");
         }
         match included {
@@ -229,14 +229,14 @@ impl MainWindow {
     /// Commits the included changes as the commits a model plans.
     pub(crate) fn commit_assisted(&mut self, cx: &mut Context<Self>) {
         let files = self.files_to_commit();
-        if self.assisted_disabled_reason(files.len()).is_some() || self.busy.is_some() || self.changes.committing || self.ai.is_generating() {
+        if self.assisted_disabled_reason(files.len()).is_some() || self.repo.busy.is_some() || self.repo.changes.committing || self.ai.is_generating() {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
         let mut request = None;
         if !files.is_empty() {
             if let Status::NeedsConsent(disclosure) = self.ai.settings.status(FEATURE) {
-                self.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
+                self.repo.sheet = Some(Sheet::AiConsent(disclosure, FEATURE));
                 cx.notify();
                 return;
             }
@@ -244,15 +244,15 @@ impl MainWindow {
                 Ok(Some(request)) => Some(request),
                 Ok(None) => return,
                 Err(message) => {
-                    self.ai.assisted.state = State::Failed { message, is_fixed_in_settings: true };
+                    self.repo.assisted.state = State::Failed { message, is_fixed_in_settings: true };
                     cx.notify();
                     return;
                 }
             };
         }
-        let trailers = if self.takes_co_authors() { self.changes.co_authors.trailers() } else { Vec::new() };
-        let how = CommitOptions { amend: false, trailers, ..self.changes.options.clone() };
-        let (path, transport) = (self.path.clone(), self.ai.transport.clone());
+        let trailers = if self.takes_co_authors() { self.repo.changes.co_authors.trailers() } else { Vec::new() };
+        let how = CommitOptions { amend: false, trailers, ..self.repo.changes.options.clone() };
+        let (path, transport) = (self.repo.path.clone(), self.ai.transport.clone());
         self.start_assisted(Phase::Preparing, cx, move |cancelled, on_phase| {
             let progress = |p| on_phase(Phase::from(p));
             let run = AssistedRun { cancelled, progress: &progress };
@@ -274,10 +274,10 @@ impl MainWindow {
     }
 
     fn retry_assisted_undo(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() || !matches!(self.ai.assisted.state, State::RecoveryNeeded(..)) {
+        if self.repo.busy.is_some() || !matches!(self.repo.assisted.state, State::RecoveryNeeded(..)) {
             return;
         }
-        let State::RecoveryNeeded(_, transaction) = std::mem::take(&mut self.ai.assisted.state) else { return };
+        let State::RecoveryNeeded(_, transaction) = std::mem::take(&mut self.repo.assisted.state) else { return };
         self.start_assisted(Phase::RollingBack, cx, move |cancelled, on_phase| {
             let progress = |p| on_phase(Phase::from(p));
             transaction.roll_back(AssistedRun { cancelled, progress: &progress })?;
@@ -295,17 +295,17 @@ impl MainWindow {
         job: impl FnOnce(&AtomicBool, &dyn Fn(Phase)) -> Result<Vec<String>, Stopped> + Send + 'static,
     ) {
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.ai.assisted.state = State::Running(first);
-        self.ai.assisted.run = Some(cancelled.clone());
-        self.busy = Some("Committing with AI".into());
+        self.repo.assisted.state = State::Running(first);
+        self.repo.assisted.run = Some(cancelled.clone());
+        self.repo.busy = Some("Committing with AI".into());
         self.take_hook_abort();
-        self.changes.committing = true;
-        self.changes.error = None;
-        self.notice = None;
+        self.repo.changes.committing = true;
+        self.repo.changes.error = None;
+        self.repo.notice = None;
         cx.notify();
         let (phases, reported) = async_channel::unbounded();
-        let path = self.path.clone();
-        let task = cx.background_executor().spawn(async move {
+        let path = self.repo.path.clone();
+        let task = self.locked(path.clone(), cx, move || {
             job(&cancelled, &|phase| {
                 let _ = phases.try_send(phase);
             })
@@ -314,25 +314,24 @@ impl MainWindow {
             // The channel closes when the job is over.
             while let Ok(phase) = reported.recv().await {
                 this.update(cx, |this, cx| {
-                    if this.is_committing_with_ai() {
-                        this.ai.assisted.state = State::Running(phase);
-                        cx.notify();
-                    }
+                    this.in_repository(&path, cx, |this, cx| {
+                        if this.is_committing_with_ai() {
+                            this.repo.assisted.state = State::Running(phase);
+                            cx.notify();
+                        }
+                    });
                 })
                 .ok();
             }
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.busy = None;
-                this.changes.committing = false;
-                this.ai.assisted.run = None;
-                this.ai.assisted.state = State::Idle;
-                if this.path == path {
+                this.in_repository(&path, cx, |this, cx| {
+                    this.repo.busy = None;
+                    this.repo.changes.committing = false;
+                    this.repo.assisted.run = None;
+                    this.repo.assisted.state = State::Idle;
                     this.finish_assisted(result, cx);
-                } else if let Err(Stopped::RecoveryNeeded(message, _)) = result {
-                    // Its card went with the repository.
-                    this.notice = Some(Notice::error(message));
-                }
+                });
                 cx.notify();
             })
             .ok();
@@ -344,40 +343,42 @@ impl MainWindow {
         match result {
             Ok(commits) if commits.is_empty() => {}
             Ok(commits) => {
-                self.changes.inclusion.clear();
-                self.changes.options.allow_empty = false;
+                self.repo.changes.inclusion.clear();
+                self.repo.changes.options.allow_empty = false;
                 self.clear_search(cx);
-                self.reload();
-                if self.pushes_after_commit() {
-                    self.push_assisted(cx);
-                }
+                let label = Some(crate::changes::COMMITTING.to_string());
+                self.settle(label, cx, |this, cx| {
+                    if this.pushes_after_commit() {
+                        this.push_assisted(cx);
+                    }
+                });
                 let message = if commits.len() == 1 { "Made 1 commit".to_string() } else { format!("Made {} commits", commits.len()) };
-                self.notice = Some(Notice::done(message));
+                self.repo.notice = Some(Notice::done(message));
                 return;
             }
             Err(Stopped::Cancelled) => {}
-            Err(Stopped::Failed { message, is_fixed_in_settings }) => self.ai.assisted.state = State::Failed { message, is_fixed_in_settings },
-            Err(Stopped::UnsafePlan(message)) => self.ai.assisted.state = State::Failed { message, is_fixed_in_settings: false },
-            Err(Stopped::RecoveryNeeded(message, retry)) => self.ai.assisted.state = State::RecoveryNeeded(message, retry),
+            Err(Stopped::Failed { message, is_fixed_in_settings }) => self.repo.assisted.state = State::Failed { message, is_fixed_in_settings },
+            Err(Stopped::UnsafePlan(message)) => self.repo.assisted.state = State::Failed { message, is_fixed_in_settings: false },
+            Err(Stopped::RecoveryNeeded(message, retry)) => self.repo.assisted.state = State::RecoveryNeeded(message, retry),
         }
-        self.reload();
+        self.reload(cx);
     }
 
     /// Pushes the branch the commits are on. They're kept if it fails.
     fn push_assisted(&mut self, cx: &mut Context<Self>) {
         let Some(request) = self.push_request() else {
-            self.ai.assisted.state = State::PushFailed("This repository has no remote to push to. Publish it first.".into());
+            self.repo.assisted.state = State::PushFailed("This repository has no remote to push to. Publish it first.".into());
             cx.notify();
             return;
         };
-        if self.busy.is_some() {
+        if self.repo.busy.is_some() {
             return;
         }
-        self.ai.assisted.state = State::Running(Phase::Pushing);
-        let path = self.path.clone();
+        self.repo.assisted.state = State::Running(Phase::Pushing);
+        let path = self.repo.path.clone();
         self.push_with(request, cx, move |this, result| {
-            if this.path == path {
-                this.ai.assisted.state = match result {
+            if this.repo.path == path {
+                this.repo.assisted.state = match result {
                     Ok(()) => State::Idle,
                     Err(error) => {
                         this.offer_bypass(&error);
@@ -389,22 +390,13 @@ impl MainWindow {
     }
 
     fn can_cancel_assisted(&self) -> bool {
-        matches!(&self.ai.assisted.state, State::Running(p) if !matches!(p, Phase::Finishing | Phase::RollingBack | Phase::Pushing))
+        matches!(&self.repo.assisted.state, State::Running(p) if !matches!(p, Phase::Finishing | Phase::RollingBack | Phase::Pushing))
     }
 
     /// Stops the run at its next safe point, which undoes its commits.
     pub(crate) fn cancel_assisted(&mut self) {
-        if let Some(run) = self.ai.assisted.run.as_ref().filter(|_| self.can_cancel_assisted()) {
+        if let Some(run) = self.repo.assisted.run.as_ref().filter(|_| self.can_cancel_assisted()) {
             run.store(true, Ordering::Relaxed);
-        }
-    }
-
-    /// Another repository is shown, or AI was turned off: the run stops,
-    /// and what the card said goes.
-    pub(crate) fn reset_assisted(&mut self) {
-        self.cancel_assisted();
-        if matches!(self.ai.assisted.state, State::Failed { .. } | State::PushFailed(_)) {
-            self.ai.assisted.state = State::Idle;
         }
     }
 
@@ -418,7 +410,7 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let assisted = self.is_assisted();
-        let enabled = !self.is_assisted_pending() && !self.changes.committing && !self.ai.is_generating();
+        let enabled = !self.is_assisted_pending() && !self.repo.changes.committing && !self.ai.is_generating();
         let help = if assisted { "Commit with AI: the selected changes become focused commits" } else { "Commit with the message you write" };
         let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().flex_shrink_0().rounded_full().bg(t.col(d.field)).when(!enabled, |c| c.opacity(0.45));
         for (id, label, glyph, mode) in [("manual-mode", "Manual", Icon::Pencil, false), ("assisted-mode", "Assisted", Icon::Sparkles, true)] {
@@ -447,7 +439,7 @@ impl MainWindow {
     /// The message fields, with room for what Assisted would show in their
     /// place, measured from a hidden copy of it.
     pub(crate) fn sized_message_fields(&self, fields: Div, cx: &mut Context<Self>) -> Div {
-        let heights = &self.ai.assisted;
+        let heights = &self.repo.assisted;
         let fields = fields.relative().child(measure(heights.fields_height.clone()));
         if !self.has_mode_switch() {
             return fields;
@@ -458,14 +450,14 @@ impl MainWindow {
 
     /// The run's status, as tall as the message fields it stands in for.
     pub(crate) fn assisted_card_content(&self, cx: &mut Context<Self>) -> Div {
-        let height = self.ai.assisted.fields_height.get();
+        let height = self.repo.assisted.fields_height.get();
         div().min_h(px(if height > 0. { height } else { EMPTY_FIELDS })).child(self.assisted_status(cx))
     }
 
     fn assisted_status(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        let state = &self.ai.assisted.state;
+        let state = &self.repo.assisted.state;
         let setup = self.ai.settings.status(FEATURE);
         let (title, detail) = match state {
             State::Idle => {
@@ -512,7 +504,7 @@ impl MainWindow {
         };
         let dismiss = |cx: &mut Context<Self>| {
             self.small_button("dismiss-assisted", "Dismiss").on_click(cx.listener(|this, _, _, cx| {
-                this.ai.assisted.state = State::Idle;
+                this.repo.assisted.state = State::Idle;
                 cx.notify();
             }))
         };

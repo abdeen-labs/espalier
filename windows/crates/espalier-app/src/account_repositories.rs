@@ -125,7 +125,7 @@ impl MainWindow {
         let Some(account) = accounts.iter().find(|a| a.key() == key).cloned() else { return };
         let choices = choices(&self.store, &account, accounts);
         let assigned: HashSet<PathBuf> = choices.iter().filter(|c| c.account.as_deref() == Some(key)).map(|c| c.path.clone()).collect();
-        self.sheet = Some(Sheet::AccountRepositories(Box::new(AccountRepositories { account, choices, selected: assigned.clone(), assigned })));
+        self.repo.sheet = Some(Sheet::AccountRepositories(Box::new(AccountRepositories { account, choices, selected: assigned.clone(), assigned })));
         cx.notify();
     }
 
@@ -136,7 +136,7 @@ impl MainWindow {
     pub(crate) fn offer_repositories(&mut self, key: &str) {
         let accounts = self.github.accounts.accounts();
         let Some(account) = accounts.iter().find(|a| a.key() == key).cloned() else { return };
-        if assigned_count(&self.store, key) > 0 || self.sheet_behind.is_some() {
+        if assigned_count(&self.store, key) > 0 || self.repo.sheet_behind.is_some() {
             return;
         }
         let choices = choices(&self.store, &account, accounts);
@@ -144,7 +144,7 @@ impl MainWindow {
             return;
         }
         let selected = choices.iter().filter(|c| c.account.as_deref().is_none_or(|k| k == key)).map(|c| c.path.clone()).collect();
-        self.sheet_behind = Some(Sheet::AccountRepositories(Box::new(AccountRepositories { account, choices, selected, assigned: HashSet::new() })));
+        self.repo.sheet_behind = Some(Sheet::AccountRepositories(Box::new(AccountRepositories { account, choices, selected, assigned: HashSet::new() })));
     }
 
     pub(crate) fn save_account_repositories(&mut self, sheet: Box<AccountRepositories>, cx: &mut Context<Self>) {
@@ -213,7 +213,7 @@ impl MainWindow {
 
     pub(crate) fn sign_out_now(&mut self, key: &str, clears_assignments: bool, cx: &mut Context<Self>) {
         if let Err(message) = self.sign_out(key, cx) {
-            self.notice = Some(crate::branches::Notice::error(message));
+            self.repo.notice = Some(crate::branches::Notice::error(message));
             return;
         }
         if clears_assignments {
@@ -254,7 +254,7 @@ impl MainWindow {
                 .gap(px(8.))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(Sheet::AccountRepositories(sheet)) = &mut this.sheet {
+                    if let Some(Sheet::AccountRepositories(sheet)) = &mut this.repo.sheet {
                         if !sheet.selected.remove(&path) {
                             sheet.selected.insert(path.clone());
                         }

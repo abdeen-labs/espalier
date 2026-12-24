@@ -68,7 +68,11 @@ mod refreshing;
 mod row_menus;
 mod searching;
 mod settings;
+mod operations;
+#[cfg(test)]
+mod operations_tests;
 mod repo;
+mod repository_model;
 mod rewriting;
 mod selecting;
 mod repository_popover;

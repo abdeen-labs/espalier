@@ -79,7 +79,7 @@ const MIN_WIDTH: f32 = 150.;
 impl MainWindow {
     /// What the field asks for in each place.
     fn search_prompt(&self) -> &'static str {
-        match self.place {
+        match self.repo.place {
             Place::Changes => "Filter Changed Files",
             Place::History | Place::Tag(_) | Place::Branch(_) => "Search Commits",
             Place::Stash(_) => "Filter Stashed Files",
@@ -89,11 +89,11 @@ impl MainWindow {
 
     /// Changing places or repositories clears the search.
     pub(crate) fn follow_place(&mut self, cx: &mut Context<Self>) {
-        let place = Some((self.path.clone(), self.place.clone()));
-        if self.search.place == place {
+        let place = Some((self.repo.path.clone(), self.repo.place.clone()));
+        if self.repo.search.place == place {
             return;
         }
-        self.search = SearchState { place, ..Default::default() };
+        self.repo.search = SearchState { place, ..Default::default() };
         self.sync_line();
         let prompt = self.search_prompt();
         self.search_field.update(cx, |field, cx| {
@@ -108,12 +108,12 @@ impl MainWindow {
     /// The field's text changed.
     pub(crate) fn search_changed(&mut self, cx: &mut Context<Self>) {
         let text = self.search_field.read(cx).text().to_string();
-        if text == self.search.text {
+        if text == self.repo.search.text {
             return;
         }
-        self.search.text = text;
-        self.search.current = None;
-        self.search.looking_from = None;
+        self.repo.search.text = text;
+        self.repo.search.current = None;
+        self.repo.search.looking_from = None;
         self.update_search();
         self.reconcile_filter();
         cx.notify();
@@ -127,9 +127,9 @@ impl MainWindow {
 
     /// Finds the matches among the listed commits again.
     pub(crate) fn update_search(&mut self) {
-        let shows_commits = !matches!(self.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_));
-        self.search.query = SearchQuery::new(&self.search.text).filter(|_| shows_commits);
-        self.search.matches = match (&self.search.query, &self.snapshot) {
+        let shows_commits = !matches!(self.repo.place, Place::Changes | Place::Stash(_) | Place::PullRequest(_));
+        self.repo.search.query = SearchQuery::new(&self.repo.search.text).filter(|_| shows_commits);
+        self.repo.search.matches = match (&self.repo.search.query, &self.repo.snapshot) {
             (Some(query), Ok(s)) => {
                 let matches = |c: &espalier_git::Commit| query.matches(&c.sha, [c.summary.as_str(), &c.author.name, &c.author.email, &c.body]);
                 self.listed_commits(s).iter().enumerate().filter(|(_, c)| matches(c)).map(|(ix, _)| ix).collect()
@@ -140,15 +140,15 @@ impl MainWindow {
 
     /// The match `current` names, by its place among them.
     fn current_match(&self) -> Option<usize> {
-        let (sha, s) = (self.search.current.as_ref()?, self.snapshot.as_ref().ok()?);
+        let (sha, s) = (self.repo.search.current.as_ref()?, self.repo.snapshot.as_ref().ok()?);
         let commits = self.listed_commits(s);
-        self.search.matches.iter().position(|ix| commits.get(*ix).is_some_and(|c| c.sha == *sha))
+        self.repo.search.matches.iter().position(|ix| commits.get(*ix).is_some_and(|c| c.sha == *sha))
     }
 
     /// Selects the match after or before the last one, else the selected
     /// commit.
     pub(crate) fn step_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let next = next_match(&self.search.matches, self.current_match(), self.selected_commit, forward);
+        let next = next_match(&self.repo.search.matches, self.current_match(), self.repo.selected_commit, forward);
         if let Some(next) = next {
             self.show_match(next);
         }
@@ -156,36 +156,36 @@ impl MainWindow {
     }
 
     fn show_match(&mut self, position: usize) {
-        let Some(&ix) = self.search.matches.get(position) else { return };
-        let Some(sha) = self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| c.sha.clone()) else { return };
-        self.search.current = Some(sha);
+        let Some(&ix) = self.repo.search.matches.get(position) else { return };
+        let Some(sha) = self.repo.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(ix)).map(|c| c.sha.clone()) else { return };
+        self.repo.search.current = Some(sha);
         self.select_commit(ix);
         self.history_scroll.scroll_to_item(ix + self.first_commit_row(), gpui::ScrollStrategy::Center);
     }
 
     fn can_load_more(&self) -> bool {
         if self.is_simple() {
-            return self.simple.line.as_ref().is_some_and(|l| !l.is_complete);
+            return self.repo.simple.line.as_ref().is_some_and(|l| !l.is_complete);
         }
-        self.listed_comparison().is_none() && self.snapshot.as_ref().is_ok_and(|s| !s.is_complete)
+        self.listed_comparison().is_none() && self.repo.snapshot.as_ref().is_ok_and(|s| !s.is_complete)
     }
 
     /// Loads the next page once the list shows near its end.
     pub(crate) fn load_more_near_end(&mut self, last_shown: usize, cx: &mut Context<Self>) {
-        let (count, listed) = match &self.simple.line {
-            Some(line) if self.is_simple() => (line.len(), self.simple.commits.len()),
-            _ => self.snapshot.as_ref().map_or((0, 0), |s| (s.commits.len(), s.commits.len())),
+        let (count, listed) = match &self.repo.simple.line {
+            Some(line) if self.is_simple() => (line.len(), self.repo.simple.commits.len()),
+            _ => self.repo.snapshot.as_ref().map_or((0, 0), |s| (s.commits.len(), s.commits.len())),
         };
         // A larger limit than what's loaded is already on its way.
-        if self.can_load_more() && last_shown + PREFETCH_DISTANCE >= listed && self.history_limit <= count {
-            self.history_limit += HISTORY_PAGE;
+        if self.can_load_more() && last_shown + PREFETCH_DISTANCE >= listed && self.repo.history_limit <= count {
+            self.repo.history_limit += HISTORY_PAGE;
             self.refresh(cx);
         }
     }
 
     fn search_older(&mut self, cx: &mut Context<Self>) {
-        self.search.looking_from = Some(self.search.matches.len());
-        self.history_limit += SEARCH_PAGE;
+        self.repo.search.looking_from = Some(self.repo.search.matches.len());
+        self.repo.history_limit += SEARCH_PAGE;
         self.refresh(cx);
         cx.notify();
     }
@@ -193,14 +193,14 @@ impl MainWindow {
     /// After more commits loaded: shows the first new match, or looks
     /// further back.
     pub(crate) fn continue_search(&mut self, cx: &mut Context<Self>) {
-        let Some(before) = self.search.looking_from else { return };
-        if self.search.matches.len() > before {
-            self.search.looking_from = None;
+        let Some(before) = self.repo.search.looking_from else { return };
+        if self.repo.search.matches.len() > before {
+            self.repo.search.looking_from = None;
             self.show_match(before);
         } else if self.can_load_more() {
             self.search_older(cx);
         } else {
-            self.search.looking_from = None;
+            self.repo.search.looking_from = None;
         }
     }
 
@@ -209,12 +209,12 @@ impl MainWindow {
         let Some(runtime) = &self.runtime else { return };
         let options = ExecOptions { success_exit_codes: vec![0, 1, 128], ..Default::default() };
         let revision = format!("{id}^{{commit}}");
-        let found = runtime.git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &revision], &self.path, "findCommit", &options);
+        let found = runtime.git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &revision], &self.repo.path, "findCommit", &options);
         let sha = found.ok().filter(|o| o.exit_code == 0).and_then(|o| o.stdout_text().lines().last().map(str::to_string));
         let short: String = id.chars().take(7).collect();
         match sha {
             Some(sha) => self.reveal(&sha, &short),
-            None => self.notice = Some(Notice::error(format!("Commit {short} wasn\u{2019}t found."))),
+            None => self.repo.notice = Some(Notice::error(format!("Commit {short} wasn\u{2019}t found."))),
         }
         cx.notify();
     }
@@ -222,14 +222,14 @@ impl MainWindow {
     /// The search's status under History's header: the matches, the arrows
     /// between them, and searching further back.
     pub(crate) fn search_status(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.search.is_on() {
+        if !self.repo.search.is_on() {
             return None;
         }
         let t = &self.theme;
         let d = &t.definition;
-        let loaded = self.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len());
-        let text = status_text(self.search.matches.len(), self.current_match(), loaded);
-        let can_move = !self.search.matches.is_empty();
+        let loaded = self.repo.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len());
+        let text = status_text(self.repo.search.matches.len(), self.current_match(), loaded);
+        let can_move = !self.repo.search.matches.is_empty();
         let arrow = |id: &'static str, glyph: Icon, tip: &'static str, forward: bool, cx: &mut Context<Self>| {
             let theme = *t;
             div()
@@ -255,14 +255,14 @@ impl MainWindow {
             .child(arrow("previous-match", Icon::ChevronUp, "Previous Match (Ctrl+Shift+G)", false, cx))
             .child(arrow("next-match", Icon::ChevronDown, "Next Match (Ctrl+G)", true, cx));
         let can_search_older = self.can_load_more();
-        let id = commit_id(&self.search.text);
+        let id = commit_id(&self.repo.search.text);
         let second = (can_search_older || id.is_some()).then(|| {
             let mut row = div().flex().items_center().gap(px(8.));
-            if self.search.looking_from.is_some() && can_search_older {
+            if self.repo.search.looking_from.is_some() && can_search_older {
                 row = row
                     .child(sans(div(), t, 11., 400).text_color(t.col(d.text3)).child("Searching older commits\u{2026}"))
                     .child(self.small_button("stop-search", "Stop").on_click(cx.listener(|this, _, _, cx| {
-                        this.search.looking_from = None;
+                        this.repo.search.looking_from = None;
                         cx.notify();
                     })));
             } else if can_search_older {
@@ -282,7 +282,7 @@ impl MainWindow {
         let d = &t.definition;
         let handle = self.search_field.read(cx).focus_handle(cx);
         // The shortcut, while there's no text and the field isn't focused.
-        let key_cap = (self.search.text.is_empty() && !self.is_search_focused).then(|| crate::commands::place_of(crate::commands::Command::Search).1).flatten();
+        let key_cap = (self.repo.search.text.is_empty() && !self.is_search_focused).then(|| crate::commands::place_of(crate::commands::Command::Search).1).flatten();
         div()
             .flex_shrink_0()
             .w(px(espalier_theme::metrics::toolbar::SEARCH_WIDTH))
@@ -305,7 +305,7 @@ impl MainWindow {
             .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| window.focus(&handle, cx))
             .child(icon(Icon::Search, 14., t.col(d.text3)))
             .child(div().flex_1().min_w_0().child(self.search_field.clone()))
-            .children((!self.search.text.is_empty()).then(|| {
+            .children((!self.repo.search.text.is_empty()).then(|| {
                 div()
                     .id("clear-search")
                     .p(px(4.))
@@ -328,7 +328,7 @@ impl MainWindow {
     }
 
     pub(crate) fn is_filtering(&self) -> bool {
-        !self.changes.filter.is_empty() || !self.filter_text().is_empty()
+        !self.repo.changes.filter.is_empty() || !self.filter_text().is_empty()
     }
 
     /// Whether the search field's text finds a path in Changes.
@@ -337,18 +337,18 @@ impl MainWindow {
     }
 
     fn filter_text(&self) -> &str {
-        if self.place == Place::Changes { &self.search.text } else { "" }
+        if self.repo.place == Place::Changes { &self.repo.search.text } else { "" }
     }
 
     fn shows_file(&self, file: &WorkingDirectoryFile) -> bool {
-        self.changes.filter.iter().all(|option| self.has_option(file, *option)) && fuzzy_matches(self.filter_text(), &file.path)
+        self.repo.changes.filter.iter().all(|option| self.has_option(file, *option)) && fuzzy_matches(self.filter_text(), &file.path)
     }
 
     fn has_option(&self, file: &WorkingDirectoryFile, option: FilterOption) -> bool {
         let kind = file.status.kind();
         match option {
-            FilterOption::Included => self.changes.check(&file.path) != Check::Off,
-            FilterOption::Excluded => self.changes.check(&file.path) == Check::Off,
+            FilterOption::Included => self.repo.changes.check(&file.path) != Check::Off,
+            FilterOption::Excluded => self.repo.changes.check(&file.path) == Check::Off,
             FilterOption::New => matches!(kind, AppFileStatusKind::New | AppFileStatusKind::Untracked),
             FilterOption::Modified => kind == AppFileStatusKind::Modified,
             FilterOption::Deleted => kind == AppFileStatusKind::Deleted,
@@ -360,25 +360,25 @@ impl MainWindow {
         if !self.is_filtering() {
             return 0;
         }
-        self.changed_files().iter().filter(|f| self.changes.check(&f.path) != Check::Off && !self.shows_file(f)).count()
+        self.changed_files().iter().filter(|f| self.repo.changes.check(&f.path) != Check::Off && !self.shows_file(f)).count()
     }
 
     /// Keeps a file selected that the list shows.
     pub(crate) fn reconcile_filter(&mut self) {
-        if self.place == Place::Changes {
+        if self.repo.place == Place::Changes {
             let files = self.visible_files();
-            self.changes.chosen.retain(|p| files.iter().any(|f| f.path == *p));
-            if !files.iter().any(|f| Some(&f.path) == self.changes.selected.as_ref()) {
+            self.repo.changes.chosen.retain(|p| files.iter().any(|f| f.path == *p));
+            if !files.iter().any(|f| Some(&f.path) == self.repo.changes.selected.as_ref()) {
                 if let Some(first) = files.first() {
-                    self.changes.selected = Some(first.path.clone());
+                    self.repo.changes.selected = Some(first.path.clone());
                     self.load_change_diff();
                 }
             }
-        } else if matches!(self.place, Place::PullRequest(_)) {
+        } else if matches!(self.repo.place, Place::PullRequest(_)) {
             self.reconcile_pull_filter();
-        } else if matches!(self.place, Place::Stash(_)) {
+        } else if matches!(self.repo.place, Place::Stash(_)) {
             let shown = self.shown_stash_files();
-            if self.stash.selected.is_none_or(|ix| !shown.contains(&ix)) {
+            if self.repo.stash.selected.is_none_or(|ix| !shown.contains(&ix)) {
                 if let Some(first) = shown.first() {
                     self.select_stash_file(*first);
                 }
@@ -387,7 +387,7 @@ impl MainWindow {
     }
 
     pub(crate) fn toggle_filter(&mut self, option: FilterOption, cx: &mut Context<Self>) {
-        let filter = &mut self.changes.filter;
+        let filter = &mut self.repo.changes.filter;
         match filter.iter().position(|o| *o == option) {
             Some(ix) => {
                 filter.remove(ix);
@@ -399,14 +399,14 @@ impl MainWindow {
     }
 
     pub(crate) fn clear_filters(&mut self, cx: &mut Context<Self>) {
-        self.changes.filter.clear();
+        self.repo.changes.filter.clear();
         self.clear_search(cx);
         self.reconcile_filter();
         cx.notify();
     }
 
     fn show_included(&mut self, cx: &mut Context<Self>) {
-        self.changes.filter = vec![FilterOption::Included];
+        self.repo.changes.filter = vec![FilterOption::Included];
         self.clear_search(cx);
         self.reconcile_filter();
         cx.notify();
@@ -417,7 +417,7 @@ impl MainWindow {
     pub(crate) fn filter_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = &self.theme;
         let theme = *t;
-        let is_on = !self.changes.filter.is_empty();
+        let is_on = !self.repo.changes.filter.is_empty();
         let color = if is_on { t.definition.palette.accent } else { t.definition.text2 };
         div()
             .id("filter-options")
@@ -433,7 +433,7 @@ impl MainWindow {
                 let mut entries: Vec<MenuEntry> = FilterOption::ALL
                     .map(|option| {
                         let label = format!("{} ({})", option.title(), count(files.iter().filter(|f| this.has_option(f, option)).count()));
-                        MenuEntry::choice(&label, "", this.changes.filter.contains(&option), MenuAction::ToggleFilter(option))
+                        MenuEntry::choice(&label, "", this.repo.changes.filter.contains(&option), MenuAction::ToggleFilter(option))
                     })
                     .to_vec();
                 if this.is_filtering() {
@@ -447,14 +447,14 @@ impl MainWindow {
 
     /// "No Matching Files", when the filter hides every one.
     pub(crate) fn no_matching_files(&self, message: String, cx: &mut Context<Self>) -> Div {
-        let clear = (self.place == Place::Changes)
+        let clear = (self.repo.place == Place::Changes)
             .then(|| self.quiet_button("clear-filters", "Clear Filters").on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx))).into_any_element());
         self.plain_message(Icon::Filter, "No Matching Files", Some(&message), None, clear)
     }
 
     pub(crate) fn no_matching_changes(&self, cx: &mut Context<Self>) -> Div {
         let text = self.filter_text();
-        let message = match (text.is_empty(), self.changes.filter.is_empty()) {
+        let message = match (text.is_empty(), self.repo.changes.filter.is_empty()) {
             (false, false) => format!("No changed files match \u{201c}{text}\u{201d} and the filter options."),
             (false, true) => format!("No changed files match \u{201c}{text}\u{201d}."),
             _ => "No changed files match the filter options.".into(),
@@ -494,8 +494,8 @@ impl MainWindow {
 
     /// The stash's files the list shows, by their place in it.
     pub(crate) fn shown_stash_files(&self) -> Vec<usize> {
-        let Some(Ok(set)) = &self.stash.files else { return Vec::new() };
-        set.files.iter().enumerate().filter(|(_, f)| fuzzy_matches(&self.search.text, &f.path)).map(|(ix, _)| ix).collect()
+        let Some(Ok(set)) = &self.repo.stash.files else { return Vec::new() };
+        set.files.iter().enumerate().filter(|(_, f)| fuzzy_matches(&self.repo.search.text, &f.path)).map(|(ix, _)| ix).collect()
     }
 }
 

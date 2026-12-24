@@ -66,10 +66,10 @@ fn merge_message(merge: Merge) -> (&'static str, &'static str) {
 
 impl MainWindow {
     pub(crate) fn open_preview(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.snapshot) else { return };
+        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.repo.snapshot) else { return };
         let (Some(head), Some(head_sha)) = (s.status.current_branch.clone(), s.status.current_tip.clone()) else { return };
         let Some(pick) = self.base_pick(&runtime, cx) else { return };
-        self.sheet = Some(Sheet::PreviewPullRequest(Box::new(PreviewSheet { pick, head, head_sha, preview: None, merge: None, selected: None })));
+        self.repo.sheet = Some(Sheet::PreviewPullRequest(Box::new(PreviewSheet { pick, head, head_sha, preview: None, merge: None, selected: None })));
         self.load_preview(cx);
     }
 
@@ -78,11 +78,11 @@ impl MainWindow {
     pub(crate) fn load_preview(&mut self, cx: &mut Context<Self>) {
         self.preview_diff.clear();
         let Some(runtime) = self.runtime.clone() else { return };
-        let Some(Sheet::PreviewPullRequest(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::PreviewPullRequest(sheet)) = &mut self.repo.sheet else { return };
         (sheet.preview, sheet.merge, sheet.selected) = (None, None, None);
         cx.notify();
         let Some(base) = sheet.pick.sha_of(sheet.pick.base.as_ref()).map(String::from) else { return };
-        let (path, head, asked) = (self.path.clone(), sheet.head_sha.clone(), (sheet.pick.base.clone(), sheet.head_sha.clone()));
+        let (path, head, asked) = (self.repo.path.clone(), sheet.head_sha.clone(), (sheet.pick.base.clone(), sheet.head_sha.clone()));
         let is_asked = move |sheet: &PreviewSheet| (&sheet.pick.base, &sheet.head_sha) == (&asked.0, &asked.1);
         let (git, folder, ours, theirs) = (runtime.clone(), path.clone(), base.clone(), head.clone());
         let read = cx.background_executor().spawn(async move {
@@ -94,7 +94,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let checks = this.update(cx, |this, cx| {
-                let Some(Sheet::PreviewPullRequest(sheet)) = &mut this.sheet else { return false };
+                let Some(Sheet::PreviewPullRequest(sheet)) = &mut this.repo.sheet else { return false };
                 if !is_asked(sheet) {
                     return false;
                 }
@@ -114,7 +114,7 @@ impl MainWindow {
             }
             let merge = cx.background_executor().spawn(async move { mergeability(&runtime, &path, &base, &head, &ExecOptions::default()) }).await;
             this.update(cx, |this, cx| {
-                if let Some(Sheet::PreviewPullRequest(sheet)) = &mut this.sheet {
+                if let Some(Sheet::PreviewPullRequest(sheet)) = &mut this.repo.sheet {
                     if is_asked(sheet) {
                         sheet.merge = merge.ok().map(Merge::Known);
                         cx.notify();
@@ -127,7 +127,7 @@ impl MainWindow {
     }
 
     fn select_preview_file(&mut self, ix: usize) {
-        let Some(Sheet::PreviewPullRequest(sheet)) = &mut self.sheet else { return };
+        let Some(Sheet::PreviewPullRequest(sheet)) = &mut self.repo.sheet else { return };
         let Some(changes) = sheet.loaded().and_then(|p| p.changes.clone()) else { return };
         let Some(file) = changes.files.files.get(ix) else { return };
         sheet.selected = Some(ix);
@@ -143,7 +143,7 @@ impl MainWindow {
     /// branch's pull request on GitHub.
     pub(crate) fn create_from_preview(&mut self, sheet: Box<PreviewSheet>, cx: &mut Context<Self>) {
         if !self.can_create_from_preview(&sheet) {
-            self.sheet = Some(Sheet::PreviewPullRequest(sheet));
+            self.repo.sheet = Some(Sheet::PreviewPullRequest(sheet));
             return;
         }
         self.preview_diff.clear();

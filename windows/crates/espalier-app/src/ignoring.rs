@@ -22,7 +22,7 @@ fn folders(path: &str) -> Vec<String> {
 impl MainWindow {
     pub(crate) fn ignore_entries(&self, path: &str) -> Vec<MenuEntry> {
         // While rebasing, a changed .gitignore would go in the commit.
-        if self.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. }))) {
+        if self.repo.snapshot.as_ref().is_ok_and(|s| matches!(s.in_progress, Some(espalier_git::InProgress::Rebase { .. }))) {
             return Vec::new();
         }
         let name = path.rsplit('/').next().unwrap_or(path);
@@ -71,10 +71,10 @@ impl MainWindow {
     }
 
     pub(crate) fn ignore_changes(&mut self, what: Ignore, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let tracked: Vec<String> = s.status.files.iter().filter(|f| f.status.kind() != AppFileStatusKind::Untracked).map(|f| f.path.clone()).collect();
         self.run("Saving .gitignore".into(), cx, move |rt, path, opts| espalier_git::ignore(rt, path, &what, &tracked, opts), |this, result| {
-            this.notice = match result {
+            this.repo.notice = match result {
                 Err(error) => Some(Notice::error(format!("Couldn't save .gitignore: {}", described(&error)))),
                 Ok(still) => match still.as_slice() {
                     [] => None,

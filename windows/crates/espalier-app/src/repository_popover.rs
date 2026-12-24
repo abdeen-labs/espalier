@@ -148,7 +148,7 @@ impl MainWindow {
     pub(crate) fn highlight_open_repository(&mut self, cx: &Context<Self>) {
         let rows = self.listed_rows(cx);
         let is_open = |row: &&RowId| match row {
-            RowId::Worktree(path) | RowId::Repository(path, _) => self.shows_repository() && same_path(path, &self.path),
+            RowId::Worktree(path) | RowId::Repository(path, _) => self.shows_repository() && same_path(path, &self.repo.path),
         };
         let open = rows.iter().find(is_open).cloned();
         self.highlight_repository(open, true);
@@ -288,7 +288,7 @@ impl MainWindow {
         let owner = remote.as_ref().filter(|r| r.hostname == "github.com").map(|r| r.owner.clone());
         let clone = self.clone_into(path);
         let is_missing = clone.is_none() && !path.join(".git").exists();
-        let is_open = !is_missing && self.shows_repository() && same_path(path, &self.path);
+        let is_open = !is_missing && self.shows_repository() && same_path(path, &self.repo.path);
         let title = self.store.display_name(path);
         let kind = record.filter(|_| owner.is_some() && !is_missing).and_then(|r| if r.is_private { Some(Icon::Locked) } else { r.is_fork.then_some(Icon::Branch) });
         let glyph = div().w(px(GLYPH_WIDTH)).flex_shrink_0().flex().justify_center();

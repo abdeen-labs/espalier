@@ -74,7 +74,7 @@ impl MainWindow {
         let is_card = !d.is_frost();
         let side = if is_card { 20. } else { 16. };
         let measured = self.body_width.clone();
-        let is_expanded = self.body_expanded;
+        let is_expanded = self.repo.body_expanded;
         let is_long = self.wrapped_lines(body, self.body_width.get(), cx) > 2;
         div()
             .relative()
@@ -106,7 +106,7 @@ impl MainWindow {
                     .when(is_card, |b| b.bg(t.col(d.field)))
                     .tooltip(tooltip(t, if is_expanded { "Collapse" } else { "Expand" }))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.body_expanded = !this.body_expanded;
+                        this.repo.body_expanded = !this.repo.body_expanded;
                         cx.notify();
                     }))
                     .child(icon(if is_expanded { Icon::ChevronUp } else { Icon::ChevronDown }, 10., t.col(if is_card { d.text2 } else { d.text3 })))
@@ -116,6 +116,7 @@ impl MainWindow {
     /// The tags at a commit, a detached HEAD's first.
     pub(crate) fn header_tags(&self, c: &Commit) -> Vec<Div> {
         let detached = self
+            .repo
             .snapshot
             .as_ref()
             .is_ok_and(|s| s.status.current_branch.is_none() && s.status.current_tip.as_deref() == Some(&c.sha));
@@ -126,7 +127,7 @@ impl MainWindow {
     // MARK: Commit Info
 
     pub(crate) fn place_shows_commits(&self) -> bool {
-        matches!(self.place, Place::History | Place::Branch(_) | Place::Tag(_))
+        matches!(self.repo.place, Place::History | Place::Branch(_) | Place::Tag(_))
     }
 
     pub(crate) fn commit_info(&self, s: &RepoSnapshot, cx: &mut Context<Self>) -> Option<Div> {
@@ -135,12 +136,12 @@ impl MainWindow {
         }
         let t = &self.theme;
         let pane = self.card().w(px(metrics::columns::INSPECTOR.ideal)).flex_shrink_0().h_full();
-        if self.chosen_commits.len() > 1 {
-            let note = format!("{} commits selected", crate::formatting::count(self.chosen_commits.len()));
+        if self.repo.chosen_commits.len() > 1 {
+            let note = format!("{} commits selected", crate::formatting::count(self.repo.chosen_commits.len()));
             return Some(pane.items_center().justify_center().child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(note)));
         }
         let Some(c) = self.selected_commit_in(s) else {
-            let note = if s.status.files.is_empty() || self.selected_commit.is_some() { "No commit selected" } else { "Uncommitted changes have no commit info" };
+            let note = if s.status.files.is_empty() || self.repo.selected_commit.is_some() { "No commit selected" } else { "Uncommitted changes have no commit info" };
             return Some(pane.items_center().justify_center().child(sans(div(), t, 12., 400).text_color(t.col(t.definition.text3)).child(note)));
         };
         Some(pane.child(

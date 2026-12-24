@@ -87,7 +87,12 @@ pub struct Comparison {
     pub graph: GraphLayout,
     pub tracks: TrackPalette,
     check: MergeCheck,
+    /// Its commits are being read.
+    is_loading: bool,
 }
+
+/// What a comparison is of: the branch, both tips, and what's listed.
+type Compared = (String, String, String, BranchView);
 
 /// The branch place's state: what's shown of which branch.
 #[derive(Default)]
@@ -95,6 +100,8 @@ pub struct BranchState {
     view: BranchView,
     method: MergeMethod,
     pub comparison: Option<Comparison>,
+    /// The comparison being read.
+    wanted: Option<Compared>,
     /// The place whose commit the history's scope doesn't reach, and its name.
     unreached: Option<(Place, String)>,
 }
@@ -109,7 +116,7 @@ impl BranchState {
 impl MainWindow {
     /// The branch whose place shows, when it isn't the current one.
     fn other_branch<'a>(&self, s: &'a RepoSnapshot) -> Option<(String, &'a str, &'a str)> {
-        let Place::Branch(reference) = &self.place else { return None };
+        let Place::Branch(reference) = &self.repo.place else { return None };
         let (name, tip) = s.branch_at(reference)?;
         let is_current = s.status.current_branch.as_ref().is_some_and(|c| *reference == format!("refs/heads/{c}"));
         (!is_current).then(|| (reference.clone(), name, tip))
@@ -117,47 +124,49 @@ impl MainWindow {
 
     /// The comparison whose commits are listed.
     pub(crate) fn listed_comparison(&self) -> Option<&Comparison> {
-        let Place::Branch(reference) = &self.place else { return None };
-        self.branch.comparison.as_ref().filter(|c| c.reference == *reference && c.view == self.branch.view && c.view != BranchView::History)
+        let Place::Branch(reference) = &self.repo.place else { return None };
+        self.repo.branch.comparison.as_ref().filter(|c| c.reference == *reference && c.view == self.repo.branch.view && c.view != BranchView::History)
     }
 
     /// The commits of the list History, a tag or a branch shows.
     pub(crate) fn listed_commits<'a>(&'a self, s: &'a RepoSnapshot) -> &'a [Commit] {
         match self.listed_comparison() {
             Some(comparison) => &comparison.commits,
-            None if self.is_simple() => &self.simple.commits,
+            None if self.is_simple() => &self.repo.simple.commits,
             None => &s.commits,
         }
     }
 
     /// Opens a branch's place on its history.
     pub(crate) fn open_branch(&mut self, reference: &str) {
-        self.branch.view = BranchView::History;
+        self.repo.branch.view = BranchView::History;
         self.load_comparison();
-        let Some((name, tip)) = self.snapshot.as_ref().ok().and_then(|s| s.branch_at(reference)).map(|(n, t)| (n.to_string(), t.to_string())) else { return };
+        let Some((name, tip)) = self.repo.snapshot.as_ref().ok().and_then(|s| s.branch_at(reference)).map(|(n, t)| (n.to_string(), t.to_string())) else { return };
         self.reveal(&tip, &name);
     }
 
     /// Compares a branch with the current one, ready to bring it in with
     /// `method`.
     pub(crate) fn compare_branch(&mut self, reference: String, method: MergeMethod, cx: &mut Context<Self>) {
-        self.place = Place::Branch(reference);
-        self.branch.method = method;
+        self.repo.place = Place::Branch(reference);
+        self.repo.branch.method = method;
         self.set_branch_view(BranchView::Ahead, cx);
     }
 
     fn set_branch_view(&mut self, view: BranchView, cx: &mut Context<Self>) {
-        self.branch.view = view;
-        self.branch.unreached = None;
+        self.repo.branch.view = view;
+        self.repo.branch.unreached = None;
         self.load_comparison();
         self.update_search();
         if view == BranchView::History {
-            if let Place::Branch(reference) = self.place.clone() {
+            if let Place::Branch(reference) = self.repo.place.clone() {
                 self.open_branch(&reference);
             }
         } else {
-            self.selected_commit = None;
-            self.chosen_commits.clear();
+            self.repo.selected_commit = None;
+            self.repo.chosen_commits.clear();
+            self.repo.changeset = None;
+            self.repo.diff.clear();
             if self.listed_comparison().is_some_and(|c| !c.commits.is_empty()) {
                 self.select_commit(0);
             }
@@ -168,53 +177,85 @@ impl MainWindow {
     /// Compares the place's branch again if either branch moved or another
     /// list is wanted.
     pub(crate) fn load_comparison(&mut self) {
-        let Ok(s) = self.snapshot.clone() else { return };
-        let (Some((reference, _, theirs)), Some(_), Some(ours), Some(runtime)) =
-            (self.other_branch(&s), &s.status.current_branch, s.status.current_tip.clone(), self.runtime.clone())
-        else {
-            self.branch.comparison = None;
-            self.branch.view = BranchView::History;
+        let Ok(s) = self.repo.snapshot.clone() else { return };
+        let (Some((reference, _, theirs)), Some(_), Some(ours)) = (self.other_branch(&s), &s.status.current_branch, s.status.current_tip.clone()) else {
+            self.repo.branch.comparison = None;
+            self.repo.branch.wanted = None;
+            self.repo.branch.view = BranchView::History;
             return;
         };
-        let view = self.branch.view;
-        let before = self.branch.comparison.take().filter(|c| c.reference == reference && c.ours == ours && c.theirs == theirs);
-        if let Some(same) = before.as_ref().filter(|c| c.view == view) {
-            let _ = same;
-            self.branch.comparison = before;
+        let view = self.repo.branch.view;
+        let wanted = (reference.clone(), ours.clone(), theirs.to_string(), view);
+        self.repo.branch.comparison.take_if(|c| c.reference != reference);
+        if let Some(c) = &self.repo.branch.comparison {
+            if !c.is_loading && (&c.ours, c.theirs.as_str(), c.view) == (&ours, theirs, view) {
+                self.repo.branch.wanted = None;
+                return;
+            }
+        }
+        if self.repo.branch.wanted.as_ref() == Some(&wanted) {
             return;
         }
-        let load = || {
-            let (ahead, behind) = espalier_git::ahead_behind(&runtime, &self.path, &ours, theirs, &ExecOptions::default())?;
-            let range = match view {
-                BranchView::History => None,
-                BranchView::Ahead => Some(format!("{ours}..{theirs}")).filter(|_| ahead > 0),
-                BranchView::Behind => Some(format!("{theirs}..{ours}")).filter(|_| behind > 0),
-            };
-            let commits = match range {
-                Some(range) => espalier_git::get_commits(&runtime, &self.path, Some(&range), None, None, &["--topo-order"])?,
-                None => Vec::new(),
-            };
-            Ok::<_, espalier_git::GitError>((ahead, behind, commits))
-        };
-        match load() {
+        self.repo.branch.wanted = Some(wanted.clone());
+        // The counts stay while the other list is read.
+        if let Some(c) = self.repo.branch.comparison.as_mut().filter(|c| c.view != view) {
+            c.view = view;
+            c.is_loading = true;
+            c.commits.clear();
+            (c.graph, c.tracks) = s.comparison_graph(&[]);
+        }
+        let theirs = theirs.to_string();
+        self.read(
+            move |runtime, path| {
+                let (ahead, behind) = espalier_git::ahead_behind(runtime, path, &ours, &theirs, &ExecOptions::default())?;
+                let range = match view {
+                    BranchView::History => None,
+                    BranchView::Ahead => Some(format!("{ours}..{theirs}")).filter(|_| ahead > 0),
+                    BranchView::Behind => Some(format!("{theirs}..{ours}")).filter(|_| behind > 0),
+                };
+                let commits = match range {
+                    Some(range) => espalier_git::get_commits(runtime, path, Some(&range), None, None, &["--topo-order"])?,
+                    None => Vec::new(),
+                };
+                Ok::<_, espalier_git::GitError>((ahead, behind, commits))
+            },
+            move |this, read, _| {
+                if this.repo.branch.wanted.as_ref() == Some(&wanted) {
+                    this.repo.branch.wanted = None;
+                    this.take_comparison(wanted, read);
+                }
+            },
+        );
+    }
+
+    /// Shows the comparison read, with the same commit selected where it's
+    /// still listed.
+    fn take_comparison(&mut self, (reference, ours, theirs, view): Compared, read: Result<(u32, u32, Vec<Commit>), espalier_git::GitError>) {
+        let Ok(s) = self.repo.snapshot.clone() else { return };
+        let selected = self.selected_sha();
+        match read {
             Ok((ahead, behind, commits)) => {
                 let (graph, tracks) = s.comparison_graph(&commits);
-                let check = before.map_or(MergeCheck::Needed, |c| c.check);
-                self.branch.comparison =
-                    Some(Comparison { reference, theirs: theirs.to_string(), ours, ahead, behind, view, commits, graph, tracks, check });
+                let check = self.repo.branch.comparison.take().filter(|c| (&c.ours, &c.theirs) == (&ours, &theirs)).map_or(MergeCheck::Needed, |c| c.check);
+                self.repo.branch.comparison = Some(Comparison { reference, theirs, ours, ahead, behind, view, commits, graph, tracks, check, is_loading: false });
             }
             Err(error) => {
-                self.branch.view = BranchView::History;
+                self.repo.branch.comparison = None;
+                self.repo.branch.view = BranchView::History;
                 self.fail(&error, None);
             }
+        }
+        if self.listed_comparison().is_some() {
+            self.select_again(selected);
+            self.update_search();
         }
     }
 
     /// Checks, off the main thread, whether the compared branch would merge
     /// cleanly, when its call to action shows and it isn't known yet.
     pub(crate) fn check_merge(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), path) = (self.runtime.clone(), self.path.clone()) else { return };
-        let Some(c) = self.branch.comparison.as_mut().filter(|c| c.view == BranchView::Ahead && c.ahead > 0 && c.check == MergeCheck::Needed) else { return };
+        let (Some(runtime), path) = (self.runtime.clone(), self.repo.path.clone()) else { return };
+        let Some(c) = self.repo.branch.comparison.as_mut().filter(|c| c.view == BranchView::Ahead && !c.is_loading && c.ahead > 0 && c.check == MergeCheck::Needed) else { return };
         c.check = MergeCheck::Checking;
         let pair = (c.ours.clone(), c.theirs.clone());
         let (ours, theirs) = pair.clone();
@@ -222,7 +263,7 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if let Some(c) = this.branch.comparison.as_mut().filter(|c| (&c.ours, &c.theirs) == (&pair.0, &pair.1)) {
+                if let Some(c) = this.repo.branch.comparison.as_mut().filter(|c| (&c.ours, &c.theirs) == (&pair.0, &pair.1)) {
                     c.check = result.map_or(MergeCheck::Failed, MergeCheck::Done);
                     cx.notify();
                 }
@@ -238,15 +279,15 @@ impl MainWindow {
     /// when it's older than what's shown. When the history's scope doesn't
     /// reach it, the list says so and offers every branch.
     pub(crate) fn reveal(&mut self, sha: &str, name: &str) {
-        self.branch.unreached = None;
+        self.repo.branch.unreached = None;
         if self.is_simple() {
-            if !self.reveal_on_line(sha) {
-                self.branch.unreached = Some((self.place.clone(), name.to_string()));
+            if !self.reveal_on_line(sha, name) {
+                self.repo.branch.unreached = Some((self.repo.place.clone(), name.to_string()));
             }
             return;
         }
-        loop {
-            let Ok(s) = &self.snapshot else { return };
+        {
+            let Ok(s) = &self.repo.snapshot else { return };
             if let Some(ix) = s.commits.iter().position(|c| c.sha == sha) {
                 let row = s.graph.row_for_commit(ix);
                 self.select_commit(ix);
@@ -254,19 +295,29 @@ impl MainWindow {
                 self.pulse = Some((sha.to_string(), std::time::Instant::now()));
                 return;
             }
-            if s.is_complete || self.history_limit >= REVEAL_LIMIT || !self.scope_reaches(s, sha) {
-                break;
+            if !s.is_complete && self.repo.history_limit < REVEAL_LIMIT && self.scope_reaches(s, sha) {
+                return self.reveal_further_back(sha, name);
             }
-            self.history_limit *= 4;
-            self.reload();
         }
-        self.branch.unreached = Some((self.place.clone(), name.to_string()));
+        self.repo.branch.unreached = Some((self.repo.place.clone(), name.to_string()));
+    }
+
+    /// Loads more of the history at the next draw, then looks again.
+    pub(crate) fn reveal_further_back(&mut self, sha: &str, name: &str) {
+        self.repo.history_limit *= 4;
+        self.repo.next_reveal = Some((sha.to_string(), name.to_string()));
+    }
+
+    pub(crate) fn follow_reveal(&mut self, cx: &mut Context<Self>) {
+        if let Some((sha, name)) = self.repo.next_reveal.take() {
+            self.reload_then(cx, move |this, _| this.reveal(&sha, &name));
+        }
     }
 
     /// Whether the last commit revealed isn't in the history; the banner
     /// saying so goes.
     pub(crate) fn forget_unreached(&mut self) -> bool {
-        self.branch.unreached.take().is_some()
+        self.repo.branch.unreached.take().is_some()
     }
 
     fn scope_reaches(&self, s: &RepoSnapshot, sha: &str) -> bool {
@@ -274,28 +325,27 @@ impl MainWindow {
         let mut args = vec!["rev-list", "--max-count=1", sha, "--not"];
         args.extend(s.revisions.iter().map(String::as_str));
         args.push("--");
-        runtime.git(&args, &self.path, "scopeReaches", &ExecOptions::default()).is_ok_and(|o| o.stdout_text().trim().is_empty())
+        runtime.git(&args, &self.repo.path, "scopeReaches", &ExecOptions::default()).is_ok_and(|o| o.stdout_text().trim().is_empty())
     }
 
     pub(crate) fn set_history_scope(&mut self, scope: HistoryScope, cx: &mut Context<Self>) {
         self.store.history_scope = scope;
         self.store.save();
-        self.history_limit = HISTORY_PAGE;
-        self.reload();
-        match self.place.clone() {
-            Place::Branch(reference) => self.open_branch(&reference),
-            Place::Tag(name) => self.reveal_tag(&name),
+        self.repo.history_limit = HISTORY_PAGE;
+        self.reload_then(cx, |this, _| match this.repo.place.clone() {
+            Place::Branch(reference) => this.open_branch(&reference),
+            Place::Tag(name) => this.reveal_tag(&name),
             _ => {}
-        }
+        });
         cx.notify();
     }
 
     /// "v1.0 isn't in the graph, which shows Local Branches.", with a button
     /// that shows every branch.
     pub(crate) fn unreached_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let (_, name) = self.branch.unreached.as_ref().filter(|(place, _)| *place == self.place)?;
+        let (_, name) = self.repo.branch.unreached.as_ref().filter(|(place, _)| *place == self.repo.place)?;
         if self.is_simple() {
-            let head = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
+            let head = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()).unwrap_or_else(|| "HEAD".into());
             let button = self
                 .small_button("show-in-graph", "Show in Graph")
                 .on_click(cx.listener(|this, _, _, cx| this.set_history_style(crate::simple::HistoryStyle::Graph, cx)));
@@ -349,7 +399,7 @@ impl MainWindow {
             .child(icon(Icon::Branch, 12., t.col(d.text3)))
             .child(sans(div().min_w_0().truncate(), &t, 15., 700).child(name.to_string()))
             .children(caption.map(|c| sans(div().flex_shrink(2.).min_w_0().truncate(), &t, 12., 400).text_color(t.col(d.text2)).child(c)));
-        let segments = self.branch.comparison.as_ref().map(|c| self.branch_segments(c.ahead, c.behind, !fits, cx));
+        let segments = self.repo.branch.comparison.as_ref().map(|c| self.branch_segments(c.ahead, c.behind, !fits, cx));
         let mut header = div().flex_shrink_0().px(px(HEADER_PADDING)).flex().flex_col();
         header = if fits {
             header.child(div().flex().items_center().gap(px(10.)).child(label).children(segments))
@@ -368,7 +418,7 @@ impl MainWindow {
             ("branch-ahead", "Ahead", Some(ahead), BranchView::Ahead),
             ("branch-behind", "Behind", Some(behind), BranchView::Behind),
         ] {
-            let selected = self.branch.view == view;
+            let selected = self.repo.branch.view == view;
             control = control.child(
                 sans(div(), &t, text_style::BODY, 600)
                     .id(id)
@@ -397,7 +447,7 @@ impl MainWindow {
         let current = s.status.current_branch.as_deref()?;
         let t = self.theme;
         let d = &t.definition;
-        let method = self.branch.method;
+        let method = self.repo.branch.method;
         let count = if method == MergeMethod::Rebase { c.behind } else { c.ahead };
         let commits = if count == 1 { "commit" } else { "commits" };
         let (glyph, message, can_start) = match (method, c.check) {
@@ -424,12 +474,12 @@ impl MainWindow {
                 (Some((Icon::StatusInvalid, d.delete)), "These branches have unrelated histories and can't be merged".into(), false)
             }
         };
-        let options = |this: &Self| MergeMethod::ALL.map(|m| MenuEntry::choice(m.label(), m.description(), m == this.branch.method, MenuAction::SetMergeMethod(m))).to_vec();
+        let options = |this: &Self| MergeMethod::ALL.map(|m| MenuEntry::choice(m.label(), m.description(), m == this.repo.branch.method, MenuAction::SetMergeMethod(m))).to_vec();
         let button = if can_start {
             // The split button: the method, a hairline, and its menu.
             let lip = crate::style::lip(&t, t.c(d.palette.prominent));
             let text = t.col(d.palette.prominent_text);
-            let (reference, busy) = (c.reference.clone(), self.busy.is_some());
+            let (reference, busy) = (c.reference.clone(), self.repo.busy.is_some());
             let name = name.to_string();
             sans(div(), &t, text_style::BODY, d.prominent_button_weight)
                 .h(px(metrics::control::REGULAR))
@@ -493,14 +543,14 @@ impl MainWindow {
     }
 
     pub(crate) fn set_merge_method(&mut self, method: MergeMethod) {
-        self.branch.method = method;
+        self.repo.branch.method = method;
     }
 
     fn start_merge_method(&mut self, reference: &str, name: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.repo.busy.is_some() {
             return;
         }
-        match self.branch.method {
+        match self.repo.branch.method {
             MergeMethod::Rebase => self.request_rewrite(crate::rewriting::Rewrite::Rebase { reference: reference.to_string(), name }, false, cx),
             method => self.request_merge(name, method == MergeMethod::Squash, cx),
         }
@@ -508,7 +558,7 @@ impl MainWindow {
 
     /// What the list says when the comparison has no commits.
     pub(crate) fn empty_comparison(&self, s: &RepoSnapshot) -> Option<AnyElement> {
-        let c = self.listed_comparison().filter(|c| c.commits.is_empty())?;
+        let c = self.listed_comparison().filter(|c| !c.is_loading && c.commits.is_empty())?;
         let (name, _) = s.branch_at(&c.reference)?;
         let message = match c.view {
             BranchView::Behind => format!("The compared branch ({name}) is up to date with your branch"),
@@ -527,10 +577,10 @@ impl MainWindow {
 
     /// A branch row's right-click menu (BranchContextMenu).
     pub(crate) fn branch_menu(&self, reference: &str) -> Vec<MenuEntry> {
-        let Ok(s) = &self.snapshot else { return Vec::new() };
+        let Ok(s) = &self.repo.snapshot else { return Vec::new() };
         let Some((name, _)) = s.branch_at(reference) else { return Vec::new() };
         let is_remote = reference.starts_with("refs/remotes/");
-        let idle = self.busy.is_none() && s.in_progress.is_none();
+        let idle = self.repo.busy.is_none() && s.in_progress.is_none();
         let current = s.status.current_branch.as_deref();
         let is_current = !is_remote && current == Some(name);
         let item = |label: String, action, enabled| if enabled { MenuEntry::item(label, action) } else { MenuEntry::disabled(label, action) };
@@ -557,10 +607,10 @@ impl MainWindow {
     // MARK: Renaming and deleting
 
     pub(crate) fn open_rename_branch(&mut self, branch: String, window: &mut Window, cx: &mut Context<Self>) {
-        let upstream = self.snapshot.as_ref().ok().and_then(|s| s.branches.iter().find(|b| b.name == branch)).and_then(|b| b.upstream.clone());
+        let upstream = self.repo.snapshot.as_ref().ok().and_then(|s| s.branches.iter().find(|b| b.name == branch)).and_then(|b| b.upstream.clone());
         if let Some(name) = self.name_field("Branch name", window, cx) {
             name.update(cx, |field, cx| field.set_text(&branch, cx));
-            self.sheet = Some(Sheet::RenameBranch { name, old: branch, upstream: upstream.map(|u| u.trim_start_matches("refs/remotes/").to_string()) });
+            self.repo.sheet = Some(Sheet::RenameBranch { name, old: branch, upstream: upstream.map(|u| u.trim_start_matches("refs/remotes/").to_string()) });
             cx.notify();
         }
     }
@@ -571,11 +621,11 @@ impl MainWindow {
         let renamed = (old.clone(), new.clone());
         self.run(format!("Renaming {old}"), cx, move |rt, path, opts| rename_branch(rt, path, &old, &new, opts), move |this, result| match result {
             Ok(()) => {
-                if this.place == before {
-                    this.place = after;
+                if this.repo.place == before {
+                    this.repo.place = after;
                 }
                 // A rewritten branch keeps its force push.
-                if let Some(record) = this.store.record_mut(&this.path.clone()) {
+                if let Some(record) = this.store.record_mut(&this.repo.path.clone()) {
                     if let Some(tip) = record.rewritten.remove(&renamed.0) {
                         record.rewritten.insert(renamed.1, tip);
                         this.store.save();
@@ -587,7 +637,7 @@ impl MainWindow {
     }
 
     pub(crate) fn request_delete_branch(&mut self, reference: String, cx: &mut Context<Self>) {
-        let Ok(s) = self.snapshot.clone() else { return };
+        let Ok(s) = self.repo.snapshot.clone() else { return };
         let Some((name, _)) = s.branch_at(&reference) else { return };
         let name = name.to_string();
         let (title, message, action) = if reference.starts_with("refs/remotes/") {
@@ -624,12 +674,12 @@ impl MainWindow {
     }
 
     pub(crate) fn delete_branch_now(&mut self, name: String, upstream: Option<(String, String)>, cx: &mut Context<Self>) {
-        let Ok(s) = self.snapshot.clone() else { return };
+        let Ok(s) = self.repo.snapshot.clone() else { return };
         let mut leave_for = None;
         if s.status.current_branch.as_deref() == Some(name.as_str()) {
             leave_for = Self::branch_after_deleting(&s, &name);
             if leave_for.is_none() {
-                self.notice = Some(Notice::error("You can't delete a repository's only branch.".into()));
+                self.repo.notice = Some(Notice::error("You can't delete a repository's only branch.".into()));
                 return;
             }
         }
@@ -657,7 +707,7 @@ impl MainWindow {
 
     fn did_delete(&mut self, result: Result<(), espalier_git::GitError>, place: Place) {
         match result {
-            Ok(()) if self.place == place => self.place = Place::History,
+            Ok(()) if self.repo.place == place => self.repo.place = Place::History,
             Ok(()) => {}
             Err(error) => self.fail(&error, None),
         }
@@ -666,10 +716,10 @@ impl MainWindow {
     /// Keeps the branch's place after the repository was read again, or
     /// leaves it for History when the branch is gone.
     pub(crate) fn reconcile_branch(&mut self) {
-        let Place::Branch(reference) = &self.place else { return };
-        if self.snapshot.as_ref().is_ok_and(|s| s.branch_at(reference).is_none()) {
-            self.place = Place::History;
-            self.branch.comparison = None;
+        let Place::Branch(reference) = &self.repo.place else { return };
+        if self.repo.snapshot.as_ref().is_ok_and(|s| s.branch_at(reference).is_none()) {
+            self.repo.place = Place::History;
+            self.repo.branch.comparison = None;
         } else {
             self.load_comparison();
         }

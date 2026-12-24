@@ -164,91 +164,94 @@ impl MainWindow {
 
     /// The selected rows of the history.
     pub(crate) fn commit_rows(&self) -> Rows {
-        let (Some(lead), Ok(s)) = (self.selected_commit, &self.snapshot) else { return Rows::default() };
-        if self.chosen_commits.is_empty() {
+        let (Some(lead), Ok(s)) = (self.repo.selected_commit, &self.repo.snapshot) else { return Rows::default() };
+        if self.repo.chosen_commits.is_empty() {
             return Rows::one(lead);
         }
         let commits = self.listed_commits(s);
         let at = |sha: &String| commits.iter().position(|c| c.sha == *sha);
-        let anchor = self.commit_anchor.as_ref().and_then(at).unwrap_or(lead);
-        Rows { chosen: self.chosen_commits.iter().filter_map(at).chain([lead]).collect(), lead, anchor }
+        let anchor = self.repo.commit_anchor.as_ref().and_then(at).unwrap_or(lead);
+        Rows { chosen: self.repo.chosen_commits.iter().filter_map(at).chain([lead]).collect(), lead, anchor }
     }
 
     pub(crate) fn is_commit_chosen(&self, ix: usize, sha: &str) -> bool {
-        self.selected_commit == Some(ix) || self.chosen_commits.iter().any(|c| c == sha)
+        self.repo.selected_commit == Some(ix) || self.repo.chosen_commits.iter().any(|c| c == sha)
     }
 
     /// The selected commits' SHAs, newest first.
     pub(crate) fn chosen_shas(&self) -> Vec<String> {
-        let Ok(s) = &self.snapshot else { return Vec::new() };
+        let Ok(s) = &self.repo.snapshot else { return Vec::new() };
         let commits = self.listed_commits(s);
         self.commit_rows().chosen.iter().filter_map(|ix| commits.get(*ix)).map(|c| c.sha.clone()).collect()
     }
 
     pub(crate) fn choose_commits(&mut self, rows: Rows) {
         // A click ends keyboard reorder.
-        self.reorder = None;
-        let Ok(s) = &self.snapshot else { return };
+        self.repo.reorder = None;
+        let Ok(s) = &self.repo.snapshot else { return };
         let commits = self.listed_commits(s);
         let sha = |ix: usize| commits.get(ix).map(|c| c.sha.clone());
         let anchor = sha(rows.anchor);
         if rows.chosen.len() < 2 {
-            if self.selected_commit != Some(rows.lead) || !self.chosen_commits.is_empty() {
+            if self.repo.selected_commit != Some(rows.lead) || !self.repo.chosen_commits.is_empty() {
                 self.select_commit(rows.lead);
             }
-            self.commit_anchor = anchor;
+            self.repo.commit_anchor = anchor;
             return;
         }
         let chosen: Vec<String> = rows.chosen.iter().filter_map(|ix| sha(*ix)).collect();
-        self.commit_anchor = anchor;
-        self.is_working_copy_selected = false;
-        self.selected_commit = Some(rows.lead);
-        if chosen == self.chosen_commits {
+        self.repo.commit_anchor = anchor;
+        self.repo.is_working_copy_selected = false;
+        self.repo.selected_commit = Some(rows.lead);
+        if chosen == self.repo.chosen_commits {
             return;
         }
-        self.chosen_commits = chosen;
+        self.repo.chosen_commits = chosen;
         self.load_range();
     }
 
     /// After the list changed: the same commits stay selected where it has
     /// them all, else the one the keys move from.
     pub(crate) fn keep_chosen_commits(&mut self) {
-        if self.chosen_commits.is_empty() {
+        if self.repo.chosen_commits.is_empty() {
             return;
         }
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let commits = self.listed_commits(s);
-        if !self.chosen_commits.iter().all(|sha| commits.iter().any(|c| c.sha == *sha)) {
-            match self.selected_commit {
+        if !self.repo.chosen_commits.iter().all(|sha| commits.iter().any(|c| c.sha == *sha)) {
+            match self.repo.selected_commit {
                 Some(ix) => self.select_commit(ix),
-                None => self.chosen_commits.clear(),
+                None => self.repo.chosen_commits.clear(),
             }
-        } else if self.chosen_range() != self.loaded_range {
+        } else if self.chosen_range() != self.repo.loaded_range {
             self.load_range();
         }
     }
 
     /// The files the selected range changes, and the first one's diff.
     fn load_range(&mut self) {
-        self.loaded_range = self.chosen_range();
-        self.reachability = None;
-        self.body_expanded = false;
-        self.changeset = None;
-        self.selected_file = None;
-        self.diff.clear();
-        let (Some((base, head)), Some(runtime)) = (self.loaded_range.clone(), &self.runtime) else { return };
-        let changeset = get_changed_files_between(runtime, &self.path, &base, &head).map(std::rc::Rc::new).map_err(|e| e.to_string());
-        let has_files = changeset.as_ref().is_ok_and(|c| !c.files.is_empty());
-        self.changeset = Some(changeset);
-        if has_files {
-            self.select_file(0);
-        }
+        self.repo.loaded_range = self.chosen_range();
+        self.repo.reachability = None;
+        self.repo.body_expanded = false;
+        self.repo.changeset = None;
+        self.repo.selected_file = None;
+        self.repo.diff.clear();
+        let Some(range) = self.repo.loaded_range.clone() else { return };
+        let (base, head) = range.clone();
+        self.read(
+            move |runtime, path| get_changed_files_between(runtime, path, &base, &head).map_err(|e| e.to_string()),
+            move |this, changeset, _| {
+                if !this.repo.chosen_commits.is_empty() && this.repo.loaded_range == Some(range) {
+                    this.take_changeset(changeset);
+                }
+            },
+        );
     }
 
     /// The commits several adjacent selected ones are compared between: the
     /// one before the oldest, and the newest.
     pub(crate) fn chosen_range(&self) -> Option<(String, String)> {
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let rows = self.commit_rows().chosen;
         if rows.len() < 2 || !self.is_contiguous(&rows) {
             return None;
@@ -264,7 +267,7 @@ impl MainWindow {
         if !self.is_simple() {
             return rows.iter().zip(rows.iter().skip(1)).all(|(a, b)| *b == a + 1);
         }
-        let lines: Option<Vec<usize>> = rows.iter().map(|ix| self.simple.rows.get(*ix).filter(|r| r.merged.is_none()).map(|r| r.line)).collect();
+        let lines: Option<Vec<usize>> = rows.iter().map(|ix| self.repo.simple.rows.get(*ix).filter(|r| r.merged.is_none()).map(|r| r.line)).collect();
         lines.is_some_and(|lines| lines.windows(2).all(|w| w[1] == w[0] + 1))
     }
 
@@ -280,11 +283,11 @@ impl MainWindow {
     /// A key pressed in the history's list.
     pub(crate) fn history_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let (key, modifiers) = (event.keystroke.key.as_str(), crate::selecting::held(event.keystroke.modifiers));
-        let commits = self.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len());
-        if self.reorder.is_some() && !modifiers.modified() && matches!(key, "up" | "down" | "enter") {
+        let commits = self.repo.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len());
+        if self.repo.reorder.is_some() && !modifiers.modified() && matches!(key, "up" | "down" | "enter") {
             if key == "enter" {
                 self.confirm_reorder(cx);
-            } else if let Some(reorder) = &mut self.reorder {
+            } else if let Some(reorder) = &mut self.repo.reorder {
                 reorder.row = if key == "up" { reorder.row.saturating_sub(1) } else { (reorder.row + 1).min(commits) };
                 let row = reorder.row.min(commits.saturating_sub(1));
                 self.scroll_to_commit(row);
@@ -297,7 +300,7 @@ impl MainWindow {
         } else if !modifiers.modified() && self.working_copy_key(key, cx) {
         } else if key == "enter" && !modifiers.modified() {
             self.pending_focus = Some(self.lists.files.clone());
-        } else if matches!(key, "left" | "right") && !modifiers.modified() && self.is_simple() && self.chosen_commits.is_empty() {
+        } else if matches!(key, "left" | "right") && !modifiers.modified() && self.is_simple() && self.repo.chosen_commits.is_empty() {
             self.expand_selected_merge(key == "right", cx);
         } else if let Some(rows) = self.commit_rows().moved(key, modifiers, commits, false) {
             let lead = rows.lead;
@@ -312,14 +315,14 @@ impl MainWindow {
 
     /// A key pressed in a commit's list of files.
     pub(crate) fn commit_files_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let files = self.changeset.as_ref().and_then(|c| c.as_ref().ok()).map_or(0, |c| c.files.len());
-        let rows = self.selected_file.map(Rows::one).unwrap_or_default();
+        let files = self.repo.changeset.as_ref().and_then(|c| c.as_ref().ok()).map_or(0, |c| c.files.len());
+        let rows = self.repo.selected_file.map(Rows::one).unwrap_or_default();
         let modifiers = event.keystroke.modifiers;
         if modifiers.modified() {
             return;
         }
         if let Some(rows) = rows.moved(&event.keystroke.key, modifiers, files, false) {
-            if self.selected_file != Some(rows.lead) {
+            if self.repo.selected_file != Some(rows.lead) {
                 self.select_file(rows.lead);
                 self.files_scroll.scroll_to_item(rows.lead, gpui::ScrollStrategy::Nearest);
             }
@@ -331,20 +334,20 @@ impl MainWindow {
     // MARK: Checks
 
     pub(crate) fn check_rewrite(&self, moving: &[String], target: Option<&str>) -> RewriteCheck {
-        let Ok(s) = &self.snapshot else { return RewriteCheck::Unavailable };
+        let Ok(s) = &self.repo.snapshot else { return RewriteCheck::Unavailable };
         let (Some(head), Some(_)) = (s.status.current_tip.as_deref(), &s.status.current_branch) else { return RewriteCheck::Unavailable };
-        if self.busy.is_some() || s.in_progress.is_some() || self.listed_comparison().is_some() {
+        if self.repo.busy.is_some() || s.in_progress.is_some() || self.listed_comparison().is_some() {
             return RewriteCheck::Unavailable;
         }
         let known: std::collections::HashMap<&str, &Commit> =
-            self.simple.commits.iter().chain(&s.commits).map(|c| (c.sha.as_str(), c)).collect();
+            self.repo.simple.commits.iter().chain(&s.commits).map(|c| (c.sha.as_str(), c)).collect();
         check_rewrite(moving, target, head, |sha| known.get(sha).copied())
     }
 
     /// Whether the branch's upstream may have commits a rewrite down to
     /// `oldest` replaces.
     fn replaces_pushed(&self, oldest: &str) -> bool {
-        let Ok(s) = &self.snapshot else { return false };
+        let Ok(s) = &self.repo.snapshot else { return false };
         let has_upstream = s.branches.iter().any(|b| b.is_current && b.upstream.is_some() && !b.is_gone);
         has_upstream && !s.local_commits.contains(oldest)
     }
@@ -352,7 +355,7 @@ impl MainWindow {
     fn refuse_merge(&mut self, is_squash: bool, sha: &str, summary: &str) {
         let action = if is_squash { "Can't squash. Squashing" } else { "Can't reorder. Reordering" };
         let short = sha.get(..7).unwrap_or(sha);
-        self.sheet = Some(Sheet::Report {
+        self.repo.sheet = Some(Sheet::Report {
             title: "Error".into(),
             message: format!("{action} replays every commit back to the oldest one involved, including the merge commit {short} \u{201c}{summary}\u{201d}."),
         });
@@ -379,8 +382,8 @@ impl MainWindow {
             RewriteCheck::Unavailable => return,
         };
         let Some(onto) = onto.or_else(|| commits.last().cloned()) else { return };
-        let Ok(s) = &self.snapshot else { return };
-        let find = |sha: &String| self.simple.commits.iter().chain(&s.commits).find(|c| c.sha == *sha);
+        let Ok(s) = &self.repo.snapshot else { return };
+        let find = |sha: &String| self.repo.simple.commits.iter().chain(&s.commits).find(|c| c.sha == *sha);
         let Some(target) = find(&onto) else { return };
         let squashed: Vec<&Commit> = commits.iter().filter(|sha| **sha != onto).filter_map(find).collect();
         if squashed.is_empty() {
@@ -414,7 +417,7 @@ impl MainWindow {
             .detach();
         }
         window.focus(&summary.focus_handle(cx), cx);
-        self.sheet = Some(Sheet::Squash(Box::new(SquashSheet { shas, onto, summary, description, co_authors })));
+        self.repo.sheet = Some(Sheet::Squash(Box::new(SquashSheet { shas, onto, summary, description, co_authors })));
         cx.notify();
     }
 
@@ -455,7 +458,7 @@ impl MainWindow {
                             .cursor_pointer()
                             .tooltip(crate::tooltip::tooltip(&t, format!("Remove {name}")))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(Sheet::Squash(sheet)) = &mut this.sheet {
+                                if let Some(Sheet::Squash(sheet)) = &mut this.repo.sheet {
                                     sheet.co_authors.remove(ix);
                                 }
                                 cx.notify();
@@ -478,9 +481,9 @@ impl MainWindow {
     pub(crate) fn begin_reorder(&mut self, shas: Vec<String>, cx: &mut Context<Self>) {
         match self.check_rewrite(&shas, None) {
             RewriteCheck::Allowed { commits, .. } => {
-                let Ok(s) = &self.snapshot else { return };
+                let Ok(s) = &self.repo.snapshot else { return };
                 let Some(row) = self.listed_commits(s).iter().position(|c| commits.first() == Some(&c.sha)) else { return };
-                self.reorder = Some(KeyboardReorder { shas: commits, row });
+                self.repo.reorder = Some(KeyboardReorder { shas: commits, row });
                 self.pending_focus = Some(self.lists.commits.clone());
             }
             RewriteCheck::Merge { sha, summary } => self.refuse_merge(false, &sha, &summary),
@@ -490,14 +493,14 @@ impl MainWindow {
     }
 
     fn confirm_reorder(&mut self, cx: &mut Context<Self>) {
-        if let Some(KeyboardReorder { shas, row }) = self.reorder.take() {
+        if let Some(KeyboardReorder { shas, row }) = self.repo.reorder.take() {
             self.move_commits(shas, row, cx);
         }
     }
 
     /// Moves commits above the row at `row` of the list.
     pub(crate) fn move_commits(&mut self, shas: Vec<String>, row: usize, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let commits = self.listed_commits(s);
         // They go below the nearest commit above that isn't one of them.
         let below = commits[..row.min(commits.len())].iter().rev().find(|c| !shas.contains(&c.sha)).map(|c| c.sha.clone());
@@ -519,7 +522,7 @@ impl MainWindow {
 
     /// The hint over the list while commits move with the keyboard.
     pub(crate) fn reorder_hint(&self) -> Option<Div> {
-        self.reorder.as_ref()?;
+        self.repo.reorder.as_ref()?;
         let t = &self.theme;
         let d = &t.definition;
         let hint = sans(div(), t, 12., 400)
@@ -538,7 +541,7 @@ impl MainWindow {
 
     /// The line above a row, or under the last one, where commits would go.
     pub(crate) fn insertion_line(&self, ix: usize, commits: usize) -> Option<Div> {
-        let row = self.reorder.as_ref()?.row;
+        let row = self.repo.reorder.as_ref()?.row;
         let line = div().absolute().left_0().right_0().h(px(2.)).rounded_full().bg(self.theme.col(self.theme.definition.palette.accent));
         if row == ix {
             Some(line.top(px(-1.)))
@@ -552,7 +555,7 @@ impl MainWindow {
     /// Runs a rewrite, asking first about uncommitted changes and about
     /// commits that were pushed.
     pub(crate) fn request_rewrite(&mut self, rewrite: Rewrite, stashes: bool, cx: &mut Context<Self>) {
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let name = rewrite.name();
         let verb = name.to_lowercase();
         let is_rebase = matches!(rewrite, Rewrite::Rebase { .. });
@@ -585,12 +588,12 @@ impl MainWindow {
 
     /// The first line git answers, or None when it fails.
     fn git_says(&self, args: &[&str]) -> Option<String> {
-        let output = self.runtime.as_ref()?.git(args, &self.path, "readForRewrite", &espalier_git::ExecOptions::default()).ok()?;
+        let output = self.runtime.as_ref()?.git(args, &self.repo.path, "readForRewrite", &espalier_git::ExecOptions::default()).ok()?;
         Some(output.stdout_text().trim().to_string())
     }
 
     pub(crate) fn rewrite_now(&mut self, rewrite: Rewrite, stashes: bool, cx: &mut Context<Self>) {
-        let Some(branch) = self.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
+        let Some(branch) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_branch.clone()) else { return };
         let (label, done, up_to_date) = match &rewrite {
             Rewrite::Squash { shas, .. } => ("Squashing", format!("Squashed {} commits.", count(shas.len() + 1)), String::new()),
             Rewrite::Reorder { shas, .. } => ("Reordering", format!("Reordered {} commit{}.", count(shas.len()), if shas.len() == 1 { "" } else { "s" }), String::new()),
@@ -631,7 +634,7 @@ impl MainWindow {
     /// header, or why there's no diff.
     pub(crate) fn range_header(&self, cx: &mut Context<Self>) -> Option<Div> {
         self.chosen_range()?;
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let commits = self.listed_commits(s);
         let selected: Vec<&Commit> = self.commit_rows().chosen.iter().filter_map(|ix| commits.get(*ix)).collect();
         let reached = reachable_in_range(&selected);
@@ -650,10 +653,10 @@ impl MainWindow {
             .text_color(t.col(d.link))
             .child(format!("{} unreachable {}", count(left_out.len()), noun(left_out.len())))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.reachability = if this.reachability.is_some() { None } else { Some(false) };
+                this.repo.reachability = if this.repo.reachability.is_some() { None } else { Some(false) };
                 cx.notify();
             }));
-        let popover = self.reachability.map(|shows_reachable| {
+        let popover = self.repo.reachability.map(|shows_reachable| {
             let listed = if shows_reachable { &shown } else { &left_out };
             deferred(self.reachability_card(shows_reachable, listed, cx)).with_priority(1)
         });
@@ -690,7 +693,7 @@ impl MainWindow {
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
                     .when(is_chosen, |tab| tab.bg(t.col(d.background)).shadow(card_shadow(&t)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.reachability = Some(value);
+                        this.repo.reachability = Some(value);
                         cx.notify();
                     }))
                     .child(label),
@@ -726,7 +729,7 @@ impl MainWindow {
             .shadow(card_shadow(&t))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.reachability = None;
+                this.repo.reachability = None;
                 cx.notify();
             }))
             .child(sans(div(), &t, 13., 600).child("Commit Reachability"))
@@ -769,18 +772,18 @@ impl MainWindow {
 
     /// Gives the keys to the place's list when nothing else has them.
     pub(crate) fn focus_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let list = match self.place {
+        let list = match self.repo.place {
             Place::Changes if self.shows_all_work() => return,
             Place::Changes => &self.lists.changes,
             Place::Stash(_) | Place::PullRequest(_) => return,
             _ => &self.lists.commits,
         };
         // The keys may still be in a list of the place shown before.
-        let is_elsewhere = match self.place {
+        let is_elsewhere = match self.repo.place {
             Place::Changes => self.lists.commits.is_focused(window) || self.lists.files.is_focused(window),
             _ => self.lists.changes.is_focused(window),
         };
-        if self.sheet.is_none() && !self.shows_prompt() && self.shows_repository() && (is_elsewhere || window.focused(cx).is_none()) {
+        if self.repo.sheet.is_none() && !self.shows_prompt() && self.shows_repository() && (is_elsewhere || window.focused(cx).is_none()) {
             let list = list.clone();
             window.focus(&list, cx);
         }

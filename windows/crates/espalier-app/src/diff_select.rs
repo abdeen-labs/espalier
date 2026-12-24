@@ -450,7 +450,7 @@ impl MainWindow {
     }
 
     fn toggle_cursor_block(&mut self, place: DiffPlace, cx: &mut Context<Self>) {
-        if self.whitespace_hint.is_some() {
+        if self.repo.whitespace_hint.is_some() {
             return self.show_whitespace(cx);
         }
         if self.hint_at_cursor(place, cx) {
@@ -513,7 +513,7 @@ impl MainWindow {
         let is_staged = self.table_of(place).is_some_and(|(_, _, g)| g.is_staged);
         let discard = |this: &Self, lines: Vec<usize>| {
             let lines = this.diff_pane(place).origins_of(&lines);
-            let path = this.changes.selected.clone().filter(|_| this.can_choose_lines() && !lines.is_empty())?;
+            let path = this.repo.changes.selected.clone().filter(|_| this.can_choose_lines() && !lines.is_empty())?;
             let title = if lines.len() == 1 { "Discard Line…".to_string() } else { format!("Discard {} Lines…", lines.len()) };
             Some(vec![MenuEntry::item(title, MenuAction::DiscardLines { path, lines })])
         };

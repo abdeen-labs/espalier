@@ -15,15 +15,15 @@ use crate::views::{MainWindow, Place};
 
 impl MainWindow {
     pub(crate) fn select_working_copy(&mut self, cx: &mut Context<Self>) {
-        self.reorder = None;
-        self.is_working_copy_selected = true;
-        self.selected_commit = None;
-        self.chosen_commits.clear();
-        self.commit_anchor = None;
-        self.reachability = None;
-        self.changeset = None;
-        self.selected_file = None;
-        self.diff.clear();
+        self.repo.reorder = None;
+        self.repo.is_working_copy_selected = true;
+        self.repo.selected_commit = None;
+        self.repo.chosen_commits.clear();
+        self.repo.commit_anchor = None;
+        self.repo.reachability = None;
+        self.repo.changeset = None;
+        self.repo.selected_file = None;
+        self.repo.diff.clear();
         self.history_scroll.scroll_to_item(0, gpui::ScrollStrategy::Nearest);
         cx.notify();
     }
@@ -31,7 +31,7 @@ impl MainWindow {
     /// Goes to Changes, with the keys in the commit's summary.
     pub(crate) fn review_changes(&mut self, cx: &mut Context<Self>) {
         self.show_place(Place::Changes, cx);
-        self.pending_focus = Some(gpui::Focusable::focus_handle(self.changes.summary.read(cx), cx));
+        self.pending_focus = Some(gpui::Focusable::focus_handle(self.repo.changes.summary.read(cx), cx));
     }
 
     pub(crate) fn working_copy_menu(&self) -> Vec<MenuEntry> {
@@ -50,8 +50,8 @@ impl MainWindow {
         if self.first_commit_row() == 0 {
             return false;
         }
-        if !self.is_working_copy_selected {
-            let is_first = self.selected_commit == Some(0) && self.chosen_commits.is_empty();
+        if !self.repo.is_working_copy_selected {
+            let is_first = self.repo.selected_commit == Some(0) && self.repo.chosen_commits.is_empty();
             let goes = key == "home" || (is_first && matches!(key, "up" | "pageup"));
             if goes {
                 self.select_working_copy(cx);
@@ -151,7 +151,7 @@ impl MainWindow {
     fn working_copy_file(&self, path: &str, kind: espalier_git::AppFileStatusKind, cx: &mut Context<Self>) -> Stateful<Div> {
         let t = self.theme;
         let d = &t.definition;
-        let is_selected = self.changes.selected.as_deref() == Some(path);
+        let is_selected = self.repo.changes.selected.as_deref() == Some(path);
         let chosen = path.to_string();
         let row = div()
             .h(px(if d.is_frost() { 30. } else { crate::detail::FILE_ROW_HEIGHT }))
@@ -176,10 +176,10 @@ impl MainWindow {
     fn working_copy_diff(&self, cx: &mut Context<Self>) -> Div {
         let column = div().flex_1().min_w_0().h_full().flex().flex_col();
         let files = self.changed_files();
-        let Some(file) = self.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else { return column };
-        let (added, deleted) = self.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied().unwrap_or((0, 0));
+        let Some(file) = self.repo.changes.selected.as_ref().and_then(|p| files.iter().find(|f| &f.path == p)) else { return column };
+        let (added, deleted) = self.repo.snapshot.as_ref().ok().and_then(|s| s.line_counts.get(&file.path)).copied().unwrap_or((0, 0));
         let counts = self.count_pills(added, deleted).into_any_element();
-        let full = self.path.join(&file.path);
+        let full = self.repo.path.join(&file.path);
         let open = full.exists().then_some(full);
         let header = self.diff_header(DiffPlace::Changes, (&file.path, file.old_path.as_deref(), file.status.kind()), counts, open, cx);
         column.child(header).child(self.diff_body(DiffPlace::Changes, None, cx))

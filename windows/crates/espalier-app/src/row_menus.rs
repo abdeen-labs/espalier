@@ -50,12 +50,12 @@ impl MainWindow {
     pub(crate) fn file_menu_in(&self, place: DiffPlace, path: &str) -> Vec<MenuEntry> {
         let commit = match place {
             DiffPlace::History => match self.commit_rows() {
-                rows if rows.chosen.len() == 1 => self.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(rows.lead)).and_then(|c| self.commit_url(&c.sha)),
+                rows if rows.chosen.len() == 1 => self.repo.snapshot.as_ref().ok().and_then(|s| self.listed_commits(s).get(rows.lead)).and_then(|c| self.commit_url(&c.sha)),
                 _ => None,
             },
             DiffPlace::PullRequest => self.shown_pull_head().and_then(|sha| self.github.link.as_ref().map(|l| format!("{}/commit/{sha}", l.target_web))),
             // The newest commit GitHub has.
-            DiffPlace::Preview => self.snapshot.as_ref().ok().and_then(|s| s.commits.iter().find_map(|c| self.commit_url(&c.sha))),
+            DiffPlace::Preview => self.repo.snapshot.as_ref().ok().and_then(|s| s.commits.iter().find_map(|c| self.commit_url(&c.sha))),
             _ => None,
         };
         self.committed_file_menu(path, commit)
@@ -71,21 +71,21 @@ impl MainWindow {
 
     /// The selected row, how many there are, and where they scroll.
     fn selected_row(&self, list: List) -> Option<(usize, usize, UniformListScrollHandle)> {
-        let commits = self.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len()) + self.first_commit_row();
+        let commits = self.repo.snapshot.as_ref().map_or(0, |s| self.listed_commits(s).len()) + self.first_commit_row();
         Some(match list {
             List::Changes => {
-                let selected = self.changes.selected.as_ref()?;
+                let selected = self.repo.changes.selected.as_ref()?;
                 let files = self.visible_files();
                 (files.iter().position(|f| f.path == *selected)?, files.len(), self.changes_scroll.clone())
             }
-            List::Commits if self.is_working_copy_selected => (0, commits, self.history_scroll.clone()),
-            List::Commits => (self.selected_commit? + self.first_commit_row(), commits, self.history_scroll.clone()),
-            List::CommitFiles => (self.selected_file?, self.changeset.as_ref()?.as_ref().ok()?.files.len(), self.files_scroll.clone()),
+            List::Commits if self.repo.is_working_copy_selected => (0, commits, self.history_scroll.clone()),
+            List::Commits => (self.repo.selected_commit? + self.first_commit_row(), commits, self.history_scroll.clone()),
+            List::CommitFiles => (self.repo.selected_file?, self.repo.changeset.as_ref()?.as_ref().ok()?.files.len(), self.files_scroll.clone()),
         })
     }
 
     pub(crate) fn open_keyboard_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.sheet.is_some() || self.shows_prompt() || self.menu.is_some() || !self.shows_repository() {
+        if self.repo.sheet.is_some() || self.shows_prompt() || self.menu.is_some() || !self.shows_repository() {
             return;
         }
         if self.diff_focus.is_focused(window) {
@@ -128,23 +128,23 @@ impl MainWindow {
     fn open_row_menu(&mut self, list: List, position: Point<Pixels>, cx: &mut Context<Self>) {
         match list {
             List::Changes => {
-                if let Some(path) = self.changes.selected.clone() {
+                if let Some(path) = self.repo.changes.selected.clone() {
                     self.open_change_menu(&path, position, cx);
                 }
             }
-            List::Commits if self.is_working_copy_selected => {
+            List::Commits if self.repo.is_working_copy_selected => {
                 let entries = self.working_copy_menu();
                 self.open_menu(position, entries, cx);
             }
             List::Commits => {
-                if let Some(ix) = self.selected_commit {
+                if let Some(ix) = self.repo.selected_commit {
                     let entries = self.right_click_commit(ix);
                     self.open_menu(position, entries, cx);
                 }
             }
             List::CommitFiles => {
-                let file = self.selected_file.zip(self.changeset.as_ref().and_then(|c| c.as_ref().ok())).and_then(|(ix, c)| c.files.get(ix)).map(|f| f.path.clone());
-                if let Some(path) = file.filter(|_| !matches!(self.place, Place::Changes)) {
+                let file = self.repo.selected_file.zip(self.repo.changeset.as_ref().and_then(|c| c.as_ref().ok())).and_then(|(ix, c)| c.files.get(ix)).map(|f| f.path.clone());
+                if let Some(path) = file.filter(|_| !matches!(self.repo.place, Place::Changes)) {
                     let entries = self.file_menu_in(DiffPlace::History, &path);
                     self.open_menu(position, entries, cx);
                 }

@@ -35,12 +35,36 @@ pub struct Upkeep {
 /// Where the background refresh stands.
 #[derive(Default)]
 pub struct RefreshState {
-    /// Counts the reads of the repository; a background one that a newer
-    /// one overtook is dropped.
-    pub generation: u64,
+    /// Counts the reads of the repository started, and the newest shown: a
+    /// read that a newer one overtook is dropped.
+    started: u64,
+    shown: u64,
     is_running: bool,
     /// Something changed since the running refresh started.
     is_stale: bool,
+}
+
+impl RefreshState {
+    pub fn start(&mut self) -> u64 {
+        self.started += 1;
+        self.started
+    }
+
+    /// Whether read `ticket` is newer than what shows, which it then is.
+    pub fn takes(&mut self, ticket: u64) -> bool {
+        let is_newer = ticket > self.shown;
+        self.shown = self.shown.max(ticket);
+        is_newer
+    }
+
+    pub fn has_loaded(&self) -> bool {
+        self.shown > 0
+    }
+
+    /// Which read shows.
+    pub fn version(&self) -> u64 {
+        self.shown
+    }
 }
 
 impl MainWindow {
@@ -48,35 +72,36 @@ impl MainWindow {
     /// reads it itself when it ends.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(runtime) = self.runtime.clone() else { return };
-        if self.path.as_os_str().is_empty() || self.busy.is_some() {
+        if self.repo.path.as_os_str().is_empty() || self.repo.busy.is_some() {
             return;
         }
-        if self.refresh.is_running {
-            self.refresh.is_stale = true;
+        if self.repo.refresh.is_running {
+            self.repo.refresh.is_stale = true;
             return;
         }
-        self.refresh.is_running = true;
-        self.refresh.is_stale = false;
-        let generation = self.refresh.generation;
-        let (path, theme, request) = (self.path.clone(), self.theme.definition, self.history_request());
+        self.repo.refresh.is_running = true;
+        self.repo.refresh.is_stale = false;
+        let ticket = self.repo.refresh.start();
+        let (path, theme, request) = (self.repo.path.clone(), self.theme.definition, self.history_request());
+        let read = path.clone();
         let task = cx.background_executor().spawn(async move { RepoSnapshot::load(&runtime, &path, &theme, &request).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let fresh = task.await;
-            this.update(cx, |this, cx| {
-                this.refresh.is_running = false;
-                if this.busy.is_some() {
+            this.update(cx, |this, cx| this.in_repository(&read, cx, |this, cx| {
+                this.repo.refresh.is_running = false;
+                if this.repo.busy.is_some() {
                     return;
                 }
-                if this.refresh.generation == generation {
+                if this.repo.refresh.takes(ticket) {
                     this.apply_snapshot(fresh.map(Rc::new));
                     this.continue_search(cx);
                     this.settle_stash_restore(cx);
                     cx.notify();
                 }
-                if this.refresh.is_stale {
+                if this.repo.refresh.is_stale {
                     this.refresh(cx);
                 }
-            })
+            }))
             .ok();
         })
         .detach();
@@ -85,10 +110,10 @@ impl MainWindow {
     /// Watches the repository that opened, and fetches its remotes from
     /// time to time.
     pub(crate) fn start_upkeep(&mut self, cx: &mut Context<Self>) {
-        let is_first = self.upkeep.take().is_none();
-        let (Some(runtime), Ok(snapshot)) = (self.runtime.clone(), &self.snapshot) else { return };
+        let is_first = self.repo.upkeep.take().is_none();
+        let (Some(runtime), Ok(snapshot)) = (self.runtime.clone(), &self.repo.snapshot) else { return };
         let git_dir = snapshot.git_dir.clone();
-        let paths = WatchedPaths { work_tree: self.path.clone(), common_dir: common_dir(&git_dir), git_dir: git_dir.clone() };
+        let paths = WatchedPaths { work_tree: self.repo.path.clone(), common_dir: common_dir(&git_dir), git_dir: git_dir.clone() };
 
         let (sender, receiver) = async_channel::unbounded();
         let watcher = notify::recommended_watcher(move |event| {
@@ -138,7 +163,7 @@ impl MainWindow {
         // The first repository after launch waits a little, so the launch
         // itself stays light and copies of the app don't fetch in step.
         let skew = skew();
-        let fetched = self.path.clone();
+        let fetched = self.repo.path.clone();
         let fetching = cx.spawn(async move |this, cx| {
             let mut delay = if is_first { skew } else { Duration::ZERO };
             loop {
@@ -151,11 +176,13 @@ impl MainWindow {
                 let Ok(job) = this.update(cx, |this, _| this.background_fetch()) else { return };
                 let Some(job) = job else { continue };
                 // A remote that can't be reached is tried again next time.
-                let result = cx.background_executor().spawn(async move { job() }).await;
-                let fetched = fetched.clone();
+                let Ok(running) = this.update(cx, |this, cx| this.locked(fetched.clone(), cx, job)) else { return };
+                let result = running.await;
                 let told = this.update(cx, |this, cx| {
-                    this.background_fetch_ended(fetched, result);
-                    this.refresh(cx);
+                    this.in_repository(&fetched, cx, |this, cx| {
+                        this.background_fetch_ended(fetched.clone(), result);
+                        this.refresh(cx);
+                    });
                     cx.notify();
                 });
                 if told.is_err() {
@@ -163,17 +190,17 @@ impl MainWindow {
                 }
             }
         });
-        self.upkeep = Some(Upkeep { _watcher: watcher, _tasks: vec![watching, fetching, self.pruning(cx)] });
+        self.repo.upkeep = Some(Upkeep { _watcher: watcher, _tasks: vec![watching, fetching, self.pruning(cx)] });
     }
 
     /// The hourly fetch of every remote, which never asks to sign in.
     fn background_fetch(&self) -> Option<impl FnOnce() -> Result<(), espalier_git::GitError> + Send + use<>> {
-        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.snapshot) else { return None };
-        if self.busy.is_some() || s.remotes.is_empty() {
+        let (Some(runtime), Ok(s)) = (self.runtime.clone(), &self.repo.snapshot) else { return None };
+        if self.repo.busy.is_some() || s.remotes.is_empty() {
             return None;
         }
         let remotes = espalier_git::remotes_to_fetch(s.status.current_upstream_branch.as_deref(), &s.remotes, true);
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         let mut options = ExecOptions::default();
         options.is_background = true;
         Some(move || espalier_git::fetch_and_fast_forward(&runtime, &path, &remotes, &options))

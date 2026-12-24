@@ -261,6 +261,8 @@ pub struct DiffPane {
     unexpanded: Option<Expandable>,
     pub(crate) expandable: Option<Expandable>,
     pub(crate) is_expanded: bool,
+    /// Counts what's asked for, so an older read isn't shown.
+    load: u64,
     shown: Option<Shown>,
     /// Counts the expansions.
     revision: u64,
@@ -292,6 +294,7 @@ impl Default for DiffPane {
             unexpanded: None,
             expandable: None,
             is_expanded: false,
+            load: 0,
             shown: None,
             revision: 0,
             selection: None,
@@ -308,15 +311,31 @@ impl DiffPane {
         self.replace(None, None);
     }
 
-    /// Shows `source`'s diff. The same diff again keeps its colors, and the
-    /// same file's its place.
-    pub fn show(&mut self, source: DiffSource, value: Result<FileDiff, String>) {
-        let is_same_file = self.source.as_ref().is_some_and(|s| match (s, &source) {
+    /// Whether the diff shown is of `source`'s file, maybe an older one.
+    fn is_of_same_file(&self, source: &DiffSource) -> bool {
+        self.source.as_ref().is_some_and(|s| match (s, source) {
             (DiffSource::Working(a), DiffSource::Working(b)) => a.path == b.path,
             (DiffSource::Since { file: a, .. }, DiffSource::Since { file: b, .. }) => a.path == b.path,
             (DiffSource::Resolution { path: a, .. }, DiffSource::Resolution { path: b, .. }) => a == b,
             (a, b) => a == b,
-        });
+        })
+    }
+
+    /// Notes that `source`'s diff is being read, and returns its number. The
+    /// same file's older diff stays until then; another's goes at once, as
+    /// its lines aren't the new file's.
+    fn expect(&mut self, source: DiffSource) -> u64 {
+        if !self.is_of_same_file(&source) {
+            self.replace(Some(source), None);
+        }
+        self.load += 1;
+        self.load
+    }
+
+    /// Shows `source`'s diff. The same diff again keeps its colors, and the
+    /// same file's its place.
+    pub fn show(&mut self, source: DiffSource, value: Result<FileDiff, String>) {
+        let is_same_file = self.is_of_same_file(&source);
         if is_same_file && matches!((&self.value, &value), (Some(Ok(old)), Ok(new)) if **old == *new) {
             self.source = Some(source);
             return;
@@ -336,7 +355,7 @@ impl DiffPane {
 
     fn replace(&mut self, source: Option<DiffSource>, value: Option<Result<Rc<FileDiff>, String>>) {
         let (generation, size, place) = (self.generation + 1, self.size.clone(), self.place.clone());
-        *self = Self { is_read: value.is_none(), value, source, generation, size, place, ..Default::default() };
+        *self = Self { is_read: value.is_none(), value, source, generation, size, place, load: self.load + 1, ..Default::default() };
     }
 
     /// The lines as shown.
@@ -959,25 +978,25 @@ impl Table {
 impl MainWindow {
     pub(crate) fn diff_pane(&self, place: DiffPlace) -> &DiffPane {
         match place {
-            DiffPlace::Changes => &self.changes.diff,
-            DiffPlace::AllWork => &self.all_work.diff,
-            DiffPlace::History => &self.diff,
-            DiffPlace::Stash => &self.stash.diff,
-            DiffPlace::PullRequest => &self.pull.diff,
+            DiffPlace::Changes => &self.repo.changes.diff,
+            DiffPlace::AllWork => &self.repo.all_work.diff,
+            DiffPlace::History => &self.repo.diff,
+            DiffPlace::Stash => &self.repo.stash.diff,
+            DiffPlace::PullRequest => &self.repo.pull.diff,
             DiffPlace::Preview => &self.preview_diff,
-            DiffPlace::Resolution => &self.ai_conflicts.diff,
+            DiffPlace::Resolution => &self.repo.ai_conflicts.diff,
         }
     }
 
     pub(crate) fn diff_pane_mut(&mut self, place: DiffPlace) -> &mut DiffPane {
         match place {
-            DiffPlace::Changes => &mut self.changes.diff,
-            DiffPlace::AllWork => &mut self.all_work.diff,
-            DiffPlace::History => &mut self.diff,
-            DiffPlace::Stash => &mut self.stash.diff,
-            DiffPlace::PullRequest => &mut self.pull.diff,
+            DiffPlace::Changes => &mut self.repo.changes.diff,
+            DiffPlace::AllWork => &mut self.repo.all_work.diff,
+            DiffPlace::History => &mut self.repo.diff,
+            DiffPlace::Stash => &mut self.repo.stash.diff,
+            DiffPlace::PullRequest => &mut self.repo.pull.diff,
             DiffPlace::Preview => &mut self.preview_diff,
-            DiffPlace::Resolution => &mut self.ai_conflicts.diff,
+            DiffPlace::Resolution => &mut self.repo.ai_conflicts.diff,
         }
     }
 
@@ -992,12 +1011,25 @@ impl MainWindow {
         }
     }
 
-    /// Loads `source`'s diff into a place.
+    /// Loads `source`'s diff into a place. Another diff asked for there
+    /// before it's read takes its place.
     pub(crate) fn load_diff(&mut self, place: DiffPlace, source: DiffSource) {
-        let Some(runtime) = &self.runtime else { return };
         let hides = self.hides_whitespace(place).unwrap_or(false);
-        let value = source.load(runtime, &self.path, &ExecOptions::default(), hides).map_err(|e| e.to_string());
-        self.diff_pane_mut(place).show(source, value);
+        let load = self.diff_pane_mut(place).expect(source.clone());
+        let asked = source.clone();
+        self.read(
+            move |runtime, path| asked.load(runtime, path, &ExecOptions::default(), hides).map_err(|e| e.to_string()),
+            move |this, value, _| {
+                let pane = this.diff_pane_mut(place);
+                if pane.load != load {
+                    return;
+                }
+                pane.show(source, value);
+                if place == DiffPlace::Changes {
+                    this.carry_chosen_lines();
+                }
+            },
+        );
     }
 
     pub(crate) fn change_diff_preferences(&mut self, change: impl FnOnce(&mut DiffPreferences), cx: &mut Context<Self>) {
@@ -1046,7 +1078,7 @@ impl MainWindow {
         let checker = self.theme.c(self.theme.definition.field);
         for place in [DiffPlace::Changes, DiffPlace::AllWork, DiffPlace::History, DiffPlace::Stash, DiffPlace::PullRequest, DiffPlace::Preview, DiffPlace::Resolution] {
             let Some(runtime) = self.runtime.clone() else { return };
-            let path = self.path.clone();
+            let path = self.repo.path.clone();
             let svg = cx.svg_renderer();
             let pane = self.diff_pane_mut(place);
             if std::mem::replace(&mut pane.is_read, true) {
@@ -1193,7 +1225,7 @@ impl MainWindow {
         };
         match &diff.content {
             DiffContent::Binary => {
-                let file = self.path.join(source.path());
+                let file = self.repo.path.join(source.path());
                 let open = (matches!(place, DiffPlace::Changes | DiffPlace::AllWork) && file.exists()).then(|| {
                     self.small_button("open-binary", "Open with Default App")
                         .on_click(cx.listener(move |this, _, window, cx| this.run_menu_action(MenuAction::OpenFile(file.clone()), window, cx)))

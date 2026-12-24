@@ -149,7 +149,7 @@ impl MainWindow {
         let sizes = sizes(t);
         let is_enabled = snapshot.is_some();
         let place_button = |title: &'static str, glyph: Icon, place: Place, keys: &str, cx: &mut Context<Self>| {
-            let selected = is_enabled && self.place == place;
+            let selected = is_enabled && self.repo.place == place;
             self.rail_button(title, glyph, format!("{title} ({keys})"), selected, false, is_enabled)
                 .when(is_enabled, |b| b.on_click(cx.listener(move |this, _, _, cx| this.show_place(place.clone(), cx))))
         };
@@ -166,7 +166,7 @@ impl MainWindow {
             .into_iter()
             .map(|section| {
                 let is_open = self.rail_popover == Some(section);
-                let selected = is_enabled && section.contains(&self.place);
+                let selected = is_enabled && section.contains(&self.repo.place);
                 self.rail_button(section.title(), section.glyph(), section.title().into(), selected, is_open, is_enabled).when(is_enabled, |b| {
                     b.on_click(cx.listener(move |this, _, _, cx| {
                         this.rail_popover = Some(section);
@@ -326,7 +326,7 @@ impl MainWindow {
             (count > 0).then(|| mono(div(), t, if is_segmented { 10. } else { 11. }, 500).text_color(t.col(d.text3)).child(count_label(count)))
         };
         let tab = |title: &'static str, glyph: Icon, place: Place, keys: &str, cx: &mut Context<Self>| {
-            let selected = self.place == place;
+            let selected = self.repo.place == place;
             let (text, glyph_color) = match (is_segmented, selected) {
                 (true, true) => (d.text, d.text),
                 (false, true) => (d.sidebar_selection_text, d.sidebar_selection_icon),

@@ -46,44 +46,52 @@ fn file_count(count: usize) -> String {
 impl MainWindow {
     /// Keeps the counts and the place in step with the stash list.
     pub(crate) fn reconcile_stash(&mut self) {
-        let (Ok(snapshot), Some(runtime)) = (&self.snapshot, &self.runtime) else { return };
-        for entry in &snapshot.stashes {
-            if !self.stash.counts.contains_key(&entry.sha) {
-                if let Ok(set) = get_changed_files(runtime, &self.path, &entry.sha) {
-                    self.stash.counts.insert(entry.sha.clone(), set.files.len());
-                }
-            }
+        let Ok(snapshot) = self.repo.snapshot.clone() else { return };
+        let uncounted: Vec<String> = snapshot.stashes.iter().map(|s| &s.sha).filter(|sha| !self.repo.stash.counts.contains_key(*sha)).cloned().collect();
+        if !uncounted.is_empty() {
+            self.read(
+                move |runtime, path| uncounted.into_iter().filter_map(|sha| Some((get_changed_files(runtime, path, &sha).ok()?.files.len(), sha))).collect::<Vec<_>>(),
+                |this, counts, _| this.repo.stash.counts.extend(counts.into_iter().map(|(count, sha)| (sha, count))),
+            );
         }
-        let gone = match &self.place {
+        let gone = match &self.repo.place {
             Place::Tag(name) => !snapshot.tags.iter().any(|(n, _)| n == name),
             _ => false,
         };
         if gone {
-            self.place = Place::History;
+            self.repo.place = Place::History;
         }
     }
 
     pub(crate) fn load_stash(&mut self, sha: &str) {
-        let Some(runtime) = &self.runtime else { return };
-        if self.stash.sha.as_deref() == Some(sha) {
+        if self.repo.stash.sha.as_deref() == Some(sha) {
             return;
         }
-        let files = get_changed_files(runtime, &self.path, sha).map(Rc::new).map_err(|e| e.to_string());
-        let has_files = files.as_ref().is_ok_and(|f| !f.files.is_empty());
-        self.stash.sha = Some(sha.to_string());
-        self.stash.files = Some(files);
-        self.stash.selected = None;
-        self.stash.diff.clear();
-        if has_files {
-            self.select_stash_file(0);
-        }
+        self.repo.stash.sha = Some(sha.to_string());
+        self.repo.stash.files = None;
+        self.repo.stash.selected = None;
+        self.repo.stash.diff.clear();
+        let (sha, asked) = (sha.to_string(), sha.to_string());
+        self.read(
+            move |runtime, path| get_changed_files(runtime, path, &asked).map_err(|e| e.to_string()),
+            move |this, files, _| {
+                if this.repo.stash.sha != Some(sha) || this.repo.stash.files.is_some() {
+                    return;
+                }
+                let has_files = files.as_ref().is_ok_and(|f| !f.files.is_empty());
+                this.repo.stash.files = Some(files.map(Rc::new));
+                if has_files {
+                    this.select_stash_file(0);
+                }
+            },
+        );
     }
 
     pub(crate) fn select_stash_file(&mut self, ix: usize) {
-        let (Some(sha), Some(Ok(files))) = (&self.stash.sha, &self.stash.files) else { return };
+        let (Some(sha), Some(Ok(files))) = (&self.repo.stash.sha, &self.repo.stash.files) else { return };
         let Some(file) = files.files.get(ix) else { return };
         let source = DiffSource::Commit { sha: sha.clone(), file: file.clone() };
-        self.stash.selected = Some(ix);
+        self.repo.stash.selected = Some(ix);
         self.load_diff(DiffPlace::Stash, source);
     }
 
@@ -91,8 +99,8 @@ impl MainWindow {
 
     /// Why a stash can't be restored or applied now.
     pub(crate) fn stash_refusal(&self) -> Option<&'static str> {
-        let snapshot = self.snapshot.as_ref().ok()?;
-        if self.busy.is_some() || self.changes.committing {
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
+        if self.repo.busy.is_some() || self.repo.changes.committing {
             Some("Wait for the current operation to finish.")
         } else if snapshot.in_progress.is_some() {
             Some("Resolve the conflicts first.")
@@ -106,10 +114,10 @@ impl MainWindow {
     /// Stashes every change for the current branch. The entry shows in the
     /// sidebar; nothing else confirms it.
     pub(crate) fn stash_all(&mut self, cx: &mut Context<Self>) {
-        let Ok(snapshot) = &self.snapshot else { return };
+        let Ok(snapshot) = &self.repo.snapshot else { return };
         let Some(branch) = snapshot.status.current_branch.clone().filter(|_| !snapshot.status.files.is_empty()) else { return };
         if let Some(reason) = self.stash_refusal() {
-            self.notice = Some(Notice::error(reason.into()));
+            self.repo.notice = Some(Notice::error(reason.into()));
             cx.notify();
             return;
         }
@@ -136,7 +144,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = self.stash_refusal() {
-            self.notice = Some(Notice::error(reason.into()));
+            self.repo.notice = Some(Notice::error(reason.into()));
             cx.notify();
             return;
         }
@@ -150,8 +158,8 @@ impl MainWindow {
                 if let Some(restore) = restore {
                     this.note_conflicted_restore(restore);
                 }
-                if this.place == place {
-                    this.place = Place::Changes;
+                if this.repo.place == place {
+                    this.repo.place = Place::Changes;
                 }
             }
             Err(error) => this.fail(&error, None),
@@ -159,20 +167,20 @@ impl MainWindow {
     }
 
     pub(crate) fn note_conflicted_restore(&mut self, restore: ConflictedRestore) {
-        self.conflicted_restore = Some((self.path.clone(), restore));
+        self.conflicted_restore = Some((self.repo.path.clone(), restore));
     }
 
     /// The restore whose conflicts are being resolved here.
     pub(crate) fn conflicted_restore(&self) -> Option<&ConflictedRestore> {
-        self.conflicted_restore.as_ref().filter(|(path, _)| crate::store::same_path(path, &self.path)).map(|(_, restore)| restore)
+        self.conflicted_restore.as_ref().filter(|(path, _)| crate::store::same_path(path, &self.repo.path)).map(|(_, restore)| restore)
     }
 
     /// Once the restore's files are resolved, drops its entry if the
     /// stash's changes were kept.
     pub(crate) fn settle_stash_restore(&mut self, cx: &mut Context<Self>) {
-        let (Some(restore), Ok(s)) = (self.conflicted_restore().cloned(), &self.snapshot) else { return };
+        let (Some(restore), Ok(s)) = (self.conflicted_restore().cloned(), &self.repo.snapshot) else { return };
         let is_conflicted = |path: &String| s.status.files.iter().any(|f| f.path == *path && espalier_git::is_conflicted(f));
-        if self.busy.is_some() || restore.paths.iter().any(is_conflicted) {
+        if self.repo.busy.is_some() || restore.paths.iter().any(is_conflicted) {
             return;
         }
         if !restore.drops {
@@ -180,7 +188,7 @@ impl MainWindow {
             return;
         }
         // What was being said stays said.
-        let notice = self.notice.take();
+        let notice = self.repo.notice.take();
         self.run(SETTLING.into(), cx, move |rt, path, opts| espalier_git::settle_restore(rt, path, &restore, opts), |this, result| match result {
             Ok(espalier_git::Settled::StillConflicted) => {}
             Ok(_) => this.conflicted_restore = None,
@@ -189,11 +197,11 @@ impl MainWindow {
                 this.conflicted_restore = None;
             }
         });
-        self.notice = notice;
+        self.repo.notice = notice;
     }
 
     pub(crate) fn request_discard_stash(&mut self, sha: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.repo.busy.is_some() {
             return;
         }
         self.ask(crate::branches::Question {
@@ -209,8 +217,8 @@ impl MainWindow {
         self.run("Discarding stashed changes".into(), cx, move |rt, path, opts| drop_stash(rt, path, &sha, opts), move |this, result| match result {
             Ok(()) => {
                 this.conflicted_restore.take_if(|(_, restore)| place == Place::Stash(restore.entry.sha.clone()));
-                if this.place == place {
-                    this.place = Place::Changes;
+                if this.repo.place == place {
+                    this.repo.place = Place::Changes;
                 }
             }
             Err(error) => this.fail(&error, None),
@@ -230,7 +238,7 @@ impl MainWindow {
             ]);
         };
 
-        let files = self.stash.files.as_ref().filter(|_| self.stash.sha.as_deref() == Some(sha));
+        let files = self.repo.stash.files.as_ref().filter(|_| self.repo.stash.sha.as_deref() == Some(sha));
         let mut origin = sans(div(), &t, 12.0, 400).flex().items_center().gap(px(6.)).min_w_0().text_color(t.col(d.text2));
         origin = match entry.origin_branch() {
             Some(branch) => origin.child("On").child(
@@ -262,7 +270,7 @@ impl MainWindow {
         let shown = self.shown_stash_files();
         let list: AnyElement = match files {
             Some(Ok(set)) if shown.is_empty() && !set.files.is_empty() => {
-                self.no_matching_files(format!("No stashed files match \u{201c}{}\u{201d}.", self.search.text), cx).into_any_element()
+                self.no_matching_files(format!("No stashed files match \u{201c}{}\u{201d}.", self.repo.search.text), cx).into_any_element()
             }
             Some(Ok(set)) => {
                 let (set, shown) = (set.clone(), shown);
@@ -308,7 +316,7 @@ impl MainWindow {
                     .child(button("restore-stash", "Restore", true, can_apply, Self::restore_stash, cx))
                     .child(button("apply-stash", "Apply", false, can_apply, Self::apply_stash_now, cx))
                     .child(div().flex_1())
-                    .child(button("discard-stash", "Discard…", false, self.busy.is_none(), Self::request_discard_stash, cx)),
+                    .child(button("discard-stash", "Discard…", false, self.repo.busy.is_none(), Self::request_discard_stash, cx)),
             );
 
         let column = div()
@@ -324,7 +332,7 @@ impl MainWindow {
         let t = self.theme;
         let d = &t.definition;
         let (name, dir) = split_path(&file.path);
-        let selected = self.stash.selected == Some(ix);
+        let selected = self.repo.stash.selected == Some(ix);
         let row = div()
             .id(("stash-file", ix))
             .h(px(crate::changes::row_height(&t)))
@@ -349,7 +357,7 @@ impl MainWindow {
 
     fn stash_diff_card(&self, files: Option<&Rc<Changeset>>, cx: &mut Context<Self>) -> Div {
         let card = self.card().flex_1().min_w_0();
-        let Some(file) = files.zip(self.stash.selected).and_then(|(f, ix)| f.files.get(ix)) else { return card };
+        let Some(file) = files.zip(self.repo.stash.selected).and_then(|(f, ix)| f.files.get(ix)) else { return card };
         let counts = self.count_pills(file.added.unwrap_or(0), file.deleted.unwrap_or(0)).into_any_element();
         let header = self.diff_header(DiffPlace::Stash, (&file.path, file.old_path.as_deref(), file.kind), counts, None, cx);
         card.child(header).child(self.diff_body(DiffPlace::Stash, None, cx))

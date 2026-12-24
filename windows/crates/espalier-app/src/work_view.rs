@@ -256,7 +256,7 @@ impl MainWindow {
             .bg(t.col(d.quiet_control))
             .when(!d.is_frost(), |b| b.shadow(card_shadow(t)))
             .hover(|s| s.bg(t.col(d.hover)))
-            .when(self.sheet.is_none(), |b| b.tooltip(tooltip(t, help.to_string())))
+            .when(self.repo.sheet.is_none(), |b| b.tooltip(tooltip(t, help.to_string())))
             .children(glyph.map(|g| icon(g, 14., t.col(d.text2))))
             .child(label.to_string())
     }

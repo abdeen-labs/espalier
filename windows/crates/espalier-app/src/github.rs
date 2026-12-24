@@ -77,8 +77,6 @@ pub struct GitHubState {
     upkeep: Option<Task<()>>,
     /// The branch to make a worktree for once a pull request's is here.
     pub next_worktree: Option<String>,
-    /// The push running is for a new pull request.
-    pub creates_after_push: bool,
     /// The base the next form starts with, chosen in the preview.
     pub next_base: Option<String>,
 }
@@ -120,7 +118,6 @@ impl GitHubState {
             detailed: Default::default(),
             upkeep: None,
             next_worktree: None,
-            creates_after_push: false,
             next_base: None,
         }
     }
@@ -162,8 +159,8 @@ impl MainWindow {
     /// Reads the repository's pull requests when it, its remotes or the
     /// accounts change.
     pub(crate) fn follow_github(&mut self, cx: &mut Context<Self>) {
-        let remotes = self.snapshot.as_ref().map(|s| s.remotes.clone()).unwrap_or_default();
-        let shown = Some((self.path.clone(), remotes, self.github.revision));
+        let remotes = self.repo.snapshot.as_ref().map(|s| s.remotes.clone()).unwrap_or_default();
+        let shown = Some((self.repo.path.clone(), remotes, self.github.revision));
         if self.github.shown == shown {
             return;
         }
@@ -184,13 +181,13 @@ impl MainWindow {
     pub(crate) fn refresh_pull_requests(&mut self, cx: &mut Context<Self>) {
         self.github.upkeep = None;
         self.github.is_loading = false;
-        let (Some(runtime), Ok(snapshot)) = (self.runtime.clone(), &self.snapshot) else { return };
+        let (Some(runtime), Ok(snapshot)) = (self.runtime.clone(), &self.repo.snapshot) else { return };
         let Some(default_remote) = snapshot.remotes.first().cloned() else {
             self.github.link = None;
             self.github.pulls = None;
             return;
         };
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         let record = self.store.record(&path);
         let accounts = crate::repository_settings::accounts_for(self.github.accounts.accounts(), record.and_then(|r| r.account.as_deref()));
         let is_for_fork = record.is_some_and(|r| r.contributes_to_fork);
@@ -251,7 +248,7 @@ impl MainWindow {
                     match read {
                         Ok((target, parent, access, pulls)) => {
                             (link.is_writable, link.is_private) = access;
-                            let path = this.path.clone();
+                            let path = this.repo.path.clone();
                             let kind = (link.is_private, parent.is_some());
                             if let Some(record) = this.store.record_mut(&path).filter(|r| (r.is_private, r.is_fork) != kind) {
                                 (record.is_private, record.is_fork) = kind;
@@ -282,7 +279,7 @@ impl MainWindow {
                     let tasks: Vec<_> = group
                         .iter()
                         .map(|&number| {
-                            let shows = this.update(cx, |this, _| this.place == Place::PullRequest(number)).unwrap_or(false);
+                            let shows = this.update(cx, |this, _| this.repo.place == Place::PullRequest(number)).unwrap_or(false);
                             let (transport, account, target) = (transport.clone(), account.clone(), link.target.clone());
                             let task = cx.background_executor().spawn(async move { read_checks(&*transport, &account, &target, number, shows) });
                             (number, shows, task)
@@ -304,18 +301,17 @@ impl MainWindow {
     /// Removes fork remotes the app added that nothing uses, unless the
     /// repository is busy.
     fn prune_fork_remotes(&mut self, cx: &mut Context<Self>) {
-        let (Some(runtime), Some(pulls), None) = (self.runtime.clone(), &self.github.pulls, &self.busy) else { return };
+        let (Some(runtime), Some(pulls), None) = (self.runtime.clone(), &self.github.pulls, &self.repo.busy) else { return };
         let open: Vec<String> = pulls.iter().filter_map(|p| p.head.repo.as_ref()).map(|r| r.clone_url.clone()).collect();
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         let pruned = path.clone();
         let options = espalier_git::ExecOptions { is_background: true, ..Default::default() };
-        let task = cx.background_executor().spawn(async move { espalier_git::prune_fork_remotes(&runtime, &path, &open, &options) });
+        let task = self.locked(pruned.clone(), cx, move || espalier_git::prune_fork_remotes(&runtime, &path, &open, &options));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| match result {
-                Ok(count) if count > 0 && this.path == pruned => {
-                    this.reload();
-                    cx.notify();
+                Ok(count) if count > 0 => {
+                    this.in_repository(&pruned, cx, |this, cx| this.reload(cx));
                 }
                 Ok(_) => {}
                 Err(error) => log::error!("Pruning fork remotes failed: {error}"),
@@ -348,12 +344,12 @@ impl MainWindow {
     pub(crate) fn load_checks(&mut self, number: u64, cx: &mut Context<Self>) {
         let Some((link, account)) = self.github.link.clone().and_then(|l| l.account.clone().map(|a| (l, a))) else { return };
         let transport = self.github.transport.clone();
-        let path = self.path.clone();
+        let path = self.repo.path.clone();
         let task = cx.background_executor().spawn(async move { read_checks(&*transport, &account, &link.target, number, true) });
         cx.spawn(async move |this, cx| {
             let read = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.path == path {
+                if this.repo.path == path {
                     this.take_checks(number, true, read);
                     cx.notify();
                 }
@@ -377,7 +373,7 @@ impl MainWindow {
         self.github.invalidated.retain(|a| a.key() != gone.key());
         self.github.invalidated.push(gone.clone());
         self.github.accounts_changed();
-        if self.sheet.is_none() {
+        if self.repo.sheet.is_none() {
             self.ask(Question { title: "Signed Out".into(), message, button: "Sign In…".into(), action: Confirmed::SignIn(Box::new(gone)) }, cx);
         }
     }
@@ -391,7 +387,7 @@ impl MainWindow {
     /// The current branch's pull request: the one from the branch its
     /// upstream is.
     pub(crate) fn current_pull_request(&self) -> Option<&PullRequest> {
-        let status = &self.snapshot.as_ref().ok()?.status;
+        let status = &self.repo.snapshot.as_ref().ok()?.status;
         let names: Vec<String> = self.github.remotes.iter().map(|(n, _)| n.clone()).collect();
         let (remote, branch) = espalier_git::split_upstream(status.current_upstream_branch.as_deref()?, &names);
         let url = self.github.remotes.iter().find(|(n, _)| *n == remote).map(|(_, url)| url)?;
@@ -408,14 +404,14 @@ impl MainWindow {
 
     pub(crate) fn commit_url(&self, sha: &str) -> Option<String> {
         // GitHub has only the commits that were pushed.
-        let is_local = self.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(sha));
+        let is_local = self.repo.snapshot.as_ref().is_ok_and(|s| s.local_commits.contains(sha));
         self.github.link.as_ref().filter(|_| !is_local).map(|l| format!("{}/commit/{sha}", l.web))
     }
 
     /// A branch's page, by its full ref, when it's on the default remote.
     pub(crate) fn branch_url(&self, reference: &str, page: &str) -> Option<String> {
         let link = self.github.link.as_ref()?;
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let upstream = match reference.strip_prefix("refs/heads/") {
             Some(name) => s.branches.iter().find(|b| b.name == name)?.upstream.clone()?,
             None => reference.to_string(),
@@ -439,19 +435,19 @@ impl MainWindow {
         let number = pull.number;
         let Some(repo) = pull.head.repo.clone() else {
             let message = format!("Couldn't find the branch {}. The pull request's author may have deleted the branch or the fork.", pull.head.name);
-            self.notice = Some(Notice::error(message));
+            self.repo.notice = Some(Notice::error(message));
             cx.notify();
             return;
         };
         let head = PullRequestHead { number, owner: repo.owner.login, clone_url: repo.clone_url, branch: pull.head.name.clone() };
-        let default_remote = self.snapshot.as_ref().ok().and_then(|s| s.remotes.first().cloned());
+        let default_remote = self.repo.snapshot.as_ref().ok().and_then(|s| s.remotes.first().cloned());
         self.run(
             format!("Checking out #{number}"),
             cx,
             move |rt, path, opts| pull_request_branch(rt, path, &head, default_remote.as_deref(), opts),
             move |this, result| match result {
                 Ok(reference) if in_worktree => this.github.next_worktree = Some(reference),
-                Ok(reference) => this.next_checkout = Some(reference),
+                Ok(reference) => this.repo.next_checkout = Some(reference),
                 Err(error) => this.fail(&error, None),
             },
         );
@@ -460,7 +456,7 @@ impl MainWindow {
     /// Starts a new pull request from the current branch, asking first about a branch or commits that aren't there yet.
     pub(crate) fn create_pull_request(&mut self, base: Option<String>, cx: &mut Context<Self>) {
         self.github.next_base = base;
-        let Ok(s) = &self.snapshot else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
         let Some(branch) = s.status.current_branch.clone() else { return };
         match self.sync_action() {
             Some(SyncAction::PublishBranch { .. }) => self.ask(
@@ -482,7 +478,7 @@ impl MainWindow {
                     Question { title: "Push Local Changes?".into(), message, button: "Push Commits".into(), action: Confirmed::PushThenCreatePullRequest },
                     cx,
                 );
-                if let Some(Sheet::Confirm { alternative, .. }) = &mut self.sheet {
+                if let Some(Sheet::Confirm { alternative, .. }) = &mut self.repo.sheet {
                     *alternative = Some(("Create Without Pushing".into(), Confirmed::CreatePullRequest));
                 }
             }
@@ -492,7 +488,7 @@ impl MainWindow {
 
     /// Pushes the current branch, then opens the form once that worked.
     pub(crate) fn push_then_create(&mut self, cx: &mut Context<Self>) {
-        self.github.creates_after_push = true;
+        self.repo.creates_pull_request = true;
         self.run_sync(cx);
     }
 
@@ -505,7 +501,7 @@ impl MainWindow {
 
     fn new_pull_request_url(&self) -> Option<String> {
         let link = self.github.link.as_ref()?;
-        let s = self.snapshot.as_ref().ok()?;
+        let s = self.repo.snapshot.as_ref().ok()?;
         let upstream = s.status.current_upstream_branch.as_deref();
         let branch = match upstream {
             Some(upstream) => espalier_git::split_upstream(upstream, &s.remotes).1,
@@ -521,7 +517,7 @@ impl MainWindow {
     }
 
     pub(crate) fn request_rerun(&mut self, number: u64, failed_only: bool, only: Option<u64>, cx: &mut Context<Self>) {
-        self.pull.popover = None;
+        self.repo.pull.popover = None;
         let Some(Some(checks)) = self.github.checks.get(&number) else { return };
         let chosen: Vec<_> = checks
             .checks
@@ -549,6 +545,7 @@ impl MainWindow {
         let Some(Some(checks)) = self.github.checks.get(&number) else { return };
         let Some((link, account)) = self.github.link.clone().and_then(|l| l.account.clone().map(|a| (l, a))) else { return };
         let requests = rerun_requests(&checks.checks, failed_only, only);
+        let path = self.repo.path.clone();
         let transport = self.github.transport.clone();
         let task = cx.background_executor().spawn(async move {
             let api = Api { endpoint: &account.endpoint, token: &account.token, transport: &*transport };
@@ -567,8 +564,11 @@ impl MainWindow {
         cx.spawn(async move |this, cx| {
             let failure = task.await;
             let _ = this.update(cx, |this, cx| {
+                if !crate::store::same_path(&this.repo.path, &path) {
+                    return;
+                }
                 if let Some(error) = failure {
-                    this.notice = Some(Notice::error(format!("Couldn't re-run some checks. {error}")));
+                    this.repo.notice = Some(Notice::error(format!("Couldn't re-run some checks. {error}")));
                 }
                 this.load_checks(number, cx);
                 cx.notify();
