@@ -107,6 +107,11 @@ pub struct BranchState {
 }
 
 impl BranchState {
+    #[cfg(test)]
+    pub(crate) fn is_unreached(&self) -> bool {
+        self.unreached.is_some()
+    }
+
     /// Takes away the note that the place's commit isn't listed.
     pub fn clear_notice(&mut self) {
         self.unreached = None;
@@ -280,11 +285,9 @@ impl MainWindow {
     /// reach it, the list says so and offers every branch.
     pub(crate) fn reveal(&mut self, sha: &str, name: &str) {
         self.repo.branch.unreached = None;
+        self.next_reveal_ticket();
         if self.is_simple() {
-            if !self.reveal_on_line(sha, name) {
-                self.repo.branch.unreached = Some((self.repo.place.clone(), name.to_string()));
-            }
-            return;
+            return self.reveal_on_line(sha, name);
         }
         {
             let Ok(s) = &self.repo.snapshot else { return };
@@ -293,13 +296,37 @@ impl MainWindow {
                 self.select_commit(ix);
                 self.history_scroll.scroll_to_item(row, gpui::ScrollStrategy::Center);
                 self.pulse = Some((sha.to_string(), std::time::Instant::now()));
-                return;
+                return self.settle_go_to_commit(true);
             }
-            if !s.is_complete && self.repo.history_limit < REVEAL_LIMIT && self.scope_reaches(s, sha) {
-                return self.reveal_further_back(sha, name);
+            if !s.is_complete && self.repo.history_limit < REVEAL_LIMIT {
+                let (revisions, sha, name, ticket) = (s.revisions.clone(), sha.to_string(), name.to_string(), self.next_reveal_ticket());
+                return self.read(
+                    move |runtime, path| (scope_reaches(runtime, path, &revisions, &sha), sha),
+                    move |this, (is_reached, sha), _| {
+                        if this.repo.simple.reveals != ticket {
+                            return;
+                        }
+                        if is_reached {
+                            this.reveal_further_back(&sha, &name);
+                        } else {
+                            this.not_reached(&name);
+                        }
+                    },
+                );
             }
         }
+        self.not_reached(name);
+    }
+
+    pub(crate) fn not_reached(&mut self, name: &str) {
         self.repo.branch.unreached = Some((self.repo.place.clone(), name.to_string()));
+        self.settle_go_to_commit(false);
+    }
+
+    /// For a search for a commit to reveal; one begun later ends it.
+    pub(crate) fn next_reveal_ticket(&mut self) -> u64 {
+        self.repo.simple.reveals += 1;
+        self.repo.simple.reveals
     }
 
     /// Loads more of the history at the next draw, then looks again.
@@ -312,20 +339,6 @@ impl MainWindow {
         if let Some((sha, name)) = self.repo.next_reveal.take() {
             self.reload_then(cx, move |this, _| this.reveal(&sha, &name));
         }
-    }
-
-    /// Whether the last commit revealed isn't in the history; the banner
-    /// saying so goes.
-    pub(crate) fn forget_unreached(&mut self) -> bool {
-        self.repo.branch.unreached.take().is_some()
-    }
-
-    fn scope_reaches(&self, s: &RepoSnapshot, sha: &str) -> bool {
-        let Some(runtime) = &self.runtime else { return false };
-        let mut args = vec!["rev-list", "--max-count=1", sha, "--not"];
-        args.extend(s.revisions.iter().map(String::as_str));
-        args.push("--");
-        runtime.git(&args, &self.repo.path, "scopeReaches", &ExecOptions::default()).is_ok_and(|o| o.stdout_text().trim().is_empty())
     }
 
     pub(crate) fn set_history_scope(&mut self, scope: HistoryScope, cx: &mut Context<Self>) {
@@ -788,4 +801,12 @@ pub fn validate_branch_name(text: &str, s: &RepoSnapshot, renaming: Option<&str>
         messages.push((false, format!("A branch named {name} already exists on the remote.")));
     }
     (name, messages)
+}
+
+/// Whether `sha` is among the commits of `revisions` or before them.
+fn scope_reaches(runtime: &espalier_git::GitRuntime, path: &std::path::Path, revisions: &[String], sha: &str) -> bool {
+    let mut args = vec!["rev-list", "--max-count=1", sha, "--not"];
+    args.extend(revisions.iter().map(String::as_str));
+    args.push("--");
+    runtime.git(&args, path, "scopeReaches", &ExecOptions::default()).is_ok_and(|o| o.stdout_text().trim().is_empty())
 }

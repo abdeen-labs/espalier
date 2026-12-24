@@ -483,7 +483,9 @@ pub fn commit_files(
     for f in files {
         if let Some((diff, _)) = &f.lines {
             let now = get_working_directory_diff(runtime, path, &f.file, base)?;
-            if &now != diff {
+            // Only the lines: what was shown also has notes on them, such as
+            // the line endings git will convert.
+            if now.lines != diff.lines {
                 return Err(GitError::Parse(format!(
                     "{} changed since its lines were chosen. Look over its lines and commit again.",
                     f.file.path

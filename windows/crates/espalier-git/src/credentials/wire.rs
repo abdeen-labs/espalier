@@ -4,6 +4,10 @@
 
 pub const PIPE_VARIABLE: &str = "ESPALIER_ASKPASS_PIPE";
 pub const TOKEN_VARIABLE: &str = "ESPALIER_ASKPASS_TOKEN";
+/// The same for a hook. Its token is good only for telling of the hook, and
+/// the helper takes both out before the hook runs.
+pub const HOOK_PIPE_VARIABLE: &str = "ESPALIER_HOOK_PIPE";
+pub const HOOK_TOKEN_VARIABLE: &str = "ESPALIER_HOOK_TOKEN";
 pub const CREDENTIAL_ARGUMENT: &str = "--credential-helper";
 pub const ASKPASS: &str = "askpass";
 pub const CREDENTIAL: &str = "credential";

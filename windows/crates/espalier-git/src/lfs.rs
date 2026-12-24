@@ -162,6 +162,14 @@ fn is_in_the_way(path: &Path, name: &str) -> bool {
     !normalized.is_empty() && !own_hooks(name).contains(&normalized)
 }
 
+/// The script Git LFS installed as the hook at `path`, when that's all the
+/// hook is.
+pub(crate) fn installed_hook(path: &Path, name: &str) -> Option<String> {
+    std::fs::metadata(path).ok().filter(|m| m.is_file() && m.len() <= LONGEST_HOOK)?;
+    let contents = normalized_hook(&std::fs::read_to_string(path).ok()?);
+    (HOOKS.contains(&name) && own_hooks(name).contains(&contents)).then(|| format!("{contents}\n"))
+}
+
 /// The script without the spaces its lines start with, as Git LFS compares
 /// it.
 fn normalized_hook(contents: &str) -> String {

@@ -125,6 +125,46 @@ impl Line {
     }
 }
 
+/// Where a commit is on a line.
+enum Found {
+    /// On it, or among the commits of its merges once these are opened.
+    Listed(Vec<(String, Arc<Merged>)>),
+    /// Before the oldest commit read.
+    FurtherBack,
+    Nowhere,
+}
+
+impl Line {
+    /// Looks for `sha`, opening the merges that brought it in but aren't
+    /// `open`.
+    fn find(&self, runtime: &GitRuntime, path: &Path, sha: &str, mut open: HashMap<String, Arc<Merged>>) -> Found {
+        let mut opened = Vec::new();
+        loop {
+            if self.commits.iter().map(|(c, _)| c).chain(open.values().flat_map(|m| m.commits.iter().map(|(c, _)| c))).any(|c| c.sha == sha) {
+                return Found::Listed(opened);
+            }
+            let Some(head) = &self.head else { return Found::Nowhere };
+            // The oldest commit of the line that has `sha` brought it in.
+            let args = ["rev-list", "--ancestry-path", &format!("{sha}..{head}"), "--"];
+            let Ok(output) = runtime.git(&args, path, "findOnLine", &ExecOptions::default()) else { return Found::Nowhere };
+            let text = output.stdout_text();
+            let newer: HashSet<&str> = text.lines().collect();
+            let Some(at) = self.commits.iter().rposition(|(c, _)| newer.contains(c.sha.as_str())) else { return Found::Nowhere };
+            if at + 1 == self.commits.len() && !self.is_complete {
+                return Found::FurtherBack;
+            }
+            let merge = &self.commits[at].0;
+            if open.contains_key(&merge.sha) {
+                return Found::Nowhere;
+            }
+            let Ok(merged) = Merged::load(runtime, path, merge, &self.unpushed, at < self.unpushed_count) else { return Found::Nowhere };
+            let merged = Arc::new(merged);
+            open.insert(merge.sha.clone(), merged.clone());
+            opened.push((merge.sha.clone(), merged));
+        }
+    }
+}
+
 fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
     handle.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
@@ -188,6 +228,8 @@ pub struct SimpleState {
     expansions: HashMap<String, Expansion>,
     pub commits: Vec<Commit>,
     pub(crate) rows: Vec<Row>,
+    /// How many times a commit was looked for, to tell the last.
+    pub(crate) reveals: u64,
 }
 
 impl SimpleState {
@@ -242,7 +284,7 @@ impl MainWindow {
     }
 
     /// Takes the line a read of the repository brought.
-    pub(crate) fn take_line(&mut self) {
+    pub(crate) fn take_line(&mut self, selected: Option<String>) {
         let line = self.repo.snapshot.as_ref().ok().and_then(|s| s.line.clone());
         self.repo.simple.line = line;
         if let Some(line) = &self.repo.simple.line {
@@ -250,34 +292,53 @@ impl MainWindow {
             self.repo.simple.expansions.retain(|sha, _| listed.contains(sha.as_str()));
         }
         self.repo.simple.rebuild();
-        self.follow_shown_branch();
+        if !self.has_shown_line() {
+            self.with_shown_line(move |this| this.select_again(selected));
+        }
     }
 
-    /// Reads the shown branch's line when the list has another's. Returns
-    /// whether it did.
-    fn follow_shown_branch(&mut self) -> bool {
+    /// Whether the list has the shown branch's line, or needs none.
+    fn has_shown_line(&self) -> bool {
         let shown = self.shown_branch();
-        if self.store.history_style == HistoryStyle::Graph || self.repo.simple.line.as_ref().is_some_and(|l| l.branch == shown) {
-            return false;
-        }
-        let (Some(runtime), Ok(s)) = (self.runtime.clone(), self.repo.snapshot.clone()) else { return false };
-        match Line::load(&runtime, &self.repo.path, s.line_request(shown, self.repo.history_limit)) {
-            Ok(line) => self.repo.simple.line = Some(Arc::new(line)),
-            Err(error) => {
-                self.repo.notice = Some(Notice::error(error.to_string()));
-                return false;
-            }
-        }
+        self.store.history_style == HistoryStyle::Graph || self.repo.simple.line.as_ref().is_some_and(|l| l.branch == shown)
+    }
+
+    /// Does `then` with the shown branch's line in the list, which is read
+    /// first when the list has another's.
+    fn with_shown_line(&mut self, then: impl FnOnce(&mut Self) + Send + 'static) {
+        let request = self.repo.snapshot.as_ref().ok().map(|s| s.line_request(self.shown_branch(), self.repo.history_limit));
+        let Some(request) = request.filter(|_| !self.has_shown_line()) else { return then(self) };
+        self.read(
+            move |runtime, path| Line::load(runtime, path, request),
+            move |this, line, _| match line {
+                Ok(line) => {
+                    // Another place was gone to meanwhile.
+                    if this.shown_branch() == line.branch {
+                        this.show_line(Arc::new(line));
+                        then(this);
+                    }
+                }
+                Err(error) => this.repo.notice = Some(Notice::error(error.to_string())),
+            },
+        );
+    }
+
+    fn show_line(&mut self, line: Arc<Line>) {
+        self.repo.simple.line = Some(line);
         self.repo.simple.rebuild();
-        true
     }
 
     /// After the place changed: its branch's line, with the same commit
     /// selected where it's listed.
     pub(crate) fn sync_line(&mut self) {
-        let selected = self.selected_sha();
-        if self.follow_shown_branch() {
-            self.select_again(selected);
+        if !self.has_shown_line() {
+            let selected = self.selected_sha();
+            // A commit selected while it was read stays.
+            self.with_shown_line(move |this| {
+                let selected = this.selected_sha().or(selected);
+                this.select_again(selected);
+                this.update_search();
+            });
         }
     }
 
@@ -317,7 +378,11 @@ impl MainWindow {
         self.store.history_style = style;
         self.store.save();
         self.repo.branch.clear_notice();
-        self.follow_shown_branch();
+        self.with_shown_line(move |this| this.show_style(selected));
+        cx.notify();
+    }
+
+    fn show_style(&mut self, selected: Option<String>) {
         // What was selected, else the place's own commit.
         let listed = self.repo.snapshot.as_ref().is_ok_and(|s| self.listed_commits(s).iter().any(|c| Some(&c.sha) == selected.as_ref()));
         match self.repo.place.clone() {
@@ -329,39 +394,72 @@ impl MainWindow {
             self.history_scroll.scroll_to_item(ix + self.first_commit_row(), gpui::ScrollStrategy::Center);
         }
         self.update_search();
-        cx.notify();
     }
 
     /// Selects `sha` in the simple list, loading further back or opening
     /// the merge that brought it in. False when the branch doesn't have it.
-    pub(crate) fn reveal_on_line(&mut self, sha: &str, name: &str) -> bool {
-        self.sync_line();
-        loop {
-            if let Some(ix) = self.repo.simple.commits.iter().position(|c| c.sha == sha) {
-                self.select_commit(ix);
-                self.history_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
-                return true;
-            }
-            let (Some(line), Some(runtime)) = (self.repo.simple.line.clone(), self.runtime.clone()) else { return false };
-            let Some(head) = &line.head else { return false };
-            // The oldest commit of the line that has `sha` brought it in.
-            let args = ["rev-list", "--ancestry-path", &format!("{sha}..{head}"), "--"];
-            let Ok(output) = runtime.git(&args, &self.repo.path, "findOnLine", &ExecOptions::default()) else { return false };
-            let text = output.stdout_text();
-            let newer: HashSet<&str> = text.lines().collect();
-            let Some(at) = line.commits.iter().rposition(|(c, _)| newer.contains(c.sha.as_str())) else { return false };
-            if at + 1 == line.len() && !line.is_complete {
-                self.reveal_further_back(sha, name);
-                return true;
-            }
-            let merge = line.commits[at].0.clone();
-            if self.repo.simple.is_open(&merge.sha) {
-                return false;
-            }
-            let Ok(merged) = Merged::load(&runtime, &self.repo.path, &merge, &line.unpushed, at < line.unpushed_count) else { return false };
-            self.repo.simple.expansions.insert(merge.sha, Expansion::Open(Arc::new(merged)));
-            self.repo.simple.rebuild();
+    pub(crate) fn reveal_on_line(&mut self, sha: &str, name: &str) {
+        if self.has_shown_line() && self.select_listed(sha) {
+            return;
         }
+        let Ok(s) = &self.repo.snapshot else { return };
+        let request = s.line_request(self.shown_branch(), self.repo.history_limit);
+        let line = self.repo.simple.line.clone().filter(|_| self.has_shown_line());
+        let open: HashMap<String, Arc<Merged>> = self
+            .repo
+            .simple
+            .expansions
+            .iter()
+            .filter_map(|(sha, e)| if let Expansion::Open(merged) = e { Some((sha.clone(), merged.clone())) } else { None })
+            .collect();
+        let (sha, name, ticket) = (sha.to_string(), name.to_string(), self.next_reveal_ticket());
+        self.read(
+            move |runtime, path| {
+                let line = match line {
+                    Some(line) => line,
+                    None => Arc::new(Line::load(runtime, path, request)?),
+                };
+                let found = line.find(runtime, path, &sha, open);
+                Ok::<_, GitError>((sha, line, found))
+            },
+            move |this, result, _| {
+                if this.repo.simple.reveals != ticket || !this.is_simple() {
+                    return;
+                }
+                let (sha, line, found) = match result {
+                    Ok(result) => result,
+                    Err(error) => return this.repo.notice = Some(Notice::error(error.to_string())),
+                };
+                if this.shown_branch() != line.branch {
+                    return;
+                }
+                if !this.has_shown_line() {
+                    this.show_line(line);
+                }
+                match found {
+                    Found::Listed(opened) => {
+                        for (merge, merged) in opened {
+                            this.set_expansion(merge, Expansion::Open(merged));
+                        }
+                        if !this.select_listed(&sha) {
+                            this.not_reached(&name);
+                        }
+                    }
+                    Found::FurtherBack => this.reveal_further_back(&sha, &name),
+                    Found::Nowhere => this.not_reached(&name),
+                }
+            },
+        );
+    }
+
+    /// Selects a commit of the list and scrolls to it. False when it isn't
+    /// there.
+    fn select_listed(&mut self, sha: &str) -> bool {
+        let Some(ix) = self.repo.simple.commits.iter().position(|c| c.sha == sha) else { return false };
+        self.select_commit(ix);
+        self.history_scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
+        self.settle_go_to_commit(true);
+        true
     }
 
     /// Opens or closes a merge's commits.

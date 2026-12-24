@@ -323,7 +323,7 @@ pub fn discard_lines(
         )));
     }
     let now = crate::working::get_working_directory_diff(runtime, path, file, base)?;
-    if &now != diff {
+    if now.lines != diff.lines {
         return Err(GitError::Parse("The file changed since its changes were shown. Review them and try again.".into()));
     }
     let Some(patch) = format_patch_to_discard(&file.path, diff, selection) else { return Ok(()) };

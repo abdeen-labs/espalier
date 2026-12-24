@@ -206,16 +206,21 @@ impl MainWindow {
 
     /// Selects the commit `id` begins, wherever it is.
     fn go_to_named_commit(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(runtime) = &self.runtime else { return };
-        let options = ExecOptions { success_exit_codes: vec![0, 1, 128], ..Default::default() };
         let revision = format!("{id}^{{commit}}");
-        let found = runtime.git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &revision], &self.repo.path, "findCommit", &options);
-        let sha = found.ok().filter(|o| o.exit_code == 0).and_then(|o| o.stdout_text().lines().last().map(str::to_string));
         let short: String = id.chars().take(7).collect();
-        match sha {
-            Some(sha) => self.reveal(&sha, &short),
-            None => self.repo.notice = Some(Notice::error(format!("Commit {short} wasn\u{2019}t found."))),
-        }
+        let place = self.repo.place.clone();
+        self.read(
+            move |runtime, path| {
+                let options = ExecOptions { success_exit_codes: vec![0, 1, 128], ..Default::default() };
+                let found = runtime.git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &revision], path, "findCommit", &options);
+                found.ok().filter(|o| o.exit_code == 0).and_then(|o| o.stdout_text().lines().last().map(str::to_string))
+            },
+            move |this, sha, _| match sha {
+                _ if this.repo.place != place => {}
+                Some(sha) => this.reveal(&sha, &short),
+                None => this.repo.notice = Some(Notice::error(format!("Commit {short} wasn\u{2019}t found."))),
+            },
+        );
         cx.notify();
     }
 

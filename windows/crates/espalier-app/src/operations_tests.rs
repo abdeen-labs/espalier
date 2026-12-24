@@ -274,3 +274,43 @@ fn amending_ends_when_head_moves(cx: &mut TestAppContext) {
     main.read_with(cx, |main, _| assert!(main.repo.changes.amending.is_none()));
     assert_eq!(summary(&main, cx), "Set aside");
 }
+
+#[gpui::test]
+fn the_simple_list_finds_commits_in_merges_and_on_other_branches(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let first = fixture.repository("first");
+    fixture.git(&first, &["stash", "-q"]);
+    let commit = |message: &str| {
+        fixture.git(&first, &["commit", "-q", "--allow-empty", "-m", message]);
+        fixture.git(&first, &["rev-parse", "HEAD"])
+    };
+    fixture.git(&first, &["switch", "-qc", "side"]);
+    let merged = commit("Merged");
+    fixture.git(&first, &["switch", "-q", "main"]);
+    commit("On main");
+    fixture.git(&first, &["merge", "-q", "--no-edit", "--no-ff", "side"]);
+    fixture.git(&first, &["switch", "-qc", "other"]);
+    let other = commit("On other");
+    fixture.git(&first, &["switch", "-q", "main"]);
+    let (_, main) = fixture.open(&first, cx);
+    main.update(cx, |main, cx| main.set_history_style(crate::simple::HistoryStyle::Simple, cx));
+    cx.run_until_parked();
+
+    for (sha, reference) in [(&merged, None), (&other, Some("refs/heads/other")), (&merged, None)] {
+        main.update(cx, |main, cx| {
+            main.repo.place = reference.map_or(crate::views::Place::History, |r| crate::views::Place::Branch(r.into()));
+            main.reveal(sha, "it");
+            cx.notify();
+        });
+        cx.run_until_parked();
+        main.read_with(cx, |main, _| assert_eq!(main.selected_sha().as_ref(), Some(sha)));
+    }
+    // The other branch's commit isn't on main.
+    main.update(cx, |main, cx| {
+        main.reveal(&other, "it");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    main.read_with(cx, |main, _| assert!(main.repo.branch.is_unreached()));
+    main.read_with(cx, |main, _| assert_eq!(main.selected_sha().as_ref(), Some(&merged)));
+}

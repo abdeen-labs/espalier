@@ -68,6 +68,7 @@ mod refreshing;
 mod row_menus;
 mod searching;
 mod settings;
+mod opening;
 mod operations;
 #[cfg(test)]
 mod operations_tests;

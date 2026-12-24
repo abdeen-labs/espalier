@@ -615,8 +615,7 @@ impl MainWindow {
                 cx,
             ),
             MenuAction::OpenFile(path) => {
-                // Explorer opens a file in its default app; no shell reads the name.
-                let _ = std::process::Command::new("explorer.exe").arg(&path).spawn();
+                crate::opening::open_or_reveal(&path);
             }
             MenuAction::ResolveBlock { path, index, choice } => self.resolve_block(path, index, choice, cx),
         }

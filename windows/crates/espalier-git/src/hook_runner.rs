@@ -15,7 +15,7 @@ use crate::{answer, wire};
 const AFTER_THE_END: Duration = Duration::from_millis(150);
 
 fn tell(kind: &str, name: &str, input: &[u8]) -> Option<Vec<u8>> {
-    let (pipe, token) = (std::env::var(wire::PIPE_VARIABLE).ok()?, std::env::var(wire::TOKEN_VARIABLE).ok()?);
+    let (pipe, token) = (std::env::var(wire::HOOK_PIPE_VARIABLE).ok()?, std::env::var(wire::HOOK_TOKEN_VARIABLE).ok()?);
     let request = wire::encoded(&[token.as_bytes(), kind.as_bytes(), std::process::id().to_string().as_bytes(), name.as_bytes(), input]);
     answer(&pipe, &request).ok()
 }
@@ -115,11 +115,6 @@ fn environment(hook: &str, arguments: &[String]) -> Vec<(String, String)> {
     if let Some(path) = path_with_tools() {
         variables.push(("PATH".into(), path));
     }
-    // Git the hook runs has the repository's own hooks folder.
-    let count = std::env::var("GIT_CONFIG_COUNT").ok().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
-    if count > 0 && std::env::var(format!("GIT_CONFIG_KEY_{}", count - 1)).is_ok_and(|key| key == "core.hooksPath") {
-        variables.push(("GIT_CONFIG_COUNT".into(), (count - 1).to_string()));
-    }
     variables
 }
 
@@ -143,7 +138,7 @@ trait Hook {
 impl Hook for Command {
     /// Takes out what only the helper needs.
     fn removing(&mut self) -> &mut Self {
-        for name in [wire::HOOK_VARIABLE, wire::HOOK_RUNNER_VARIABLE, "MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"] {
+        for name in [wire::HOOK_VARIABLE, wire::HOOK_RUNNER_VARIABLE, wire::HOOK_PIPE_VARIABLE, wire::HOOK_TOKEN_VARIABLE, "MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"] {
             self.env_remove(name);
         }
         self

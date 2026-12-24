@@ -564,16 +564,22 @@ impl MainWindow {
         let start = start.clone();
         self.repo.rewrite = None;
         let tip = s.branches.iter().find(|b| b.name == start.branch).map(|b| b.tip.clone());
-        let Some(runtime) = self.runtime.clone().filter(|_| tip.is_some_and(|t| t != start.tip)) else { return };
-        let had_all = is_ancestor(&runtime, &self.repo.path, &start.upstream_tip, &start.tip, &ExecOptions::default()).unwrap_or(false);
-        if let Some(record) = self.store.record_mut(&self.repo.path) {
-            if had_all {
-                record.rewritten.insert(start.branch, start.upstream_tip);
-            } else {
-                record.rewritten.remove(&start.branch);
-            }
-            self.store.save();
+        if tip.is_none_or(|t| t == start.tip) {
+            return;
         }
+        self.read(
+            move |runtime, path| (is_ancestor(runtime, path, &start.upstream_tip, &start.tip, &ExecOptions::default()).unwrap_or(false), start),
+            |this, (had_all, start), _| {
+                if let Some(record) = this.store.record_mut(&this.repo.path) {
+                    if had_all {
+                        record.rewritten.insert(start.branch, start.upstream_tip);
+                    } else {
+                        record.rewritten.remove(&start.branch);
+                    }
+                    this.store.save();
+                }
+            },
+        );
     }
 
     /// The upstream's commit a rewritten branch replaces, while the

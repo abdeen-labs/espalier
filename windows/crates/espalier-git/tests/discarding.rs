@@ -476,3 +476,18 @@ fn a_commit_isnt_undone_while_a_cherry_pick_waits() {
     assert_eq!(repo.git(&["rev-parse", "HEAD"]).trim(), head);
     assert!(repo.path().join(".git/CHERRY_PICK_HEAD").exists());
 }
+
+#[test]
+fn discards_chosen_lines_when_git_will_convert_line_endings() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"one\ntwo\nthree\n");
+    repo.commit_all("Start");
+    repo.git(&["config", "core.autocrlf", "true"]);
+    repo.write("a.txt", b"ONE\ntwo\nTHREE\n");
+    let file = repo.file("a.txt");
+    let diff = espalier_git::DiffSource::Working(file.clone()).load(&repo.rt, repo.path(), &repo.opts, false).unwrap();
+    assert!(diff.line_endings.is_some());
+    let selection = select_where(&diff, |_, text| text.eq_ignore_ascii_case("one"));
+    discard_lines(&repo.rt, repo.path(), &file, &diff, &selection, &repo.opts).unwrap();
+    assert_eq!(String::from_utf8(repo.read("a.txt")).unwrap().replace("\r\n", "\n"), "one\ntwo\nTHREE\n");
+}

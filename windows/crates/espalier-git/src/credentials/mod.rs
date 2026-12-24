@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use url::Url;
 
 use crate::hooks::{failure_matters, HookRun, HookState};
+use crate::hooks::{Hidden, Reporting};
 use crate::{ExecOptions, GitError, GitRuntime};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -77,7 +78,10 @@ pub struct Host {
     keeper: Box<dyn Keeper>,
     helper: PathBuf,
     pipe: String,
+    /// The runs of git going on, by token.
     runs: Mutex<HashMap<String, Arc<Run>>>,
+    /// The same by the token their hooks have, which gets no credentials.
+    hooks: Mutex<HashMap<String, Arc<Run>>>,
 }
 
 /// One run of git.
@@ -127,10 +131,15 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
+/// The most entries a run adds to git's configuration: two for the
+/// credential helper, the hooks folder, and the file system monitor.
+const CONFIGURED: usize = 4;
+
 /// A run's credentials, taken back when it's dropped.
 pub(crate) struct Session {
     host: Arc<Host>,
     token: String,
+    hook_token: String,
     run: Arc<Run>,
     _hooks: Option<tempfile::TempDir>,
 }
@@ -140,29 +149,41 @@ impl GitRuntime {
     /// credentials through `helper`, the espalier-askpass program.
     pub fn set_keeper(&self, keeper: Box<dyn Keeper>, helper: PathBuf) -> std::io::Result<()> {
         let pipe = format!(r"\\.\pipe\espalier-askpass-{}", random_name()?);
-        let host = Arc::new(Host { keeper, helper, pipe: pipe.clone(), runs: Mutex::default() });
+        let host = Arc::new(Host { keeper, helper, pipe: pipe.clone(), runs: Mutex::default(), hooks: Mutex::default() });
         server::start(pipe, Arc::downgrade(&host))?;
         *locked(&self.credentials.0) = Some(host);
         Ok(())
     }
 
     /// Starts a run's credentials, and gives `command` what the helper
-    /// needs.
+    /// needs. Hooks don't get it: git has a folder of scripts that take it
+    /// out of the environment first. Without that folder a run whose hooks
+    /// would get it has no credentials.
     pub(crate) fn begin_credentials(&self, command: &mut std::process::Command, args: &[&str], path: &Path, options: &ExecOptions) -> Option<Session> {
         let host = locked(&self.credentials.0).clone().filter(|_| !options.uses_own_helpers)?;
-        let token = random_name().ok()?;
-        let hooks = self.followed_hooks(args, path, options, &host.helper);
-        let run = Arc::new(Run { runtime: self.clone(), path: path.into(), repository: options.signs_in_for.clone().unwrap_or_else(|| path.into()), is_background: options.is_background, state: Mutex::default() });
-        locked(&host.runs).insert(token.clone(), run.clone());
+        let (token, hook_token) = (random_name().ok()?, random_name().ok()?);
         // What was configured through the environment stays.
         let given = |name: &str| options.env.get(name).cloned().unwrap_or_else(|| std::env::var(name).ok());
         let count: usize = given("GIT_CONFIG_COUNT").and_then(|n| n.parse().ok()).unwrap_or(0);
+        let hidden = Hidden {
+            restored: ["GIT_CONFIG_COUNT", "GIT_ASKPASS", "SSH_ASKPASS", "SSH_ASKPASS_REQUIRE", "DISPLAY"].map(|name| (name, given(name))).into(),
+            removed: (count..count + CONFIGURED).flat_map(|n| [format!("GIT_CONFIG_KEY_{n}"), format!("GIT_CONFIG_VALUE_{n}")]).collect(),
+        };
+        let hooks = match self.guarded_hooks(args, path, options, &Reporting { helper: &host.helper, pipe: &host.pipe, token: &hook_token }, &hidden) {
+            Ok(hooks) => hooks,
+            Err(error) => {
+                log::error!("The hooks can't be kept from the credentials, so git gets none: {error}");
+                return None;
+            }
+        };
+        let run = Arc::new(Run { runtime: self.clone(), path: path.into(), repository: options.signs_in_for.clone().unwrap_or_else(|| path.into()), is_background: options.is_background, state: Mutex::default() });
+        locked(&host.runs).insert(token.clone(), run.clone());
+        locked(&host.hooks).insert(hook_token.clone(), run.clone());
         let helper = host.helper.to_string_lossy().replace('\\', "/");
         let quoted = helper.replace('\'', r"'\''");
         command
             .env(wire::PIPE_VARIABLE, &host.pipe)
             .env(wire::TOKEN_VARIABLE, &token)
-            .env("GIT_CONFIG_COUNT", (count + 2).to_string())
             // An empty helper forgets those of the user's configuration.
             .env(format!("GIT_CONFIG_KEY_{count}"), "credential.helper")
             .env(format!("GIT_CONFIG_VALUE_{count}"), "")
@@ -172,14 +193,13 @@ impl GitRuntime {
             .env("SSH_ASKPASS", &helper)
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("DISPLAY", ".");
-        if let Some(folder) = &hooks {
-            // Last, so the helper can take it back for the hook itself.
-            command
-                .env("GIT_CONFIG_COUNT", (count + 3).to_string())
-                .env(format!("GIT_CONFIG_KEY_{}", count + 2), "core.hooksPath")
-                .env(format!("GIT_CONFIG_VALUE_{}", count + 2), folder.path().to_string_lossy().replace('\\', "/"));
+        let mut configured = count + 2;
+        for (key, value) in hooks.iter().flat_map(|h| &h.configuration) {
+            command.env(format!("GIT_CONFIG_KEY_{configured}"), key).env(format!("GIT_CONFIG_VALUE_{configured}"), value);
+            configured += 1;
         }
-        Some(Session { host, token, run, _hooks: hooks })
+        command.env("GIT_CONFIG_COUNT", configured.to_string());
+        Some(Session { host, token, hook_token, run, _hooks: hooks.map(|h| h.folder) })
     }
 }
 
@@ -206,6 +226,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         locked(&self.host.runs).remove(&self.token);
+        locked(&self.host.hooks).remove(&self.hook_token);
         if let Some(hook) = locked(&self.run.state).hook.take() {
             hook.end(HookState::Failed);
             self.host.keeper.follow(&hook);
@@ -218,9 +239,11 @@ impl Host {
     /// git's token.
     fn answer(&self, fields: &[Vec<u8>]) -> Option<Vec<u8>> {
         let [token, kind, process, question, input] = fields else { return None };
-        let run = locked(&self.runs).get(std::str::from_utf8(token).ok()?).cloned()?;
+        let (token, kind) = (std::str::from_utf8(token).ok()?, std::str::from_utf8(kind).ok()?);
+        let runs = if kind.starts_with("hook-") { &self.hooks } else { &self.runs };
+        let run = locked(runs).get(token).cloned()?;
         let question = std::str::from_utf8(question).ok()?;
-        match std::str::from_utf8(kind).ok()? {
+        match kind {
             wire::ASKPASS => {
                 let process = std::str::from_utf8(process).ok()?.parse().unwrap_or(0);
                 self.answer_ssh(&run, question, server::asking_ssh(process)).map(String::into_bytes)

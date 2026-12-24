@@ -15,6 +15,7 @@ struct Shared {
     /// Stops the hook once it wrote this.
     stops_at: Mutex<Option<String>>,
     output: Mutex<String>,
+    account: Mutex<Option<Login>>,
 }
 
 struct TestKeeper(Arc<Shared>);
@@ -26,10 +27,10 @@ impl Keeper for TestKeeper {
     fn set_secret(&self, _: &str, _: &str, _: &str) {}
     fn delete_secret(&self, _: &str) {}
     fn account(&self, _: &str, _: &Path) -> Option<Login> {
-        None
+        self.0.account.lock().unwrap().clone()
     }
     fn has_account_on(&self, _: &str) -> bool {
-        false
+        self.0.account.lock().unwrap().is_some()
     }
     fn uses_manager(&self) -> bool {
         false
@@ -177,4 +178,66 @@ fn pre_push_reads_what_is_pushed_and_can_refuse_it() {
     place.commit().unwrap();
     assert!(place.git(&["push", "-q", "origin", "main"]).is_err());
     assert_eq!(place.git(&["rev-list", "--count", "origin/main"]).unwrap().trim(), "1");
+}
+
+/// A hook that writes its environment, and what the helper answers it.
+const LEAKS: &str = "{ env; printf 'protocol=https\\nhost=github.com\\n' | \"${SSH_ASKPASS:-$HELPER}\" --credential-helper get; } >> leaked.txt 2>&1; true";
+
+#[test]
+fn hooks_have_nothing_to_ask_for_credentials_with() {
+    let place = Place::new();
+    *place.shared.account.lock().unwrap() = Some(Login { username: "octo".into(), password: "the-secret".into() });
+    let fill = ExecOptions { stdin: Some("protocol=https\nhost=github.com\n\n".into()), ..Default::default() };
+    let given = place.runtime.git(&["credential", "fill"], &place.path(), "test", &fill).unwrap();
+    assert!(given.stdout_text().contains("the-secret"), "git itself gets it");
+
+    // Followed, not followed, and run while nobody is told of hooks.
+    let helper = env!("CARGO_BIN_EXE_espalier-askpass").replace('\\', "/");
+    let script = format!("HELPER='{helper}'\n{LEAKS}");
+    for name in ["pre-commit", "reference-transaction", "post-index-change"] {
+        place.hook(name, &script);
+    }
+    let monitor = place.path().join("monitor.sh");
+    std::fs::write(&monitor, format!("#!/bin/sh\n{script}\necho monitored >> leaked.txt\nexit 1\n")).unwrap();
+    place.git(&["config", "core.fsmonitor", "./monitor.sh"]).unwrap();
+    place.commit().unwrap();
+    let background = ExecOptions { is_background: true, ..Default::default() };
+    for args in [&["update-ref", "refs/heads/x", "HEAD"][..], &["add", "monitor.sh"], &["status"], &["diff"]] {
+        place.runtime.git(args, &place.path(), "test", &background).unwrap();
+    }
+
+    let leaked = std::fs::read_to_string(place.path().join("leaked.txt")).unwrap();
+    assert!(leaked.contains("monitored") && leaked.contains("ESPALIER=1"));
+    for hidden in ["ESPALIER_ASKPASS", "ESPALIER_HOOK_TOKEN", "ESPALIER_HOOK_PIPE", "\\pipe\\espalier", "--credential-helper'", "espalier-hooks-", "the-secret"] {
+        // The helper's own complaint names it.
+        assert!(!leaked.lines().any(|l| l.contains(hidden) && !l.starts_with('_')), "{hidden}: {}", leaked.lines().find(|l| l.contains(hidden)).unwrap());
+    }
+}
+
+#[test]
+fn a_hook_has_the_users_own_configuration_back() {
+    let place = Place::new();
+    place.hook("pre-commit", "echo \"[$GIT_CONFIG_COUNT] $(git config --get user.nickname) [$GIT_ASKPASS] [${SSH_ASKPASS-none}]\" > seen.txt");
+    let mut options = ExecOptions::default();
+    for (name, value) in [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "user.nickname"), ("GIT_CONFIG_VALUE_0", "it's Joe"), ("GIT_ASKPASS", "mine")] {
+        options.env.insert(name.into(), Some(value.into()));
+    }
+    options.env.insert("SSH_ASKPASS".into(), None);
+    place.runtime.git(&["commit", "-q", "--allow-empty", "-m", "x"], &place.path(), "test", &options).unwrap();
+    assert_eq!(std::fs::read_to_string(place.path().join("seen.txt")).unwrap().trim(), "[1] it's Joe [mine] [none]");
+}
+
+#[test]
+fn only_git_lfss_own_hook_keeps_the_credentials() {
+    // The shell's `git` is a function here, which writes the environment.
+    let run = |hook: &str| {
+        let place = Place::new();
+        std::fs::write(place.path().join(".git/hooks/post-commit"), hook).unwrap();
+        let mut options = ExecOptions::default();
+        options.env.insert("BASH_FUNC_git%%".into(), Some("() { env > seen.txt; }".into()));
+        place.runtime.git(&["commit", "-q", "--allow-empty", "-m", "x"], &place.path(), "test", &options).unwrap();
+        std::fs::read_to_string(place.path().join("seen.txt")).unwrap()
+    };
+    assert!(run("#!/bin/sh\ncommand -v git-lfs >/dev/null 2>&1 || { echo >&2 \"\\nThis repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting .git/hooks/post-commit.\\n\"; exit 2; }\ngit lfs post-commit \"$@\"\n").contains("ESPALIER_ASKPASS_TOKEN="));
+    assert!(!run("#!/bin/sh\ngit lfs post-commit \"$@\"\necho mine\n").contains("ESPALIER_ASKPASS_TOKEN="));
 }

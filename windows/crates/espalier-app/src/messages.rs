@@ -85,6 +85,16 @@ struct Suggestion {
     command: Command,
 }
 
+/// Why the state of the repository at `path` couldn't be read, when that's
+/// something the window can help with.
+pub(crate) fn why_unavailable(runtime: &espalier_git::GitRuntime, path: &Path) -> Option<Unavailable> {
+    match repository_type(runtime, path, &ExecOptions::default()) {
+        Ok(RepositoryType::Unsafe(path)) => Some(Unavailable::Unsafe(path)),
+        Ok(RepositoryType::Missing | RepositoryType::Bare) => Some(Unavailable::Missing),
+        _ => None,
+    }
+}
+
 impl MainWindow {
     // MARK: The message
 
@@ -181,18 +191,6 @@ impl MainWindow {
     }
 
     // MARK: A repository that can't be shown
-
-    /// Looks at why the repository's state couldn't be read.
-    pub(crate) fn note_availability(&mut self) {
-        self.repo.unavailable = match (&self.repo.snapshot, &self.runtime) {
-            (Err(_), Some(runtime)) => match repository_type(runtime, &self.repo.path, &ExecOptions::default()) {
-                Ok(RepositoryType::Unsafe(path)) => Some(Unavailable::Unsafe(path)),
-                Ok(RepositoryType::Missing | RepositoryType::Bare) => Some(Unavailable::Missing),
-                _ => None,
-            },
-            _ => None,
-        };
-    }
 
     pub(crate) fn unavailable_place(&self, error: &str, cx: &mut Context<Self>) -> Div {
         let t = self.theme;

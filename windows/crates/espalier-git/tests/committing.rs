@@ -459,3 +459,48 @@ fn large_files_are_named_unless_lfs_has_them() {
     let paths: Vec<String> = ["big [1].bin", "big.psd", "small.txt", "deleted.txt"].map(String::from).to_vec();
     assert_eq!(oversized_files(&repo.rt, repo.path(), &paths, 10, &repo.opts), ["big [1].bin"]);
 }
+
+/// The lines `keep` accepts of the diff as the window shows it, notes and
+/// all.
+fn shown_lines_where(repo: &Repo, name: &str, keep: impl Fn(&str) -> bool) -> FileToCommit {
+    let file = repo.file(name);
+    let diff = espalier_git::DiffSource::Working(file.clone()).load(&repo.rt, repo.path(), &repo.opts, false).unwrap();
+    let mut selection = LineSelection::none();
+    for (index, line) in diff.lines.iter().enumerate() {
+        if line.is_change() && keep(line.display_text()) {
+            selection.set(index, true);
+        }
+    }
+    FileToCommit { file, lines: Some((diff, selection)) }
+}
+
+#[test]
+fn commits_chosen_lines_of_a_diff_with_notes_on_it() {
+    // Git will convert the line endings, and says so.
+    for is_new in [false, true] {
+        let repo = Repo::new();
+        repo.write("start.txt", b"x\n");
+        if !is_new {
+            repo.write("f.txt", b"one\ntwo\nthree\n");
+        }
+        repo.commit_all("First");
+        repo.git(&["config", "core.autocrlf", "true"]);
+        repo.write("f.txt", b"ONE\ntwo\nTHREE\n");
+        let chosen = shown_lines_where(&repo, "f.txt", |text| text.eq_ignore_ascii_case("three"));
+        assert!(chosen.lines.as_ref().unwrap().0.line_endings.is_some());
+        repo.commit("Three", &[chosen]).unwrap();
+        assert_eq!(repo.committed("f.txt"), if is_new { &b"THREE\n"[..] } else { b"one\ntwo\nTHREE\n" });
+        assert_eq!(repo.read("f.txt"), b"ONE\ntwo\nTHREE\n");
+    }
+
+    // Too large to show without asking.
+    let repo = Repo::new();
+    let text = |first: &str| format!("{first}\nkeep\n{}\n", first.repeat(6_000));
+    repo.write("f.txt", text("a").as_bytes());
+    repo.commit_all("First");
+    repo.write("f.txt", text("b").as_bytes());
+    let chosen = shown_lines_where(&repo, "f.txt", |text| text == "a" || text == "b");
+    assert_eq!(chosen.lines.as_ref().unwrap().0.content, espalier_git::DiffContent::LargeText);
+    repo.commit("Large", &[chosen]).unwrap();
+    assert_eq!(repo.git(&["diff", "--numstat", "HEAD~", "HEAD"]).trim(), "1\t1\tf.txt");
+}

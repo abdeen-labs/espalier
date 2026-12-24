@@ -151,59 +151,135 @@ fn slashed(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-impl GitRuntime {
-    /// A hooks folder for a run of git that has hooks to follow.
-    pub(crate) fn followed_hooks(&self, args: &[&str], path: &Path, options: &ExecOptions, helper: &Path) -> Option<tempfile::TempDir> {
-        let followed = followed(command_in(args)?);
-        if options.is_background || followed.is_empty() {
-            return None;
+/// Commands that run no hooks: they change no ref and don't write the index.
+const WITHOUT_HOOKS: [&str; 18] = [
+    "cat-file", "check-attr", "check-ignore", "check-ref-format", "config", "credential", "diff-tree", "for-each-ref", "log", "ls-remote", "ls-tree", "merge-base", "merge-tree",
+    "rev-list", "rev-parse", "show", "show-ref", "var",
+];
+
+/// What of the environment hooks mustn't have, or have as it was before
+/// Espalier's own went in.
+pub(crate) struct Hidden {
+    pub restored: Vec<(&'static str, Option<String>)>,
+    pub removed: Vec<String>,
+}
+
+impl Hidden {
+    /// The lines of a script that hide it from what the script runs then.
+    fn script(&self) -> String {
+        let mut lines = format!("unset {} {}", wire::PIPE_VARIABLE, wire::TOKEN_VARIABLE);
+        for name in &self.removed {
+            lines.push(' ');
+            lines.push_str(name);
         }
-        let quiet = ExecOptions { env: options.env.clone(), is_background: true, uses_own_helpers: true, ..Default::default() };
-        let found = self.git(&["rev-parse", "--git-path", "hooks"], path, "getHooksPath", &quiet).ok()?;
-        let hooks = path.join(found.stdout_text().trim_end_matches(['\r', '\n']));
-        let present: Vec<(String, PathBuf)> = std::fs::read_dir(hooks)
-            .ok()?
-            .flatten()
-            .filter(|e| e.path().is_file())
-            .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
-            .filter(|(name, _)| !name.starts_with('.') && !name.ends_with(".sample"))
-            // Git runs `<hook>.exe` too.
-            .map(|(name, path)| (name.strip_suffix(".exe").map(Into::into).unwrap_or(name), path))
-            .collect();
-        if !present.iter().any(|(name, _)| followed.contains(&name.as_str())) {
-            return None;
-        }
-        match written(&present, followed, helper) {
-            Ok(folder) => Some(folder),
-            Err(error) => {
-                log::error!("The hooks can't be followed: {error}");
-                None
+        for (name, value) in &self.restored {
+            match value {
+                Some(value) => lines.push_str(&format!("\nexport {name}={}", shell_quoted(value))),
+                None => lines.push_str(&format!("\nunset {name}")),
             }
         }
+        lines
     }
 }
 
-fn written(hooks: &[(String, PathBuf)], followed: &[&str], helper: &Path) -> std::io::Result<tempfile::TempDir> {
+/// How a followed hook tells of itself.
+pub(crate) struct Reporting<'a> {
+    pub helper: &'a Path,
+    pub pipe: &'a str,
+    pub token: &'a str,
+}
+
+/// The scripts git runs in place of the repository's hooks, and the
+/// configuration that has it do so. The folder goes when this does.
+pub(crate) struct GuardedHooks {
+    pub folder: tempfile::TempDir,
+    pub configuration: Vec<(&'static str, String)>,
+}
+
+impl GitRuntime {
+    /// Scripts for the hooks a run of git could start, which hide the run's
+    /// credentials from them and tell of those that are followed. None when
+    /// it could start none.
+    pub(crate) fn guarded_hooks(&self, args: &[&str], path: &Path, options: &ExecOptions, reporting: &Reporting, hidden: &Hidden) -> std::io::Result<Option<GuardedHooks>> {
+        let Some(command) = command_in(args).filter(|c| !WITHOUT_HOOKS.contains(c)) else { return Ok(None) };
+        let followed = if options.is_background { &[] } else { followed(command) };
+        let quiet = ExecOptions { env: options.env.clone(), is_background: true, uses_own_helpers: true, ..Default::default() };
+        let read = |args: &[&str]| self.git(args, path, "getHooks", &quiet).ok().map(|o| o.stdout_text().trim_end_matches(['\r', '\n']).to_string());
+        let (hooks, monitor) = std::thread::scope(|scope| {
+            let monitor = scope.spawn(|| read(&["config", "--get", "core.fsmonitor"]));
+            (read(&["rev-parse", "--git-path", "hooks"]), monitor.join().ok().flatten())
+        });
+        // Not a repository yet: git has only the user's own templates.
+        let Some(hooks) = hooks else { return Ok(None) };
+        let present: Vec<(String, PathBuf)> = match std::fs::read_dir(path.join(hooks)) {
+            Ok(entries) => entries
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|e| e.path().is_file())
+                .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path())))
+                .filter(|(name, _)| !name.starts_with('.') && !name.ends_with(".sample"))
+                // Git runs `<hook>.exe` too.
+                .map(|(name, path)| (name.strip_suffix(".exe").map(Into::into).unwrap_or(name), path))
+                .collect(),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        // Other than a yes or no it's a command, run like a hook.
+        let is_command = |value: &String| !matches!(value.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off") && value.parse::<i64>().is_err();
+        let monitor = monitor.filter(is_command);
+        if present.is_empty() && monitor.is_none() {
+            return Ok(None);
+        }
+        written(&present, monitor.as_deref(), followed, reporting, hidden).map(Some)
+    }
+}
+
+fn written(hooks: &[(String, PathBuf)], monitor: Option<&str>, followed: &[&str], reporting: &Reporting, hidden: &Hidden) -> std::io::Result<GuardedHooks> {
     let folder = tempfile::Builder::new().prefix("espalier-hooks-").tempdir()?;
+    // Not among the hooks, where a hook could have either name.
+    let (inner, own) = (folder.path().join("hooks"), folder.path().join("own"));
+    std::fs::create_dir(&inner)?;
+    std::fs::create_dir(&own)?;
     let runner = folder.path().join("run");
     std::fs::write(&runner, format!("#!/bin/sh\neval \"${}\"\n", wire::HOOK_COMMAND_VARIABLE))?;
+    let hide = hidden.script();
     for (name, path) in hooks {
-        let hook = shell_quoted(&slashed(path));
+        // Git LFS uploads and downloads in its hooks, with the run's
+        // credentials as its filters have them. What runs then is the script
+        // Git LFS is known to install, not the repository's file.
+        let (hook, hide) = match crate::lfs::installed_hook(path, name) {
+            Some(script) => {
+                let copy = own.join(name);
+                std::fs::write(&copy, script)?;
+                (shell_quoted(&slashed(&copy)), "")
+            }
+            None => (shell_quoted(&slashed(path)), hide.as_str()),
+        };
         let script = if followed.contains(&name.as_str()) {
             format!(
-                "#!/bin/sh\n{}={hook} {}={} MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec {} {} {name} \"$@\"\n",
+                "#!/bin/sh\n{hide}\n{}={hook} {}={} {}={} {}={} MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec {} {} {name} \"$@\"\n",
                 wire::HOOK_VARIABLE,
                 wire::HOOK_RUNNER_VARIABLE,
                 shell_quoted(&slashed(&runner)),
-                shell_quoted(&slashed(helper)),
+                wire::HOOK_PIPE_VARIABLE,
+                shell_quoted(reporting.pipe),
+                wire::HOOK_TOKEN_VARIABLE,
+                reporting.token,
+                shell_quoted(&slashed(reporting.helper)),
                 wire::HOOK_ARGUMENT,
             )
         } else {
-            format!("#!/bin/sh\nexec {hook} \"$@\"\n")
+            format!("#!/bin/sh\n{hide}\nexec {hook} \"$@\"\n")
         };
-        std::fs::write(folder.path().join(name), script)?;
+        std::fs::write(inner.join(name), script)?;
     }
-    Ok(folder)
+    let mut configuration = vec![("core.hooksPath", slashed(&inner))];
+    if let Some(command) = monitor {
+        let script = folder.path().join("fsmonitor");
+        std::fs::write(&script, format!("#!/bin/sh\n{hide}\n{command} \"$@\"\n"))?;
+        configuration.push(("core.fsmonitor", shell_quoted(&slashed(&script))));
+    }
+    Ok(GuardedHooks { folder, configuration })
 }
 
 #[cfg(test)]

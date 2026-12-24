@@ -392,13 +392,18 @@ impl MainWindow {
         let (path, theme, request) = (self.repo.path.clone(), self.theme.definition, self.history_request());
         let task = cx.background_executor().spawn({
             let path = path.clone();
-            async move { RepoSnapshot::load(&runtime, &path, &theme, &request).map_err(|e| e.to_string()) }
+            async move {
+                let fresh = RepoSnapshot::load(&runtime, &path, &theme, &request).map_err(|e| e.to_string());
+                let unavailable = if fresh.is_err() { crate::messages::why_unavailable(&runtime, &path) } else { None };
+                (fresh, unavailable)
+            }
         });
         cx.spawn(async move |this, cx| {
-            let fresh = task.await;
+            let (fresh, unavailable) = task.await;
             this.update(cx, |this, cx| {
                 this.in_repository(&path, cx, |this, cx| {
                     if this.repo.refresh.takes(ticket) {
+                        this.repo.unavailable = unavailable;
                         this.apply_snapshot(fresh.map(Rc::new));
                         this.reconcile_amending(cx);
                         this.continue_search(cx);
@@ -440,8 +445,7 @@ impl MainWindow {
         let selected = self.repo.select_next.take().or_else(|| self.selected_sha());
         let unchanged = matches!((&fresh, &self.repo.snapshot), (Ok(new), Ok(old)) if new.status == old.status && new.revisions == old.revisions && new.commits.len() == old.commits.len() && new.line_counts == old.line_counts);
         self.repo.snapshot = fresh;
-        self.note_availability();
-        self.take_line();
+        self.take_line(selected.clone());
         self.reconcile_branch();
         if !unchanged || self.is_simple() {
             self.select_again(selected);

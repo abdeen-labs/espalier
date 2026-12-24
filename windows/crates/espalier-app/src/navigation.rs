@@ -69,11 +69,22 @@ impl Trail {
 
 pub type Trails = HashMap<PathBuf, Trail>;
 
+/// The commit whose SHA `typed` begins.
+fn find_commit(runtime: &espalier_git::GitRuntime, path: &std::path::Path, typed: &str) -> Option<String> {
+    let args = ["rev-parse", "--verify", "--quiet", &format!("{typed}^{{commit}}")];
+    let output = runtime.git(&args, path, "findCommit", &ExecOptions::default()).ok()?;
+    let sha = output.stdout_text().trim().to_string();
+    // A branch or tag named like a SHA isn't one.
+    sha.starts_with(&typed.to_lowercase()).then_some(sha)
+}
+
 /// The sheet's commit SHA, and what came of the last one: whether that's an
 /// error, and what it says.
 pub struct GoToCommitSheet {
     field: Entity<TextField>,
     problem: Option<(bool, String)>,
+    /// While the commit is looked for: the one selected before.
+    leaving: Option<Option<String>>,
 }
 
 impl GoToCommitSheet {
@@ -289,36 +300,52 @@ impl MainWindow {
         if let Some(field) = self.name_field("Commit SHA", window, cx) {
             let family = self.theme.definition.fonts.code_family;
             field.update(cx, |field, _| field.set_family(family));
-            self.repo.sheet = Some(Sheet::GoToCommit(GoToCommitSheet { field, problem: None }));
+            self.repo.sheet = Some(Sheet::GoToCommit(GoToCommitSheet { field, problem: None, leaving: None }));
             cx.notify();
         }
     }
 
-    /// Shows the sheet's commit, or says in the sheet why it can't.
+    /// Shows the sheet's commit, or says in the sheet why it can't. The
+    /// sheet stays while the commit is looked for.
     pub(crate) fn go_to_typed_commit(&mut self, mut sheet: GoToCommitSheet, cx: &mut Context<Self>) {
         let typed = sheet.field.read(cx).text().trim().to_string();
-        let origin = self.selected_sha();
-        sheet.problem = match self.find_commit(&typed) {
-            None => Some((true, format!("No commit matches “{typed}”."))),
-            Some(sha) => {
-                self.reveal(&sha, &typed);
-                if !self.forget_unreached() {
-                    self.record_jump(origin);
-                    return cx.notify();
-                }
-                Some((false, "That commit isn't on the branches the history shows. Choose All Branches to see more.".into()))
-            }
-        };
+        sheet.problem = None;
+        sheet.leaving = Some(self.selected_sha());
         self.repo.sheet = Some(Sheet::GoToCommit(sheet));
+        let sought = typed.clone();
+        self.read(
+            move |runtime, path| find_commit(runtime, path, &sought),
+            move |this, sha, _| {
+                // Closed meanwhile, or looking for another.
+                let Some(Sheet::GoToCommit(sheet)) = &mut this.repo.sheet else { return };
+                if sheet.leaving.is_none() {
+                    return;
+                }
+                match sha {
+                    Some(sha) => this.reveal(&sha, &typed),
+                    None => {
+                        sheet.leaving = None;
+                        sheet.problem = Some((true, format!("No commit matches “{typed}”.")));
+                    }
+                }
+            },
+        );
         cx.notify();
     }
 
-    fn find_commit(&self, typed: &str) -> Option<String> {
-        let args = ["rev-parse", "--verify", "--quiet", &format!("{typed}^{{commit}}")];
-        let output = self.runtime.as_ref()?.git(&args, &self.repo.path, "findCommit", &ExecOptions::default()).ok()?;
-        let sha = output.stdout_text().trim().to_string();
-        // A branch or tag named like a SHA isn't one.
-        sha.starts_with(&typed.to_lowercase()).then_some(sha)
+    /// The commit looked for last was found and is selected, or isn't in
+    /// the history shown: closes Go to Commit, or says so in it.
+    pub(crate) fn settle_go_to_commit(&mut self, is_found: bool) {
+        let Some(Sheet::GoToCommit(sheet)) = &mut self.repo.sheet else { return };
+        let Some(origin) = sheet.leaving.take() else { return };
+        if is_found {
+            self.repo.sheet = None;
+            self.record_jump(origin);
+        } else {
+            sheet.problem = Some((false, "That commit isn't on the branches the history shows. Choose All Branches to see more.".into()));
+            // The sheet says it.
+            self.repo.branch.clear_notice();
+        }
     }
 
     pub(crate) fn go_to_commit_content(&self, sheet: &GoToCommitSheet) -> Div {
