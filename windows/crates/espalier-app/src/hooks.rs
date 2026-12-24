@@ -28,7 +28,7 @@ pub struct HookLine {
     since: Option<Instant>,
     is_waiting: bool,
     /// Where Show Output was clicked, while its popover is open.
-    output_at: Option<Point<Pixels>>,
+    pub(crate) output_at: Option<Point<Pixels>>,
     scroll: ScrollHandle,
     /// The user ended the operation by its hook, so its error needs no
     /// telling.
@@ -192,7 +192,7 @@ impl MainWindow {
             .track_scroll(&self.repo.hook.scroll)
             .p(px(padding))
             .text_color(t.col(t.definition.text))
-            .child(tail(text).trim_end().to_string())
+            .child(crate::selectable::selectable(&t, "output", tail(text).trim_end().to_string()))
     }
 
     /// The Hook Output popover, over Show Output.

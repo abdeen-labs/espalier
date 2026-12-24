@@ -23,6 +23,17 @@ pub const MENU_ARRIVE: Duration = Duration::from_millis(100);
 pub const CHANGE: Duration = Duration::from_millis(200);
 /// A checkbox's mark as it's set.
 pub const POP: Duration = Duration::from_millis(300);
+/// A line's mark as it's included in the commit, or left out.
+pub const MARK: Duration = Duration::from_millis(120);
+/// A field's ring as it loses the keyboard.
+pub const FOCUS_OUT: Duration = Duration::from_millis(100);
+/// A generated message appearing.
+pub const REVEAL: Duration = Duration::from_millis(500);
+/// The cards' lean as the sidebar goes: how far, for how long, and all of it
+/// with the spring back.
+const NUDGE: f32 = 6.;
+const NUDGE_OUT: f32 = 0.08;
+const LEAN: Duration = Duration::from_millis(600);
 pub const HOVER_IN: Duration = Duration::from_millis(80);
 pub const HOVER_OUT: Duration = Duration::from_millis(150);
 pub const PRESS_RELEASE: Duration = Duration::from_millis(150);
@@ -453,6 +464,55 @@ pub fn mix(from: Hsla, to: Hsla, at: f32) -> Hsla {
     Rgba::from(from).blend(to.into(), at).into()
 }
 
+/// `view` beside the sidebar, leaning after it as it hides and before it as
+/// it shows, then springing back.
+pub fn leaning(is_hidden: bool, view: Div) -> Changing<bool> {
+    changing("lean", is_hidden, LEAN, move |is_hidden, before| match before {
+        None => view,
+        Some((_, at)) => view.relative().left(px(if *is_hidden { NUDGE } else { -NUDGE } * lean(at * LEAN.as_secs_f32()))),
+    })
+}
+
+/// How far the lean is `seconds` in: out, then back on a spring that goes a
+/// little past.
+fn lean(seconds: f32) -> f32 {
+    if seconds < NUDGE_OUT {
+        return curve(seconds / NUDGE_OUT);
+    }
+    // A spring that takes 0.35 s with a bounce of 0.3.
+    let (time, speed, damping) = (seconds - NUDGE_OUT, std::f32::consts::TAU / 0.35, 0.7f32);
+    let damped = speed * (1. - damping * damping).sqrt();
+    (-damping * speed * time).exp() * ((damped * time).cos() + damping * speed / damped * (damped * time).sin())
+}
+
+/// What the model wrote, fading in as it rises; `written` is it, or None
+/// while the message is someone's own.
+pub fn revealed(id: impl Into<ElementId>, written: Option<String>, rise: f32, view: Div) -> Changing<Option<String>> {
+    changing(id, written, REVEAL, move |written, before| match before.filter(|_| written.is_some()) {
+        None => view,
+        Some((_, at)) => {
+            let at = curve(at);
+            view.relative().top(px(rise * (1. - at))).opacity(at)
+        }
+    })
+}
+
+/// A light that sweeps over what's being written.
+pub fn shimmer(color: Hsla) -> AnyElement {
+    use gpui::AnimationExt;
+    if crate::style::reduces_motion() {
+        return gpui::Empty.into_any_element();
+    }
+    let side = move |from: Hsla, to: Hsla| gpui::div().h_full().flex_1().bg(gpui::linear_gradient(90., gpui::linear_color_stop(from, 0.), gpui::linear_color_stop(to, 1.)));
+    let band = gpui::div().absolute().top_0().h_full().w(gpui::relative(0.5)).flex().child(side(color.opacity(0.), color)).child(side(color, color.opacity(0.)));
+    gpui::div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(band.with_animation("shimmer", gpui::Animation::new(Duration::from_millis(1400)).repeat(), |band, at| band.left(gpui::relative(at * 1.5 - 0.5))))
+        .into_any_element()
+}
+
 // MARK: Selections
 
 /// What shows which of a control's segments is chosen, sliding from one to
@@ -843,6 +903,11 @@ pub struct Layers {
     pub toast: Leaving<crate::branches::Notice>,
     pub rail: Leaving<crate::rail::RailSection>,
     pub hint: Leaving<gpui::Point<Pixels>>,
+    pub checks: Leaving<(Pixels, u64)>,
+    pub sparkle: Leaving<crate::ai::SparkleAt>,
+    pub hook: Leaving<gpui::Point<Pixels>>,
+    pub fetch: Leaving<gpui::Point<Pixels>>,
+    pub composer: Leaving<crate::protection::PopoverAt>,
 }
 
 /// One of the window's layers: where what it shows is, and its stand-in.
@@ -964,6 +1029,26 @@ impl MainWindow {
         self.moving_layer(&slot, true, cx, |this, cx| this.rail_popover_layer(s, cx))
     }
 
+    /// The cards that open from a control: a pull request's checks, the
+    /// model's, a hook's output, why a fetch failed, and the composer's.
+    pub(crate) fn moving_cards(&mut self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let checks = Slot { id: "checks-card", lasts: ARRIVE, travel: SETTLE, shown: |m| &mut m.repo.pull.popover, leaving: |l| &mut l.checks };
+        let sparkle = Slot { id: "sparkle-card", lasts: ARRIVE, travel: -SETTLE, shown: |m| &mut m.ai.popover, leaving: |l| &mut l.sparkle };
+        let hook = Slot { id: "hook-card", lasts: ARRIVE, travel: -SETTLE, shown: |m| &mut m.repo.hook.output_at, leaving: |l| &mut l.hook };
+        let fetch = Slot { id: "fetch-card", lasts: ARRIVE, travel: SETTLE, shown: |m| &mut m.repo.syncing.failure_at, leaving: |l| &mut l.fetch };
+        let composer = Slot { id: "composer-card", lasts: ARRIVE, travel: -SETTLE, shown: |m| &mut m.repo.protection.popover, leaving: |l| &mut l.composer };
+        [
+            self.moving_layer(&checks, true, cx, |this, cx| this.checks_popover(window, cx)),
+            self.moving_layer(&sparkle, true, cx, |this, cx| this.sparkle_popover(window, cx)),
+            self.moving_layer(&hook, true, cx, |this, cx| this.hook_output(window, cx)),
+            self.moving_layer(&fetch, true, cx, |this, cx| this.fetch_failure_card(window, cx)),
+            self.moving_layer(&composer, true, cx, |this, cx| this.composer_popover(window, cx)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+
     pub(crate) fn moving_hint(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let slot = Slot { id: "hint-layer", lasts: ARRIVE, travel: 0., shown: |m| &mut m.repo.whitespace_hint, leaving: |l| &mut l.hint };
         self.moving_layer(&slot, true, cx, |this, cx| this.whitespace_hint_layer(cx))
@@ -980,6 +1065,12 @@ mod tests {
         assert_eq!((heights[0], heights[20]), (0., 1.));
         assert!(heights.windows(2).all(|w| w[0] <= w[1]), "{heights:?}");
         assert!(heights[10] > 0.8, "{heights:?}");
+    }
+
+    #[test]
+    fn the_cards_lean_and_come_back() {
+        assert!(lean(0.) == 0. && lean(NUDGE_OUT) > 0.99 && lean(LEAN.as_secs_f32()).abs() < 0.01);
+        assert!((0..60).any(|i| lean(i as f32 / 100.) < 0.), "the spring goes past");
     }
 
     #[test]

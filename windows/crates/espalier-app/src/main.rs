@@ -76,6 +76,7 @@ mod operations_tests;
 mod repo;
 mod repository_model;
 mod rewriting;
+mod selectable;
 mod selecting;
 mod repository_popover;
 mod repository_settings;

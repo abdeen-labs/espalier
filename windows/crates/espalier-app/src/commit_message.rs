@@ -8,11 +8,12 @@ use crate::motion::Washed;
 use espalier_core::rich_text::{emojified, tokenize, Repository, Token};
 use espalier_git::Commit;
 use espalier_theme::metrics;
-use gpui::{div, prelude::*, px, AnyElement, Context, Div, InteractiveText, SharedString, StyledText};
+use gpui::{div, prelude::*, px, AnyElement, Context, Div, SharedString};
 
 use crate::formatting;
 use crate::icons::{icon, Icon};
 use crate::repo::RepoSnapshot;
+use crate::selectable::selectable;
 use crate::style::{card_shadow, mono, sans, ThemeExt};
 use crate::tooltip::tooltip;
 use crate::views::{Capsule, MainWindow, Place};
@@ -44,12 +45,9 @@ impl MainWindow {
                 }
             }
         }
-        if urls.is_empty() {
-            return SharedString::from(text).into_any_element();
-        }
         let style = crate::markdown::link_style(self.theme.col(self.theme.definition.link));
-        let styled = StyledText::new(text).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
-        InteractiveText::new(id, styled).on_click(ranges, move |ix, _, cx| cx.open_url(&urls[ix])).into_any_element()
+        let highlights = ranges.iter().map(|r| (r.clone(), style)).collect();
+        selectable(&self.theme, id, text).highlights(highlights).links(ranges.into_iter().zip(urls).collect()).into_any_element()
     }
 
     /// How many lines `text` wraps to at `width`, counting to three.
@@ -263,7 +261,7 @@ impl MainWindow {
             .truncate()
             .text_color(t.col(if is_secondary { d.text2 } else { d.text }))
             .tooltip(tooltip(t, text.clone()))
-            .child(text)
+            .child(selectable(t, "value", text))
             .into_any_element()
     }
 

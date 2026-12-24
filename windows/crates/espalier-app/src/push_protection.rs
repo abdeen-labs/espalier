@@ -254,7 +254,7 @@ impl MainWindow {
             .items_center()
             .gap(px(4.))
             .child(icon(Icon::DetachedHead, 12., t.col(d.text3)))
-            .child(mono(div().flex_shrink_0(), &t, 11.5, 400).text_color(t.col(d.text2)).child(sha.chars().take(7).collect::<String>()))
+            .child(mono(div().flex_shrink_0(), &t, 11.5, 400).text_color(t.col(d.text2)).child(crate::selectable::selectable(&t, SharedString::from(format!("secret-sha-{ix}-{n}")), sha.chars().take(7).collect::<String>())))
             .child(
                 div()
                     .id(button.clone())
@@ -269,7 +269,7 @@ impl MainWindow {
                 sans(div().id(SharedString::from(format!("secret-at-{ix}-{n}"))).min_w_0().truncate(), &t, 12., 400)
                     .text_color(t.col(d.text3))
                     .tooltip(crate::tooltip::tooltip(&t, location.path.clone()))
-                    .child(format!("{} at line {}", location.path, location.line)),
+                    .child(crate::selectable::selectable(&t, "place", format!("{} at line {}", location.path, location.line))),
             )
     }
 

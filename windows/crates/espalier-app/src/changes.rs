@@ -1298,7 +1298,10 @@ impl MainWindow {
             self.assisted_card_content(cx)
         } else {
             let focused = self.repo.changes.focused;
+            let written = self.written_message(cx);
+            let sweep = self.ai.is_generating().then(|| crate::motion::shimmer(t.col(t.definition.background).opacity(0.7)));
             let fields = div()
+                .relative()
                 .child(
                     div()
                         .relative()
@@ -1309,7 +1312,7 @@ impl MainWindow {
                         .px(px(NOTE_CARD_PADDING))
                         .pt(px(if is_split { 9. } else { SUMMARY_TOP }))
                         .pb(px(if is_split { 8. } else { SUMMARY_BOTTOM }))
-                        .child(div().flex_1().min_w_0().child(self.repo.changes.summary.clone()))
+                        .child(crate::motion::revealed("summary-reveal", written.clone(), 4., div().flex_1().min_w_0().child(self.repo.changes.summary.clone())))
                         .children(self.message_rules_hint(cx))
                         .when(self.store.preferences.warns_of_long_summaries && self.repo.changes.summary.read(cx).text().encode_utf16().count() > 50, |row| {
                             row.child(
@@ -1330,8 +1333,9 @@ impl MainWindow {
                         .py(px(DESCRIPTION_PADDING))
                         .when(!has_footer, |d| d.pb(px(NOTE_CARD_PADDING)))
                         .children((focused == Some(ComposerField::Description)).then(|| crate::protection::focus_wash(&t, false)))
-                        .child(self.repo.changes.description.clone()),
+                        .child(crate::motion::revealed("description-reveal", written, 0., div().child(self.repo.changes.description.clone()))),
                 )
+                .children(sweep)
                 .children(self.completions_list(cx));
             self.sized_message_fields(fields, cx)
         };
@@ -1344,15 +1348,16 @@ impl MainWindow {
             .flex()
             .flex_col()
             .child(message)
-            // The field's ring, on the card's edge.
-            .children(self.repo.changes.focused.map(|_| {
-                div()
-                    .absolute()
-                    .inset(px(-1.))
-                    .rounded(px(if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS }))
-                    .border_2()
-                    .border_color(hsla(t.c(t.definition.palette.accent.at_alpha(0.55, 0.55))))
-            }))
+            // The field's ring, which settles onto the card's edge.
+            .child({
+                let focused = self.repo.changes.focused.is_some();
+                let radius = if is_split { t.definition.radii.card } else { NOTE_CARD_RADIUS };
+                let color = hsla(t.c(t.definition.palette.accent.at_alpha(0.55, 0.55)));
+                crate::motion::tween("composer-ring", if focused { 1. } else { 0. }, if focused { crate::motion::ARRIVE } else { crate::motion::FOCUS_OUT }, move |at| {
+                    let out = 1. + if focused { 4. * (1. - at) } else { 0. };
+                    div().absolute().inset(px(-out)).rounded(px(radius + out - 1.)).border_2().border_color(color).opacity(at)
+                })
+            })
             .children(self.co_authors_row(cx).map(|row| {
                 div()
                     .px(px(NOTE_CARD_PADDING))
@@ -1474,7 +1479,7 @@ impl MainWindow {
         let fill = t.c(d.palette.prominent);
         let lip = fill.blended(if t.appearance == espalier_theme::Appearance::Dark { 0.45 } else { 0.3 }, Color::hex(0x000000));
         let text = t.col(d.palette.prominent_text);
-        let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(div().flex_shrink_0().child(lead.clone() + if working && branch.is_none() { "…" } else { "" }));
+        let mut label = div().min_w_0().flex().items_center().gap(px(6.)).child(crate::motion::rolling("commit-title", lead.clone() + if working && branch.is_none() { "…" } else { "" }, |title| div().flex_shrink_0().child(title.to_string())));
         let is_capsule = d.is_frost();
         if let (Some(branch), true) = (&branch, is_capsule) {
             label = label.child(div().flex_shrink_0().child("to")).child(sans(div(), &t, 13., 700).min_w_0().truncate().child(if working { format!("{branch}…") } else { branch.clone() }));

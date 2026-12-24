@@ -32,7 +32,7 @@ pub struct Syncing {
     /// Why the last background fetch of a repository failed.
     failure: Option<(PathBuf, String)>,
     /// Where its details were asked for, while they show.
-    failure_at: Option<Point<Pixels>>,
+    pub(crate) failure_at: Option<Point<Pixels>>,
 }
 
 /// "main to origin, mirror, and backup".

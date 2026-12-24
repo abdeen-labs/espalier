@@ -26,6 +26,8 @@ pub fn bind_keys(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-c", CopyText, context),
         KeyBinding::new("ctrl-a", SelectAllText, context),
+        KeyBinding::new("ctrl-c", CopyText, Some(crate::selectable::CONTEXT)),
+        KeyBinding::new("ctrl-a", SelectAllText, Some(crate::selectable::CONTEXT)),
         KeyBinding::new("up", LineUp, context),
         KeyBinding::new("down", LineDown, context),
         KeyBinding::new("shift-up", ExtendUp, context),

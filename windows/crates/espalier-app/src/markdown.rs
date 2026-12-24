@@ -6,10 +6,11 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use std::ops::Range;
 
-use gpui::{div, prelude::*, px, Div, FontStyle, FontWeight, HighlightStyle, InteractiveText, StrikethroughStyle, StyledText};
+use gpui::{div, prelude::*, px, Div, FontStyle, FontWeight, HighlightStyle, StrikethroughStyle};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::icons::{icon, Icon};
+use crate::selectable::selectable;
 use crate::style::{mono, sans, ThemeExt};
 use espalier_theme::{text_style, Theme};
 
@@ -209,12 +210,10 @@ fn text(t: &Theme, id: String, text: &Text) -> impl IntoElement {
     let accent = t.col(t.definition.palette.accent);
     let field = t.col(t.definition.field);
     let mut links = Vec::new();
-    let mut urls = Vec::new();
     let mut highlights = Vec::new();
     for span in &text.spans {
         if let Some(url) = &span.link {
-            links.push(span.range.clone());
-            urls.push(url.clone());
+            links.push((span.range.clone(), url.clone()));
         }
         let style = HighlightStyle {
             color: span.link.is_some().then_some(accent),
@@ -229,8 +228,7 @@ fn text(t: &Theme, id: String, text: &Text) -> impl IntoElement {
             highlights.push((span.range.clone(), style));
         }
     }
-    let styled = StyledText::new(text.text.clone()).with_highlights(highlights);
-    InteractiveText::new(gpui::SharedString::from(id), styled).on_click(links, move |ix, _, cx| cx.open_url(&urls[ix]))
+    selectable(t, gpui::SharedString::from(id), text.text.clone()).highlights(highlights).links(links)
 }
 
 /// The document's blocks, 8 apart.
@@ -259,7 +257,7 @@ pub fn document(t: &Theme, source: &str) -> Div {
                 div().flex().gap(px(6.)).child(mark).child(sans(div().flex_1().min_w_0(), t, text_style::BODY, 400).child(text(t, id(0), body)))
             }
             Content::Code(code) => div().child(
-                mono(div(), t, 12., 400).id(gpui::SharedString::from(id(0))).overflow_x_scroll().p(px(8.)).rounded(px(6.)).bg(t.col(d.field)).whitespace_nowrap().child(code.clone()),
+                mono(div(), t, 12., 400).id(gpui::SharedString::from(id(0))).overflow_x_scroll().p(px(8.)).rounded(px(6.)).bg(t.col(d.field)).whitespace_nowrap().child(selectable(t, "code", code.clone())),
             ),
             Content::Row(cells, is_header) => div()
                 .flex()

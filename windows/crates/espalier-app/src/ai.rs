@@ -23,8 +23,11 @@ const FEATURE: Feature = Feature::CommitMessageGeneration;
 const POPOVER_WIDTH: f32 = 300.;
 const SPARKLE: f32 = 26.;
 
+/// Where a popover of the model's opened, and what for.
+pub(crate) type SparkleAt = (Point<Pixels>, SparklePopover, Feature);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SparklePopover {
+pub(crate) enum SparklePopover {
     Setup,
     ChooseModel,
 }
@@ -43,7 +46,7 @@ pub struct AiState {
     generated: Option<(String, String)>,
     failure: Option<Failure>,
     /// The sparkle's popover, over the point it was clicked at.
-    popover: Option<(Point<Pixels>, SparklePopover, Feature)>,
+    pub(crate) popover: Option<SparkleAt>,
     /// Where the sparkle was last clicked.
     clicked: Option<Point<Pixels>>,
 }
@@ -277,6 +280,13 @@ impl MainWindow {
     }
 
     // MARK: Drawing
+
+    /// The message the model wrote, while it's the one in the composer.
+    pub(crate) fn written_message(&self, cx: &gpui::App) -> Option<String> {
+        let (summary, description) = self.ai.generated.as_ref()?;
+        let typed = (self.repo.changes.summary.read(cx).text(), self.repo.changes.description.read(cx).text());
+        ((summary.as_str(), description.as_str()) == typed).then(|| format!("{summary}\n{description}"))
+    }
 
     /// The composer's sparkle, or None while AI is off or a merge is being
     /// committed.

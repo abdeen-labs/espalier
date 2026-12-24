@@ -509,6 +509,33 @@ impl MainWindow {
             .collect()
     }
 
+    /// The toolbar's More menu: what opens the repository elsewhere, or on
+    /// Home what adds one.
+    pub(crate) fn more_menu(&self, is_repository: bool) -> Vec<MenuEntry> {
+        let entry = |command: Command| {
+            let key = MENUS.iter().flat_map(|(_, rows)| rows.iter().flatten()).find(|(c, _)| *c == command).and_then(|(_, key)| *key);
+            MenuEntry::Command {
+                label: self.command_title(command),
+                shortcut: key.map(shortcut_label),
+                is_on: false,
+                enabled: self.command_action(command).is_some(),
+                command,
+            }
+        };
+        if !is_repository {
+            return [C::NewRepository, C::AddLocalRepository, C::WatchFolder, C::CloneRepository].map(entry).into();
+        }
+        let groups = [vec![C::OpenInEditor, C::OpenInTerminal, C::ShowInExplorer], vec![C::ViewOnGitHub, C::CreatePullRequest], vec![C::RepositorySettings]];
+        let mut entries = Vec::new();
+        for group in groups {
+            if !entries.is_empty() {
+                entries.push(MenuEntry::Separator);
+            }
+            entries.extend(group.into_iter().map(entry));
+        }
+        entries
+    }
+
     pub(crate) fn command_title(&self, command: Command) -> String {
         let named = |tool: Option<integrations::Tool>| tool.map(|t| format!("Open in {}", t.name));
         match command {

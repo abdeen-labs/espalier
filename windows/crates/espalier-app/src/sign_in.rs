@@ -290,6 +290,7 @@ impl MainWindow {
                 false,
             ),
         };
+        let content = div().child(crate::motion::swapped("step", format!("{:?}", std::mem::discriminant(&sheet.step)), crate::motion::ARRIVE, content));
         let cancel = (!matches!(sheet.step, Step::Done(..))).then(|| "Cancel".to_string());
         self.modal_card(title.into(), None, SHEET_COMPACT_WIDTH, Some(content), cancel, confirm.map(Into::into), can_confirm, cx.listener(|this, _, _, cx| this.confirm_sign_in(cx)), cx)
     }
@@ -317,7 +318,7 @@ impl MainWindow {
                     .gap(px(12.))
                     .rounded(px(d.radii.card))
                     .bg(t.col(d.field))
-                    .child(mono(div(), &t, 26., 600).child(code.clone()))
+                    .child(mono(div(), &t, 26., 600).child(crate::selectable::selectable(&t, "sign-in-code", code.clone())))
                     .child(
                         self.small_button("copy-code", "Copy Code")
                             // The symbol leads.

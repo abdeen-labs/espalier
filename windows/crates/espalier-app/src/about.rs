@@ -390,7 +390,7 @@ impl Render for Acknowledgements {
             .gap(px(12.))
             .child(heading)
             .children(note)
-            .child(mono(div(), &t, 11., 400).w_full().text_color(t.col(d.text2)).child(entry.text.trim_matches('\n').to_string()));
+            .child(mono(div(), &t, 11., 400).w_full().text_color(t.col(d.text2)).child(crate::selectable::selectable(&t, "license", entry.text.trim_matches('\n').to_string())));
         let list = div().w(px(LIST_WIDTH)).h_full().flex_shrink_0().bg(t.col(d.sidebar)).border_r_1().border_color(t.col(d.line)).child(self.list(&t, cx));
         div()
             .track_focus(&self.focus)

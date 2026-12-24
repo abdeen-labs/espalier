@@ -220,7 +220,7 @@ impl MainWindow {
                 .track_scroll(scroll)
                 .p(px(14.))
                 .text_color(t.col(d.text))
-                .child(output.to_string()),
+                .child(crate::selectable::selectable(&t, "output", output.to_string())),
         )
     }
 

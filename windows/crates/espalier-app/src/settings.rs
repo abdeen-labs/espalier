@@ -624,7 +624,8 @@ impl SettingsWindow {
             this.popup = None;
             cx.notify();
         });
-        Some(deferred(div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close).child(list)).into_any_element())
+        let layer = div().absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, close).child(list);
+        Some(deferred(crate::motion::layer("popup-layer", layer.into_any_element(), crate::motion::MENU_ARRIVE, 0., None)).into_any_element())
     }
 
     pub(crate) fn field(&self, t: &Theme, field: &Entity<TextField>, window: &Window, cx: &App) -> Div {
@@ -1173,7 +1174,7 @@ impl SettingsWindow {
             let mut rows = vec![self.row(t, title, Some(description), self.pop_up(t, id, CONTROL_WIDTH, titles, chosen, choose, cx))];
             if let Some(custom) = custom.as_ref().filter(|_| uses_custom) {
                 let command = format!("{} {}", custom.path, custom.arguments);
-                let text = mono(div().max_w(px(380.)).text_right(), t, 11.5, 400).text_color(t.col(t.definition.text2)).child(command);
+                let text = mono(div().max_w(px(380.)).text_right(), t, 11.5, 400).text_color(t.col(t.definition.text2)).child(crate::selectable::selectable(t, id, command));
                 rows.push(self.row(t, "Command", None, text));
             }
             if is_editor && tools.is_empty() {

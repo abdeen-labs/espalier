@@ -433,7 +433,7 @@ impl MainWindow {
             .flex()
             .items_start()
             .gap(px(8.))
-            .child(sans(div().flex_1().min_w_0(), &t, if d.is_frost() { 15. } else { 17. }, if d.is_frost() { 600 } else { 700 }).child(pull.title.clone()))
+            .child(sans(div().flex_1().min_w_0(), &t, if d.is_frost() { 15. } else { 17. }, if d.is_frost() { 600 } else { 700 }).child(crate::selectable::selectable(&t, "pull-title", pull.title.clone())))
             .children(pull.draft.then(|| self.quiet_capsule("Draft")));
         let strong = |text: String| sans(div(), &t, 12., if d.is_frost() { 400 } else { 600 }).when(!d.is_frost(), |s| s.text_color(t.col(d.text))).child(text);
         let opened = sans(div(), &t, 12., 400)

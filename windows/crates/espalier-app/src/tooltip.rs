@@ -1,7 +1,7 @@
 // A control's tooltip: a line of secondary text on a small card.
 
 use espalier_theme::Theme;
-use gpui::{div, prelude::*, px, AnyView, App, Context, SharedString, Window};
+use gpui::{div, prelude::*, AnimationExt, px, AnyView, App, Context, SharedString, Window};
 
 use crate::style::{card_shadow, sans, ThemeExt};
 
@@ -26,6 +26,7 @@ impl Render for Tooltip {
             .shadow(card_shadow(t))
             .text_color(t.col(if d.is_frost() { d.text2 } else { d.text }))
             .child(self.text.clone())
+            .with_animation("tooltip", crate::style::entrance(), |card, at| card.opacity(at))
     }
 }
 

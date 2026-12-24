@@ -97,7 +97,10 @@ impl MainWindow {
 
     pub(crate) fn toggle_sidebar(&mut self) {
         match self.store.preferences.sidebar_style {
-            SidebarStyle::Hidden => self.shows_sidebar = !self.shows_sidebar,
+            SidebarStyle::Hidden => {
+                self.closing = self.shows_sidebar.then(|| ("sidebar".to_string(), std::time::Instant::now()));
+                self.shows_sidebar = !self.shows_sidebar;
+            }
             SidebarStyle::Icons => {
                 self.rail_popover = None;
                 self.store.sidebar_hidden = !self.store.sidebar_hidden;

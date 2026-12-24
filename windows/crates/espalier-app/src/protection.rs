@@ -42,8 +42,10 @@ struct Shown {
     round: u64,
 }
 
+pub(crate) type PopoverAt = (Point<Pixels>, Popover);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Popover {
+pub(crate) enum Popover {
     Author,
     MessageRules,
 }
@@ -56,7 +58,7 @@ pub struct ProtectionState {
     rulesets: HashMap<u64, bool>,
     page: String,
     task: Option<Task<()>>,
-    popover: Option<(Point<Pixels>, Popover)>,
+    pub(crate) popover: Option<PopoverAt>,
     /// The email chosen in the author's popover.
     email: Option<String>,
     /// The new branch's name last asked about, and what GitHub's rules say.
@@ -731,7 +733,7 @@ impl MainWindow {
         let quiet = |text: String| sans(div(), &t, 12., 400).text_color(t.col(d.text2)).child(text);
         let mut lines = div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(sans(div(), &t, 13., 600).child(author.title()));
         lines = match (&author.email, &author.problem) {
-            (Some(email), _) => lines.child(quiet(email.clone())).children(author.account.clone().map(quiet)),
+            (Some(email), _) => lines.child(sans(div(), &t, 12., 400).text_color(t.col(d.text2)).child(crate::selectable::selectable(&t, "author-email", email.clone()))).children(author.account.clone().map(quiet)),
             (None, Some(problem)) => lines.child(quiet(problem.clone())),
             (None, None) => lines.child(quiet("Set your name and email in Git settings.".into())),
         };

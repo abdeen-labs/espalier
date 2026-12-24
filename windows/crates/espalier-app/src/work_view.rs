@@ -112,12 +112,13 @@ impl MainWindow {
         let columns = if is_cards { columns(self.window_width - 2. * PAGE_INSET) } else { 1 };
 
         let mut page = div().w_full().flex().flex_col().px(px(PAGE_INSET)).pt(px(PAGE_TOP)).pb(px(PAGE_BOTTOM)).child(self.home_heading(&pieces, &board, cx));
+        self.follow_rows("home", "", board.needs_you.iter().map(|p| p.worktree.as_str()));
         if !board.needs_you.is_empty() {
             page = page.child(if is_cards {
-                let cards = board.needs_you.iter().enumerate().map(|(ix, p)| self.home_card(p, ix == focused, cx).into_any_element()).collect();
+                let cards = board.needs_you.iter().enumerate().map(|(ix, p)| self.moving_row("home", &p.worktree, ix, 0., self.home_card(p, ix == focused, cx).into_any_element())).collect();
                 grid(cards, columns)
             } else {
-                self.rows(board.needs_you.iter().enumerate().map(|(ix, p)| self.home_row(p, ix == focused, cx)).collect())
+                self.rows(board.needs_you.iter().enumerate().map(|(ix, p)| self.moving_row("home", &p.worktree, ix, 0., self.home_row(p, ix == focused, cx))).collect())
             });
         }
         if !board.in_progress.is_empty() {
@@ -618,7 +619,7 @@ impl MainWindow {
             .child(sans(div().min_w_0().truncate(), &t, text_style::BODY, 700).child(piece.title.clone()))
             .children(self.owner_label(piece))
             .children(self.work_branch(piece));
-        let card = div().id(SharedString::from(format!("progress:{}", piece.worktree))).button_wash(t.col(d.hover)).map(|c| {
+        let card = div().id(SharedString::from(format!("progress:{}", piece.worktree))).map(|c| {
             if is_row {
                 c.h(px(PROGRESS_ROW)).px(px(10.)).flex().items_center().gap(px(12.)).child(name).children(words)
             } else {
@@ -636,6 +637,7 @@ impl MainWindow {
                     .children(words)
             }
         });
+        let card = card.button_wash(t.col(d.hover));
         self.opens(card, piece, cx)
     }
 

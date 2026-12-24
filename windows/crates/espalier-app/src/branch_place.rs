@@ -512,6 +512,10 @@ impl MainWindow {
                         .id("start-merge")
                         .pl(px(14.))
                         .pr(px(9.))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .rounded_l_full()
                         .cursor_pointer().filled_wash()
                         .on_click(cx.listener(move |this, _, _, cx| this.start_merge_method(&reference, name.clone(), cx)))
                         .child(method.label()),
@@ -521,6 +525,10 @@ impl MainWindow {
                     div()
                         .id("merge-options")
                         .px(px(9.))
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .rounded_r_full()
                         .cursor_pointer().filled_wash()
                         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), options(this), cx)))
                         .child(icon(Icon::ChevronDown, 11., text)),

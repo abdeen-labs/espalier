@@ -919,8 +919,8 @@ impl MainWindow {
         let d = &t.definition;
         let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(self.sheet_title(&title));
         if let Some(message) = message {
-            for paragraph in message.split("\n\n") {
-                header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(paragraph.to_string()));
+            for (ix, paragraph) in message.split("\n\n").enumerate() {
+                header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(crate::selectable::selectable(&t, ("sheet-message", ix), paragraph.to_string())));
             }
         }
         let sheet = self.repo.sheet.as_ref().filter(|_| !self.shows_prompt());
@@ -1019,19 +1019,20 @@ impl MainWindow {
     ) -> gpui::Stateful<Div> {
         let t = self.theme;
         let d = &t.definition;
-        let mark = if selected {
+        let (accent, dot, ground, line) = (t.col(d.palette.accent), t.col(d.palette.prominent_text), t.col(d.background), t.col(d.line2));
+        let is_flat = d.is_frost();
+        let mark = crate::motion::changing("radio", selected, crate::motion::POP, move |selected, before| {
+            let at = before.map_or(1., |(_, at)| at);
+            let on = if *selected { crate::motion::curve(at) } else { 1. - crate::motion::curve(at) };
+            let scale = if is_flat { 1. } else { crate::motion::pop(at) };
+            let ring = div().absolute().inset(px(RADIO_SIZE * (1. - scale) / 2.)).rounded_full();
             div()
+                .relative()
                 .size(px(RADIO_SIZE))
                 .flex_shrink_0()
-                .rounded_full()
-                .bg(t.col(d.palette.accent))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().size(px(CHOICE_DOT)).rounded_full().bg(t.col(d.palette.prominent_text)))
-        } else {
-            div().size(px(RADIO_SIZE)).flex_shrink_0().rounded_full().bg(t.col(d.background)).border(px(1.5)).border_color(t.col(d.line2))
-        };
+                .child(ring.bg(crate::motion::mix(ground, accent, on)).border(px(1.5)).border_color(crate::motion::mix(line, accent, on)))
+                .child(div().absolute().inset(px((RADIO_SIZE - CHOICE_DOT) / 2.)).rounded_full().bg(dot).opacity(on))
+        });
         let accent_border = hsla(t.c(d.palette.accent).with_alpha(0.35));
         div()
             .id(id)

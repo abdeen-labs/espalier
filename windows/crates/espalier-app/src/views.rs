@@ -640,6 +640,9 @@ impl Render for MainWindow {
                 } else {
                     self.get_started(cx).into_any_element()
                 };
+                if self.rows_move() {
+                    window.request_animation_frame();
+                }
                 let toast = self.moving_toast(cx);
                 let alert = self.moving_alert(cx);
                 let popover = self.moving_popover(cx);
@@ -682,6 +685,7 @@ impl Render for MainWindow {
         let palette = self.moving_palette(cx);
         let rail_popover = self.moving_rail_popover(&snapshot, cx);
         let whitespace_hint = self.moving_hint(cx);
+        let cards = self.moving_cards(window, cx);
         let ai_conflicts = self.ai_conflicts_layer(cx);
         let sheet = self.moving_sheet(cx);
         let menu = self.moving_menu(window, cx);
@@ -694,28 +698,32 @@ impl Render for MainWindow {
                     .min_h_0()
                     .flex()
                     .map(|row| {
-                        if self.shows_sidebar && !self.shows_rail() && !self.is_sidebar_hidden() {
-                            row.child(self.sidebar(&snapshot, cx))
-                        } else {
-                            let edge = if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR };
-                            row.map(|row| if self.shows_rail() { row.child(self.icon_rail(Some(&snapshot), cx)) } else { row.pl(px(edge)) })
+                        if self.shows_rail() {
+                            return row.child(self.icon_rail(Some(&snapshot), cx));
                         }
+                        // The sidebar is cut to its width as it goes, and
+                        // the cards keep the window's edge without it.
+                        let edge = if t.definition.is_frost() { INSET_MARGIN } else { WINDOW_EDGE - AFTER_SIDEBAR };
+                        let shows = self.shows_sidebar && !self.is_sidebar_hidden();
+                        let sidebar = self.draws_section("sidebar", shows).then(|| self.sidebar(&snapshot, cx));
+                        let full = metrics::columns::SIDEBAR.ideal;
+                        let lasts = if shows { crate::motion::ARRIVE } else { crate::motion::LEAVE };
+                        row.child(crate::motion::tween("sidebar-width", if shows { 1. } else { 0. }, lasts, move |at| {
+                            let column = div().absolute().top_0().right_0().h_full().w(px(full)).flex().children(sidebar);
+                            div().relative().flex_shrink_0().h_full().overflow_hidden().w(px(edge + (full - edge) * at)).child(column)
+                        }))
                     })
-                    .child(match self.shelf(cx) {
+                    .child(crate::motion::leaning(self.is_sidebar_hidden(), match self.shelf(cx) {
                         Some(shelf) => div().flex_1().min_w_0().flex().flex_col().child(shelf).child(div().flex_1().min_h_0().flex().child(content)),
                         None => content,
-                    }),
+                    })),
             )
             .children(toast)
             .children(popover)
             .children(rail_popover)
             .children(whitespace_hint)
             .children(palette)
-            .children(self.checks_popover(window, cx))
-            .children(self.sparkle_popover(window, cx))
-            .children(self.hook_output(window, cx))
-            .children(self.fetch_failure_card(window, cx))
-            .children(self.composer_popover(window, cx))
+            .children(cards)
             .children(ai_conflicts)
             .children(sheet)
             .children(alert)
@@ -724,6 +732,9 @@ impl Render for MainWindow {
 }
 
 // MARK: - Pieces
+
+/// Before and after a part of the location control, inside its wash.
+const SEGMENT_PADDING: f32 = 10.;
 
 /// A History row's height and avatar: roomy, or Frost's compact.
 pub(crate) fn history_row_height(t: &Theme) -> f32 {
@@ -980,14 +991,19 @@ impl MainWindow {
 
         let t2 = self.theme;
         let open = matches!(self.popover, Some(crate::home::Popover::Repositories(_)));
+        // How far a part's wash is inside the capsule.
+        let segment_inset = if t.definition.is_frost() { 3. } else { (metrics::control::TOOLBAR - 22.) / 2. };
+        let segment_height = metrics::control::TOOLBAR - 2. * segment_inset;
         let repository = div()
             .id("location-repository")
             .min_w_0()
-            .h_full()
+            .h(px(segment_height))
+            .px(px(SEGMENT_PADDING))
+            .rounded_full()
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer().button_wash(self.hover_color())
+            .cursor_pointer().row_wash(self.hover_color()).dims()
             .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
             .child(icon(if self.is_on_home() { Icon::House } else { Icon::Folder }, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
         let left = self.location_left.clone();
@@ -997,10 +1013,9 @@ impl MainWindow {
             .min_w_0()
             .mr(px(metrics::toolbar::SEARCH_SPACING))
             .h(px(metrics::control::TOOLBAR))
-            .px(px(14.))
+            .px(px(if t.definition.is_frost() { 4. } else { segment_inset }))
             .flex()
             .items_center()
-            .gap(px(8.))
             .rounded_full()
             .bg(t.col(t.definition.quiet_control))
             .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)));
@@ -1033,12 +1048,14 @@ impl MainWindow {
                 let branch = div()
                     .id("location-branch")
                     .min_w_0()
-                    .h_full()
+                    .h(px(segment_height))
+                    .px(px(SEGMENT_PADDING))
+                    .rounded_full()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .when(can_switch, |b| {
-                        b.cursor_pointer().button_wash(self.hover_color()).on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::SwitchBranch, window, cx)))
+                        b.cursor_pointer().row_wash(self.hover_color()).dims().on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::SwitchBranch, window, cx)))
                     })
                     .on_mouse_down(
                         gpui::MouseButton::Right,
@@ -1061,18 +1078,14 @@ impl MainWindow {
             None if self.shown_clone().is_some() => {
                 let name = self.shown_clone().map(|c| crate::home::repository_name(&c.request.path)).unwrap_or_default();
                 location
-                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(format!("Cloning {name}"))))
-                    .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))
+                    .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(format!("Cloning {name}"))).child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))))
             }
             None if self.is_on_home() => location
-                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")))
-                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
+                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).child("Home")).child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))),
             None if self.has_repository() => location
-                .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.display_name(&self.repo.path))))
-                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
+                .child(repository.child(sans(div().min_w_0().truncate(), t, text_style::BODY, name_weight).child(self.store.display_name(&self.repo.path))).child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))),
             None => location
-                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")))
-                .child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3))),
+                .child(repository.child(sans(div(), t, text_style::BODY, name_weight).text_color(t.col(t.definition.text2)).child("Repositories")).child(icon(Icon::ChevronDown, 12., t.col(t.definition.text3)))),
         };
         bar = bar.children(self.home_button(cx)).child(location);
 
@@ -1139,13 +1152,13 @@ impl MainWindow {
                     let badge = self.fetch_failure().is_some().then(|| div().absolute().top(px(-4.)).right(px(-5.)).child(icon(Icon::StatusWarning, 9., t.col(t.definition.modified))));
                     div().relative().child(icon(glyph, 15., t.col(text))).children(badge).into_any_element()
                 })
-                .child(sans(div(), t, text_style::BODY, t.definition.prominent_button_weight).child(label));
-            let count_pill = |count: String| {
-                let count = mono(div(), t, 11.0, 600).child(count);
+                .child(crate::motion::rolling("sync-title", label, move |label| sans(div(), &t2, text_style::BODY, t2.definition.prominent_button_weight).child(label.to_string())));
+            let count_pill = |name: &'static str, count: String| {
+                let count = crate::motion::rolling(name, count, move |count| mono(div(), &t2, 11.0, 600).child(count.to_string()));
                 if t.definition.is_frost() {
-                    count.opacity(0.9)
+                    div().opacity(0.9).child(count)
                 } else {
-                    count.px(px(6.)).rounded_full().bg(hsla(t.c(text).with_alpha(0.22)))
+                    div().px(px(6.)).rounded_full().bg(hsla(t.c(text).with_alpha(0.22))).child(count)
                 }
             };
             // "Fetched 2 minutes ago", beside a button about commits.
@@ -1180,7 +1193,7 @@ impl MainWindow {
             }
             let has_counts = pills.iter().any(|(_, count)| *count > 0);
             for (arrow, count) in pills.into_iter().filter(|(_, count)| *count > 0) {
-                push = push.child(count_pill(format!("{arrow}{count}")));
+                push = push.child(count_pill(arrow, format!("{arrow}{count}")));
             }
             // The split button's other half: a hairline, and its menu.
             if self.toolbar_operation().is_none() && !self.sync_menu().is_empty() {
@@ -1218,11 +1231,28 @@ impl MainWindow {
                         .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleInspector, window, cx)))
                         .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
                 }))
-                .child(icon(Icon::More, 17., t.col(t.definition.text2)))
+                .child(self.more_button(true, cx))
                 .child(div().w(px(WINDOW_EDGE)));
+        } else if self.is_on_home() {
+            bar = bar.child(div().w(px(14.))).child(self.more_button(false, cx)).child(div().w(px(WINDOW_EDGE)));
         }
 
         bar.children(self.caption_buttons())
+    }
+
+    fn more_button(&self, is_repository: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let t = &self.theme;
+        div()
+            .id("more")
+            .flex_shrink_0()
+            .cursor_pointer()
+            .icon_wash(self.hover_color())
+            .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(t, "More")))
+            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                let entries = this.more_menu(is_repository);
+                this.open_menu(gpui::point(event.position().x, px(metrics::toolbar::HEIGHT - 8.)), entries, cx);
+            }))
+            .child(icon(Icon::More, 17., t.col(t.definition.text2)))
     }
 
     /// Windows' caption buttons, quiet glyphs at the toolbar's end.

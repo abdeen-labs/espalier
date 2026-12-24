@@ -832,8 +832,11 @@ impl Table {
         let bar = div().id(("handle", row)).w(px(HANDLE_WIDTH)).h_full().flex_shrink_0().flex();
         let states: Vec<bool> = lines.iter().filter_map(|ix| self.included(*ix)).collect();
         let (Some(first), Some(last)) = (states.first(), states.last()) else { return bar };
-        let color = |on: bool| self.theme.col(if on { INCLUDED } else { self.theme.definition.line2 });
-        let bar = bar.child(div().flex_1().h_full().bg(color(*first))).child(div().flex_1().h_full().bg(color(*last)));
+        let (on, off) = (self.theme.col(INCLUDED), self.theme.col(self.theme.definition.line2));
+        let half = |name: &'static str, is_on: bool| {
+            crate::motion::tween(name, if is_on { 1. } else { 0. }, crate::motion::MARK, move |at| div().flex_1().h_full().bg(crate::motion::mix(off, on, at)))
+        };
+        let bar = bar.child(half("first", *first)).child(half("last", *last));
         if self.staging.as_ref().is_some_and(|s| s.is_enabled) {
             bar.cursor_pointer()
         } else {
@@ -1471,13 +1474,27 @@ impl MainWindow {
                     cx.notify();
                 }))
             });
+        // Another layout, or more lines, fades in; another file is there at
+        // once.
+        let path = pane.source.as_ref().map(|s| s.path().to_string()).unwrap_or_default();
+        let is_expanded = pane.shown.is_some();
+        let table = crate::motion::swapped(
+            gpui::SharedString::from(format!("diff:{path}")),
+            format!("{is_split} {wraps} {is_expanded}"),
+            if is_expanded { crate::motion::ARRIVE } else { crate::motion::LEAVE },
+            div().size_full().child(self.diff_input(table, place, cx)),
+        );
+        let find = self.diff_find_bar(place, cx).map(|bar| {
+            use gpui::AnimationExt;
+            bar.with_animation("find-bar", crate::style::entrance(), |bar, at| bar.opacity(at))
+        });
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(self.diff_input(table, place, cx))
-            .children(self.diff_find_bar(place, cx))
+            .child(table)
+            .children(find)
             .into_any_element()
     }
 }
