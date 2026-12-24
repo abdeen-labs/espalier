@@ -102,8 +102,8 @@ struct HomeScreen: View {
             dismiss: { key in
                 context.app.dismissWork(key)
             },
-            showDismissed: { id in
-                context.app.showDismissedWork(of: id)
+            quietMenu: { repository in
+                HomeContextMenu.content(quiet: repository, context: context)
             }
         )
     }
@@ -268,30 +268,22 @@ enum HomeSteps {
     }
 }
 
-/// A piece of work's context menu on Home: Dismiss for one that needs the
-/// user, Pin or Unpin Repository, the repository popover's menu for its
-/// repository, and for a linked worktree the worktree's menu.
+/// Home's context menus: a piece of work's, and a quiet repository's.
 @MainActor
 enum HomeContextMenu {
+    /// A piece of work's: Dismiss for one that needs the user, Pin or Unpin
+    /// Repository, the repository popover's menu for its repository, and for
+    /// a linked worktree the worktree's menu.
     @MenuBuilder
     static func content(_ key: WorktreeKey, context: WindowContext) -> MenuContent {
         let app = context.app
         let id = key.repositoryID
-        let isPinned = app.worktreeActivity.pinnedRepositoryIDs.contains(id)
         if app.board.needsYou.contains(where: { $0.id == key }) {
             MenuAction("Dismiss") {
                 app.dismissWork(key)
             }
         }
-        MenuAction(isPinned ? "Unpin Repository" : "Pin Repository") {
-            if isPinned {
-                app.worktreeActivity.unpin(id)
-            } else {
-                app.worktreeActivity.pin(id)
-            }
-        }
-        MenuDivider()
-        RepositoryContextMenu.content(entry: .repository(id), context: context)
+        repositoryItems(id, context: context)
         if let repository = app.repository(id), let worktree = linkedWorktree(key, of: repository) {
             MenuDivider()
             WorktreeContextMenu.content(
@@ -300,6 +292,35 @@ enum HomeContextMenu {
                 context: context
             )
         }
+    }
+
+    /// A quiet repository's: Show in Needs You for one with dismissed work,
+    /// Pin or Unpin Repository, and the repository popover's menu.
+    @MenuBuilder
+    static func content(quiet repository: HomeQuietRepository, context: WindowContext) -> MenuContent {
+        if repository.isDismissed {
+            MenuAction("Show in Needs You") {
+                context.app.showDismissedWork(of: repository.id)
+            }
+        }
+        repositoryItems(repository.id, context: context)
+    }
+
+    /// Pin or Unpin Repository, then the repository popover's menu.
+    @MenuBuilder
+    private static func repositoryItems(_ id: RepositoryID, context: WindowContext) -> MenuContent {
+        let activity = context.app.worktreeActivity
+        if activity.isPinned(id) {
+            MenuAction("Unpin Repository") {
+                activity.unpin(id)
+            }
+        } else {
+            MenuAction("Pin Repository") {
+                activity.pin(id)
+            }
+        }
+        MenuDivider()
+        RepositoryContextMenu.content(entry: .repository(id), context: context)
     }
 
     /// The linked worktree `key` is, among the repository's.

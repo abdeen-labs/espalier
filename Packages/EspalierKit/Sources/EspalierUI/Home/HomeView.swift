@@ -30,8 +30,8 @@ struct HomeViewActions {
     var menu: (WorktreeKey) -> MenuContent = { _ in MenuContent() }
     /// Dismisses a card: its work is quiet until it changes.
     var dismiss: (WorktreeKey) -> Void = { _ in }
-    /// Shows a quiet repository's dismissed work in Needs You again.
-    var showDismissed: (RepositoryID) -> Void = { _ in }
+    /// A quiet repository's context menu.
+    var quietMenu: (HomeQuietRepository) -> MenuContent = { _ in MenuContent() }
 }
 
 /// Home's screen, from values.
@@ -78,7 +78,7 @@ struct HomeView: View {
                     HomeQuietSection(
                         content: content,
                         openRepository: actions.openRepository,
-                        showDismissed: actions.showDismissed
+                        menu: actions.quietMenu
                     )
                         .transition(motion.animates ? .opacity : .identity)
                 }

@@ -4,10 +4,11 @@
 // changing now and work waiting on checks; Quiet, its repositories grouped
 // by owner), Quiet alone in a wide window and a narrow one, the board at two
 // columns and at one, nothing needing the user, status off, a
-// long repository and branch name, Fetch All running, and a card whose Push
-// runs. The board is made from plain values through `makePiecesOfWork` and
-// `makeBoard`, as the app makes it, drawn on the backdrop the window shows
-// Home on, with Home holding the keyboard (the focused card's ring).
+// long repository and branch name, Fetch All running, a card whose Push
+// runs, and a quiet repository's context menu. The board is made from plain
+// values through `makePiecesOfWork` and `makeBoard`, as the app makes it,
+// drawn on the backdrop the window shows Home on, with Home holding the
+// keyboard (the focused card's ring).
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
@@ -15,6 +16,7 @@ import Foundation
 import GitKit
 import SwiftUI
 import Testing
+import TestSupport
 @testable import EspalierUI
 
 @Suite("Home", .captures) @MainActor
@@ -33,6 +35,21 @@ struct HomeCaptures {
         let quiet = HomeCaptureBoard.full(needsYou: false, inProgress: false).content()
         draw(quiet, named: "quiet-wide", size: CGSize(width: 1790, height: 520))
         draw(quiet, named: "quiet-narrow", size: CGSize(width: 520, height: 1180))
+    }
+
+    @Test("a quiet repository's context menu, and one's with dismissed work")
+    func quietMenu() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = harness.makeApp()
+            let repository = try await harness.addAndSelect(try await setupTwoCommitRepo(), to: app)
+            let context = AccountCaptureFixtures.context(app)
+            var quiet = HomeQuietRepository(id: repository.id, title: "notes", group: "joe")
+            capture(MenuCard(level: MenuLevel(content: HomeContextMenu.content(quiet: quiet, context: context))), named: "quiet-menu", area: area)
+            quiet.isDismissed = true
+            capture(MenuCard(level: MenuLevel(content: HomeContextMenu.content(quiet: quiet, context: context))), named: "quiet-menu-dismissed", area: area)
+            await app.idle()
+        }
     }
 
     @Test("the board at two columns and at one")

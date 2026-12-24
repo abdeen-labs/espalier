@@ -623,7 +623,7 @@ struct HomeProgressRowView: View {
 struct HomeQuietSection: View {
     let content: HomeContent
     let openRepository: (RepositoryID) -> Void
-    var showDismissed: (RepositoryID) -> Void = { _ in }
+    var menu: (HomeQuietRepository) -> MenuContent = { _ in MenuContent() }
     @Environment(\.numberFormat) private var numberFormat
     @Environment(\.motion) private var motion
 
@@ -644,7 +644,7 @@ struct HomeQuietSection: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             .padding(.horizontal, Metrics.Home.labelInset)
-            HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository, showDismissed: showDismissed)
+            HomeQuietGroups(groups: content.quietGroups, openRepository: openRepository, menu: menu)
         }
     }
 }
@@ -655,7 +655,7 @@ struct HomeQuietSection: View {
 struct HomeQuietGroups: View {
     let groups: [HomeQuietGroup]
     let openRepository: (RepositoryID) -> Void
-    var showDismissed: (RepositoryID) -> Void = { _ in }
+    var menu: (HomeQuietRepository) -> MenuContent = { _ in MenuContent() }
     @Environment(\.scheduler) private var scheduler
     @Environment(\.motion) private var motion
 
@@ -665,7 +665,7 @@ struct HomeQuietGroups: View {
             let now = scheduler.now
             HomeColumns(spacing: Metrics.Home.cardSpacing) {
                 ForEach(groups) { group in
-                    HomeQuietGroupView(group: group, now: now, openRepository: openRepository, showDismissed: showDismissed)
+                    HomeQuietGroupView(group: group, now: now, openRepository: openRepository, menu: menu)
                         .transition(motion.animates ? .opacity : .identity)
                 }
             }
@@ -680,7 +680,7 @@ struct HomeQuietGroupView: View {
     let group: HomeQuietGroup
     let now: Date
     let openRepository: (RepositoryID) -> Void
-    var showDismissed: (RepositoryID) -> Void = { _ in }
+    var menu: (HomeQuietRepository) -> MenuContent = { _ in MenuContent() }
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
@@ -722,8 +722,8 @@ struct HomeQuietGroupView: View {
             ForEach(group.repositories) { repository in
                 HomeQuietRow(repository: repository, now: now) {
                     openRepository(repository.id)
-                } showDismissed: {
-                    showDismissed(repository.id)
+                } menu: {
+                    menu(repository)
                 }
             }
         }
@@ -733,12 +733,12 @@ struct HomeQuietGroupView: View {
 /// A quiet repository: its title, its folder where its group has another
 /// of that title, its branch when it's off its default branch, and when it
 /// last changed at the trailing edge, or "Dismissed" for one with dismissed
-/// work, whose context menu shows it in Needs You again. A click opens it.
+/// work. A click opens it.
 struct HomeQuietRow: View {
     let repository: HomeQuietRepository
     let now: Date
     let open: () -> Void
-    var showDismissed: () -> Void = {}
+    var menu: () -> MenuContent = { MenuContent() }
     @State private var isHovered = false
     @Environment(\.dateTimeFormatting) private var formatting
     @Environment(\.timeZone) private var timeZone
@@ -790,26 +790,7 @@ struct HomeQuietRow: View {
         }
         .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
         .onHover { isHovered = $0 }
-        .modifier(DismissedWorkMenu(isDismissed: repository.isDismissed, show: showDismissed))
-    }
-}
-
-/// The context menu of a quiet repository with dismissed work: Show in
-/// Needs You.
-private struct DismissedWorkMenu: ViewModifier {
-    let isDismissed: Bool
-    let show: () -> Void
-
-    func body(content: Content) -> some View {
-        if isDismissed {
-            content.contextMenuCard {
-                MenuAction("Show in Needs You") {
-                    show()
-                }
-            }
-        } else {
-            content
-        }
+        .contextMenuCard(menu)
     }
 }
 
