@@ -188,3 +188,89 @@ fn locks_are_per_repository() {
     drop(held);
     assert!(locks.try_take(&first).is_some());
 }
+
+/// The question that's open, answered with its button.
+fn confirm(main: &Entity<MainWindow>, cx: &mut TestAppContext) {
+    main.update(cx, |main, cx| {
+        let Some(crate::branches::Sheet::Confirm { action, .. }) = main.repo.sheet.take() else { panic!("nothing is asked") };
+        main.run_confirmed(action, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Someone else pushes a commit to `name`'s server.
+fn push_elsewhere(fixture: &Fixture, name: &str) -> String {
+    let other = fixture.home.path().join(format!("{name}-elsewhere"));
+    fixture.git(fixture.home.path(), &["clone", "-q", fixture.server(name).to_str().unwrap(), other.to_str().unwrap()]);
+    fixture.git(&other, &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "Theirs"]);
+    fixture.git(&other, &["push", "-q", "origin", "main"]);
+    fixture.head(&other)
+}
+
+#[gpui::test]
+fn a_force_push_replaces_only_what_the_rewrite_began_from(cx: &mut TestAppContext) {
+    for is_overtaken in [false, true] {
+        let fixture = Fixture::new();
+        let first = fixture.repository("first");
+        let (_, main) = fixture.open(&first, cx);
+        main.update(cx, |main, cx| {
+            main.store.repositories.push(crate::store::RepositoryRecord { path: first.clone(), ..Default::default() });
+            main.toggle_amend(cx);
+        });
+        confirm(&main, cx);
+        type_summary(&main, "Reworded", cx);
+        main.update(cx, |main, cx| main.commit_now(cx));
+        cx.run_until_parked();
+        assert_eq!(fixture.git(&first, &["log", "-1", "--format=%s"]), "Reworded");
+        main.update(cx, |main, cx| {
+            assert!(matches!(main.sync_action(), Some(espalier_git::SyncAction::ForcePush { .. })));
+            main.request_force_push(cx);
+        });
+        // Pushed and fetched while the question is open.
+        let theirs = is_overtaken.then(|| push_elsewhere(&fixture, "first"));
+        fixture.git(&first, &["fetch", "-q"]);
+        main.update(cx, |main, cx| main.refresh(cx));
+        cx.run_until_parked();
+        confirm(&main, cx);
+        let expected = theirs.unwrap_or_else(|| fixture.head(&first));
+        assert_eq!(fixture.head(&fixture.server("first")), expected);
+    }
+}
+
+#[gpui::test]
+fn a_push_after_the_upstream_is_deleted_goes_back_where_it_was(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let first = fixture.repository("first");
+    let fork = fixture.server("fork");
+    fixture.git(&first, &["init", "--bare", "-b", "main", fork.to_str().unwrap()]);
+    fixture.git(&first, &["remote", "add", "zfork", fork.to_str().unwrap()]);
+    fixture.git(&first, &["stash", "-q"]);
+    fixture.git(&first, &["switch", "-qc", "tides"]);
+    fixture.git(&first, &["push", "-q", "-u", "zfork", "tides:theirs"]);
+    fixture.git(&fork, &["update-ref", "-d", "refs/heads/theirs"]);
+    fixture.git(&first, &["fetch", "-q", "--prune", "zfork"]);
+    let (_, main) = fixture.open(&first, cx);
+    main.update(cx, |main, cx| main.run_sync(cx));
+    cx.run_until_parked();
+
+    let tip = fixture.git(&first, &["rev-parse", "tides"]);
+    assert_eq!(fixture.git(&fork, &["rev-parse", "theirs"]), tip);
+    assert_eq!(fixture.git(&first, &["rev-parse", "--abbrev-ref", "tides@{upstream}"]), "zfork/theirs");
+    assert_eq!(fixture.git(&fixture.server("first"), &["branch", "--list", "tides"]), "");
+}
+
+#[gpui::test]
+fn amending_ends_when_head_moves(cx: &mut TestAppContext) {
+    let fixture = Fixture::new();
+    let first = fixture.repository("first");
+    let (_, main) = fixture.open(&first, cx);
+    type_summary(&main, "Set aside", cx);
+    main.update(cx, |main, cx| main.toggle_amend(cx));
+    confirm(&main, cx);
+    assert_eq!(summary(&main, cx), "First");
+    fixture.git(&first, &["commit", "-q", "--allow-empty", "-m", "In a terminal"]);
+    main.update(cx, |main, cx| main.refresh(cx));
+    cx.run_until_parked();
+    main.read_with(cx, |main, _| assert!(main.repo.changes.amending.is_none()));
+    assert_eq!(summary(&main, cx), "Set aside");
+}

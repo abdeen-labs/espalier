@@ -164,6 +164,9 @@ impl MainWindow {
                 };
                 return Some(FileConflict::Manual { deleted_on });
             }
+            if s.unmergeable.contains(&file.path) {
+                return Some(FileConflict::Manual { deleted_on: None });
+            }
             let markers = s.conflict_markers.get(&file.path).copied().unwrap_or(0);
             return Some(if markers > 0 { FileConflict::Markers(markers) } else { FileConflict::Resolved { undoable: false } });
         }
@@ -425,7 +428,9 @@ impl MainWindow {
                         entries.push(MenuEntry::item(names.version_title(side), MenuAction::UseSide { path: file.path.clone(), side }));
                     }
                 }
-                if matches!(self.file_conflict(file), Some(FileConflict::Markers(_))) {
+                // A file without markers may have been merged in another app.
+                let is_deletion = matches!(&file.status, FileEntry::Conflicted { action, .. } if is_deletion_conflict(*action));
+                if !is_deletion {
                     entries.push(MenuEntry::item("Mark as Resolved", MenuAction::MarkResolved(file.path.clone())));
                 }
             }
@@ -621,12 +626,20 @@ impl MainWindow {
                 FileEntry::Conflicted { action: espalier_git::UnmergedEntrySummary::DeletedByUs, .. } => (Side::Ours, Side::Theirs),
                 _ => (Side::Theirs, Side::Ours),
             };
-            let message = format!(
+            let is_deletion = matches!(&file.status, FileEntry::Conflicted { action, .. } if is_deletion_conflict(*action));
+            let message = if !is_deletion {
+                format!(
+                    "{} and {} both changed this file, and it can't be merged as text.{}",
+                    names.name(Side::Ours),
+                    names.name(Side::Theirs),
+                    if self.has_sides() { " Choose a version with Resolve." } else { " Mark it as resolved once it's how you want it." }
+                )
+            } else { format!(
                 "{} deleted this file and {} changed it.{}",
                 names.name(deleted),
                 names.name(kept),
                 if self.has_sides() { " Choose a version with Resolve." } else { "" }
-            );
+            ) };
             return Some(
                 div()
                     .flex_1()

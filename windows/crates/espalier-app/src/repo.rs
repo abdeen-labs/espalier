@@ -1,6 +1,6 @@
 // What the window shows of a repository, loaded with the bundled git.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use espalier_core::graph::{is_first_node_of_track, GraphCommit, GraphLayout, GraphOptions};
@@ -130,6 +130,8 @@ pub struct RepoSnapshot {
     pub git_dir: std::path::PathBuf,
     /// Each conflicted file's conflicts left in its text.
     pub conflict_markers: HashMap<String, usize>,
+    /// The conflicted files that can't have markers, such as images.
+    pub unmergeable: HashSet<String>,
 }
 
 /// How many commits History loads at a time.
@@ -345,6 +347,11 @@ impl RepoSnapshot {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let in_progress = espalier_git::in_progress(&git_dir);
+        let unmergeable = if status.files.iter().any(espalier_git::is_conflicted) {
+            espalier_git::unmergeable_files(runtime, path, &ExecOptions::default())?
+        } else {
+            Default::default()
+        };
         let conflict_markers = status
             .files
             .iter()
@@ -383,6 +390,7 @@ impl RepoSnapshot {
             in_progress,
             git_dir,
             conflict_markers,
+            unmergeable,
         })
     }
 

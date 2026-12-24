@@ -358,3 +358,97 @@ fn branches_and_tags_a_commit() {
     delete_tag(&repo.rt, repo.path(), "v1.0", &repo.opts).unwrap();
     assert!(repo.git(&["tag"]).trim().is_empty());
 }
+
+#[test]
+fn squashing_into_a_newer_commit_keeps_the_order_they_were_made_in() {
+    let repo = Repo::new();
+    repo.change("a.txt", "zero\n", "Start");
+    let one = repo.change("a.txt", "one\n", "One");
+    repo.change("b.txt", "b\n", "Between");
+    let two = repo.change("a.txt", "two\n", "Two");
+    repo.change("c.txt", "c\n", "Last");
+    // Each commit changes the line the one before it wrote, so another
+    // order conflicts.
+    assert_eq!(squash(&repo.rt, repo.path(), &[one], &two, "", &repo.opts).unwrap(), OperationResult::Completed);
+    assert_eq!(repo.subjects(), ["Last", "One", "Between", "Start"]);
+    assert_eq!(repo.git(&["log", "-1", "--skip=1", "--format=%B"]).trim(), "One\n\nTwo");
+    assert_eq!(repo.committed("a.txt"), b"two\n");
+    assert!(repo.files().is_empty());
+}
+
+#[test]
+fn a_rewrite_that_fails_without_conflicts_is_aborted() {
+    type Run = fn(&Repo, &[String]) -> Result<OperationResult, espalier_git::GitError>;
+    let cases: [(&str, Run); 4] = [
+        ("squash", |r, s| squash(&r.rt, r.path(), &[s[3].clone()], &s[1], "Both", &r.opts)),
+        ("reorder", |r, s| reorder(&r.rt, r.path(), &[s[3].clone()], Some(&s[1]), &r.opts)),
+        ("cherry-pick", |r, s| cherry_pick(&r.rt, r.path(), &[s[4].clone()], &r.opts)),
+        ("revert", |r, s| revert(&r.rt, r.path(), &s[3], &r.opts)),
+    ];
+    for (name, run) in cases {
+        let (repo, mut shas) = four();
+        repo.branch("side");
+        shas.push(repo.change("e.txt", "e\n", "Side"));
+        repo.checkout("main");
+        let head = repo.sha("HEAD");
+        // A commit message hook runs for each of them.
+        fs::write(repo.path().join(".git/hooks/prepare-commit-msg"), "#!/bin/sh\necho refused >&2\nexit 1\n").unwrap();
+        let error = run(&repo, &shas).unwrap_err();
+        assert!(error.to_string().contains("refused"), "{name}: {error}");
+        assert_eq!(repo.progress(), None, "{name}");
+        assert_eq!(repo.sha("HEAD"), head, "{name}");
+        assert_eq!(repo.sha("main"), head, "{name}");
+        assert!(repo.files().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_squash_whose_changes_cancel_out_is_aborted() {
+    let repo = Repo::new();
+    repo.change("a.txt", "one\n", "Start");
+    let there = repo.change("a.txt", "two\n", "There");
+    let back = repo.change("a.txt", "one\n", "And back");
+    assert!(squash(&repo.rt, repo.path(), &[back.clone()], &there, "Nothing", &repo.opts).is_err());
+    assert_eq!(repo.progress(), None);
+    assert_eq!(repo.sha("HEAD"), back);
+}
+
+#[test]
+fn nothing_starts_over_an_operation_in_progress() {
+    let repo = Repo::new();
+    let start = repo.change("a.txt", "one\n", "Start");
+    repo.branch("side");
+    let side = repo.change("a.txt", "side\n", "Side");
+    repo.checkout("main");
+    let two = repo.change("a.txt", "two\n", "Two");
+    assert_eq!(cherry_pick(&repo.rt, repo.path(), &[side], &repo.opts).unwrap(), OperationResult::Conflicts);
+    assert!(revert(&repo.rt, repo.path(), &two, &repo.opts).is_err());
+    assert!(squash(&repo.rt, repo.path(), &[two], &start, "", &repo.opts).is_err());
+    assert_eq!(repo.progress(), Some(InProgress::CherryPick));
+}
+
+#[test]
+fn a_revert_that_cant_be_committed_leaves_other_changes_alone() {
+    let (repo, s) = four();
+    fs::write(repo.path().join(".git/hooks/prepare-commit-msg"), "#!/bin/sh\nexit 1\n").unwrap();
+    repo.write("a.txt", b"edited\n");
+    repo.write("new.txt", b"new\n");
+    assert!(revert(&repo.rt, repo.path(), &s[3], &repo.opts).is_err());
+    assert_eq!(fs::read(repo.path().join("a.txt")).unwrap(), b"edited\n");
+    assert!(repo.exists("new.txt") && repo.exists("d.txt"));
+    assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn a_cherry_pick_blocked_before_its_first_commit_can_be_tried_again() {
+    let (repo, _) = four();
+    repo.branch("side");
+    let picked = [repo.change("e.txt", "e\n", "Five"), repo.change("f.txt", "f\n", "Six")];
+    repo.checkout("main");
+    // In the way of the first.
+    repo.write("e.txt", b"mine\n");
+    assert!(cherry_pick(&repo.rt, repo.path(), &picked, &repo.opts).is_err());
+    assert_eq!(fs::read(repo.path().join("e.txt")).unwrap(), b"mine\n");
+    fs::remove_file(repo.path().join("e.txt")).unwrap();
+    assert_eq!(cherry_pick(&repo.rt, repo.path(), &picked, &repo.opts).unwrap(), OperationResult::Completed);
+}

@@ -340,6 +340,10 @@ pub fn undo_commit(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOpti
     if head != sha {
         return Err(GitError::Parse("Only the latest commit on the branch can be undone.".into()));
     }
+    // A reset would end a cherry-pick, revert or merge without a word.
+    if crate::merging::in_progress(&crate::merging::git_dir(runtime, path, base)?).is_some() {
+        return Err(GitError::Parse("A commit can't be undone while another operation is in progress.".into()));
+    }
     let parents = runtime.git(&["rev-list", "--parents", "-n", "1", sha], path, "getParents", base)?.stdout_text();
     let parent = parents.split_whitespace().nth(1).map(String::from);
     match parent {

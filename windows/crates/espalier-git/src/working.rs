@@ -387,8 +387,9 @@ pub fn create_commit(
 /// How a commit is made.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CommitOptions {
-    /// Replaces HEAD's commit with one holding its changes and the files'.
-    pub amend: bool,
+    /// Replaces this commit, HEAD's, with one holding its changes and the
+    /// files'. Nothing is committed when HEAD is at another by then.
+    pub amend: Option<String>,
     /// Leaves out the pre-commit and commit-msg hooks.
     pub skip_hooks: bool,
     /// Adds a Signed-off-by trailer.
@@ -472,6 +473,12 @@ pub fn commit_files(
     how: &CommitOptions,
     base: &ExecOptions,
 ) -> Result<String, GitError> {
+    if let Some(amended) = &how.amend {
+        let head = runtime.git(&["rev-parse", "HEAD"], path, "getHead", base)?;
+        if head.stdout_text().trim() != amended {
+            return Err(GitError::Parse("The commit being amended isn't the latest one anymore, so nothing was committed.".into()));
+        }
+    }
     // Check every partial file before touching the index.
     for f in files {
         if let Some((diff, _)) = &f.lines {
@@ -490,7 +497,7 @@ pub fn commit_files(
     let mut options = base.clone();
     options.stdin = Some(message.into_bytes());
     let mut args = vec!["commit", "-F", "-"];
-    if how.amend {
+    if how.amend.is_some() {
         args.push("--amend");
     }
     if how.skip_hooks {
@@ -500,7 +507,7 @@ pub fn commit_files(
         args.push("--signoff");
     }
     // An amend with no file chosen rewords the commit.
-    if how.allow_empty || how.amend {
+    if how.allow_empty || how.amend.is_some() {
         args.push("--allow-empty");
     }
     runtime.git(&args, path, "createCommit", &options)?;

@@ -102,7 +102,7 @@ impl MainWindow {
             entries.push(item(
                 if self.repo.changes.amending.is_some() { "Stop Amending" } else { "Amend Commit…" },
                 MenuAction::ToggleAmend,
-                idle,
+                idle && self.can_amend(),
             ));
             entries.push(item("Undo Commit…", MenuAction::UndoCommit(sha.clone()), self.undoable_commit().is_some_and(|c| c.sha == sha)));
         }

@@ -332,7 +332,7 @@ impl MainWindow {
             // Removing a missing one to check out its branch always asks.
             Confirmed::RemoveWorktree { for_branch, .. } => confirm.remove_worktree || for_branch.is_some(),
             Confirmed::RemoveRepository(_) => confirm.remove_repository,
-            Confirmed::ForcePush | Confirmed::Rewrite { .. } | Confirmed::Amend => confirm.force_push,
+            Confirmed::ForcePush { .. } | Confirmed::Rewrite { .. } | Confirmed::Amend => confirm.force_push,
             Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
             Confirmed::CommitFiltered => confirm.commit_filtered,
             Confirmed::ReplaceMessage => confirm.override_message,

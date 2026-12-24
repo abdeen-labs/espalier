@@ -49,8 +49,28 @@ pub struct RepositoryRecord {
     pub is_fork: bool,
 }
 
+/// Why the list isn't what was saved last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListProblem {
+    /// It couldn't be read, and is here now.
+    MovedAside(PathBuf),
+    /// It's there but can't be opened, so nothing is saved over it.
+    CantOpen(String),
+}
+
+impl ListProblem {
+    pub fn message(&self) -> String {
+        match self {
+            Self::MovedAside(path) => format!("Couldn't read the repository list.\n\nThe file was moved to {}, and Espalier started with what it could read of it.", path.display()),
+            Self::CantOpen(why) => format!("Couldn't open the repository list. {why}\n\nChanges to the list won't be saved until Espalier is opened again."),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Store {
+    #[serde(skip)]
+    pub problem: Option<ListProblem>,
     #[serde(default)]
     pub repositories: Vec<RepositoryRecord>,
     #[serde(default)]
@@ -121,14 +141,50 @@ impl Store {
         self.save();
     }
 
+    /// Reads the list. One that can't be read is moved aside, and what could
+    /// be read of it is kept: saving over it would lose the rest.
     pub fn load() -> Self {
-        file()
-            .and_then(|f| std::fs::read(f).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+        file().map(|f| Self::load_from(&f)).unwrap_or_default()
+    }
+
+    fn load_from(path: &Path) -> Self {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            // Perhaps another program has it open. It stays as it is.
+            Err(error) => return Self { problem: Some(ListProblem::CantOpen(error.to_string())), ..Default::default() },
+        };
+        if let Ok(store) = serde_json::from_slice(&bytes) {
+            return store;
+        }
+        let mut store = Self::salvaged(&bytes);
+        let aside = (1..).map(|n| path.with_file_name(format!("repositories-unreadable-{n}.json"))).find(|p| !p.exists());
+        store.problem = match aside.map(|aside| std::fs::rename(path, &aside).map(|()| aside)) {
+            Some(Ok(aside)) => Some(ListProblem::MovedAside(aside)),
+            Some(Err(error)) => Some(ListProblem::CantOpen(error.to_string())),
+            None => None,
+        };
+        store.save();
+        store
+    }
+
+    /// The fields and repositories that can be read of a list that as a
+    /// whole can't.
+    fn salvaged(bytes: &[u8]) -> Self {
+        use serde_json::{Map, Value};
+        let Ok(Value::Object(mut fields)) = serde_json::from_slice(bytes) else { return Self::default() };
+        if let Some(Value::Array(repositories)) = fields.get_mut("repositories") {
+            repositories.retain(|r| RepositoryRecord::deserialize(r).is_ok());
+        }
+        fields.retain(|name, value| Self::deserialize(Value::Object(Map::from_iter([(name.clone(), value.clone())]))).is_ok());
+        serde_json::from_value(Value::Object(fields)).unwrap_or_default()
     }
 
     pub fn save(&self) {
+        // A list that's still there but couldn't be opened isn't replaced.
+        if matches!(self.problem, Some(ListProblem::CantOpen(_))) {
+            return;
+        }
         let Some(path) = file() else { return };
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
@@ -198,4 +254,42 @@ impl Store {
 /// Developer in the home folder, as on the Mac.
 pub fn default_location() -> PathBuf {
     std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Developer")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unreadable_list_is_moved_aside_and_what_can_be_read_is_kept() {
+        let path = file().unwrap();
+        let one = r#"{"path":"C:/one"}"#;
+        let cases = [
+            ("cut short", format!(r#"{{"repositories":[{one},"#), 0),
+            ("one bad repository", format!(r#"{{"repositories":[{one},{{"path":7}}],"selected":"C:/one"}}"#), 1),
+            ("another bad field", format!(r#"{{"repositories":[{one}],"recent":"no"}}"#), 1),
+        ];
+        for (ix, (case, text, kept)) in cases.into_iter().enumerate() {
+            std::fs::write(&path, &text).unwrap();
+            let store = Store::load();
+            assert_eq!(store.repositories.len(), kept, "{case}");
+            let Some(ListProblem::MovedAside(aside)) = &store.problem else { panic!("{case}: {:?}", store.problem) };
+            assert_eq!(std::fs::read_to_string(aside).unwrap(), text, "{case}");
+            assert!(aside.to_string_lossy().contains(&format!("-{}.", ix + 1)), "{case}: none replaces another");
+            store.save();
+            assert_eq!(Store::load().repositories.len(), kept, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_list_that_cant_be_opened_is_never_saved_over() {
+        let path = file().unwrap();
+        // A folder in its place can't be read as a file.
+        std::fs::create_dir(&path).unwrap();
+        let mut store = Store::load();
+        assert!(matches!(store.problem, Some(ListProblem::CantOpen(_))));
+        store.add(Path::new("C:/new"), None);
+        assert!(path.is_dir());
+        assert!(!path.with_extension("json.tmp").exists());
+    }
 }

@@ -2,6 +2,7 @@
 // GitKit's GitMerge, GitRebase and GitStage (stageManualConflictResolution)
 // and EspalierCore's MergeOperation, RebaseOperation and ConflictState.
 
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::changes::literal_pathspec;
@@ -178,6 +179,13 @@ fn rebase_options(base: &ExecOptions) -> ExecOptions {
     options
 }
 
+/// Whether git stopped for conflicts, not a failing hook or signature. With
+/// `rerere.autoupdate` git may have resolved and staged them already.
+pub(crate) fn stopped_on_conflicts(runtime: &GitRuntime, path: &Path, out: &crate::GitOutput, base: &ExecOptions) -> Result<bool, GitError> {
+    let says_so = |text: String| text.lines().any(|l| l.starts_with("CONFLICT ("));
+    Ok(says_so(out.stdout_text()) || says_so(out.stderr_text()) || !conflicted_files(runtime, path, base)?.is_empty())
+}
+
 fn rebase_result(runtime: &GitRuntime, path: &Path, out: crate::GitOutput, name: &str, base: &ExecOptions) -> Result<OperationResult, GitError> {
     let stdout = out.stdout_text();
     if out.exit_code == 0 {
@@ -187,18 +195,66 @@ fn rebase_result(runtime: &GitRuntime, path: &Path, out: crate::GitOutput, name:
         return Ok(OperationResult::Completed);
     }
     let dir = git_dir(runtime, path, base)?;
-    if matches!(in_progress(&dir), Some(InProgress::Rebase { .. })) {
+    if matches!(in_progress(&dir), Some(InProgress::Rebase { .. })) && stopped_on_conflicts(runtime, path, &out, base)? {
         return Ok(OperationResult::Conflicts);
     }
     Err(GitError::Failed { name: name.into(), exit_code: out.exit_code, stderr: format!("{stdout}{}", out.stderr_text()) })
+}
+
+/// Whether nothing is staged: the index matches HEAD.
+fn index_matches_head(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> bool {
+    runtime.git(&["diff", "--cached", "--quiet", "HEAD", "--"], path, "indexMatchesHead", base).is_ok()
+}
+
+/// Runs `start`, which begins a `command` ("rebase", "cherry-pick" or
+/// "revert"). When it fails, what git left half done is put back, so the
+/// branch and the files are as they were. Nothing starts while another
+/// operation is in progress: aborting would end that one.
+pub(crate) fn begin_operation(
+    runtime: &GitRuntime,
+    path: &Path,
+    command: &str,
+    base: &ExecOptions,
+    start: impl FnOnce() -> Result<OperationResult, GitError>,
+) -> Result<OperationResult, GitError> {
+    let dir = git_dir(runtime, path, base)?;
+    if let Some(operation) = in_progress(&dir) {
+        return Err(GitError::Parse(format!("Finish or abort the {} first.", operation.name().to_lowercase())));
+    }
+    // One blocked before its first commit leaves only this folder. One
+    // that was there before isn't this operation's.
+    let sequencer = dir.join("sequencer");
+    let had_sequencer = sequencer.exists();
+    let nothing_staged = index_matches_head(runtime, path, base);
+    let result = start();
+    if result.is_err() {
+        // What stopped the operation mustn't stop putting it back.
+        let base = ExecOptions { stop: None, ..base.clone() };
+        let restored = if in_progress(&dir).is_some() || (sequencer.exists() && !had_sequencer) {
+            runtime.git(&[command, "--abort"], path, "abortFailedOperation", &base)
+        } else if command == "revert" && nothing_staged && !index_matches_head(runtime, path, &base) {
+            // A revert that couldn't be committed stays staged with no
+            // REVERT_HEAD, so nothing could abort it, and the next commit
+            // would carry it. Other local changes stay.
+            runtime.git(&["reset", "--merge", "HEAD"], path, "rollBackUncommittedRevert", &base)
+        } else {
+            return result;
+        };
+        if restored.is_err() {
+            log::error!("A failed {command} couldn't be put back");
+        }
+    }
+    result
 }
 
 /// Rebases the current branch onto `onto` (a branch's full ref, so a tag
 /// of the same name isn't taken). Stops on conflicts.
 pub fn rebase(runtime: &GitRuntime, path: &Path, onto_ref: &str, base: &ExecOptions) -> Result<OperationResult, GitError> {
     let options = rebase_options(base);
-    let out = runtime.git(&["-c", "rebase.backend=merge", "rebase", "--", onto_ref], path, "rebase", &options)?;
-    rebase_result(runtime, path, out, "rebase", base)
+    begin_operation(runtime, path, "rebase", base, || {
+        let out = runtime.git(&["-c", "rebase.backend=merge", "rebase", "--", onto_ref], path, "rebase", &options)?;
+        rebase_result(runtime, path, out, "rebase", base)
+    })
 }
 
 pub fn abort_rebase(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
@@ -215,19 +271,66 @@ pub fn continue_rebase(runtime: &GitRuntime, path: &Path, base: &ExecOptions) ->
     rebase_result(runtime, path, out, "continueRebase", base)
 }
 
+/// The conflicted files git can't put conflict markers in: binary ones,
+/// links and submodules. The working copy has one side's version, and
+/// nothing in it says that the other side is missing.
+pub fn unmergeable_files(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<HashSet<String>, GitError> {
+    // `<mode> <object> <stage>\t<path>`, for each side of each file.
+    let listed = runtime.git(&["ls-files", "--unmerged", "--full-name", "-z", "--", ":/"], path, "getUnmergedVersions", base)?.stdout_text();
+    let mut versions: BTreeMap<&str, [Option<(&str, &str)>; 2]> = BTreeMap::new();
+    for entry in listed.split('\0') {
+        let Some((about, name)) = entry.split_once('\t') else { continue };
+        let mut about = about.split(' ');
+        let (Some(mode), Some(object), Some(stage)) = (about.next(), about.next(), about.next()) else { continue };
+        match stage {
+            "2" => versions.entry(name).or_default()[0] = Some((mode, object)),
+            "3" => versions.entry(name).or_default()[1] = Some((mode, object)),
+            _ => {}
+        }
+    }
+    let both: Vec<_> = versions.iter().filter_map(|(name, [ours, theirs])| Some((*name, (*ours)?, (*theirs)?))).collect();
+    let mut found = HashSet::new();
+    if both.is_empty() {
+        return Ok(found);
+    }
+    // `merge=binary`, or `-merge`, has git take a side whole.
+    let mut options = base.clone();
+    options.stdin = Some(both.iter().flat_map(|(name, ..)| name.bytes().chain([0])).collect());
+    let attributes = runtime.git(&["check-attr", "--stdin", "-z", "merge"], path, "getMergeDrivers", &options)?.stdout_text();
+    let fields: Vec<&str> = attributes.split('\0').collect();
+    found.extend(fields.chunks_exact(3).filter(|f| matches!(f[2], "unset" | "binary")).map(|f| f[0].to_string()));
+    for (name, (our_mode, ours), (their_mode, theirs)) in both {
+        let is_file = |mode: &str| mode.starts_with("100");
+        if !is_file(our_mode) || !is_file(their_mode) {
+            found.insert(name.to_string());
+        } else if ours != theirs && !found.contains(name) {
+            // Binary versions count as `-` lines.
+            let counts = runtime.git(&["diff", "--no-ext-diff", "--no-textconv", "--numstat", ours, theirs], path, "getBinaryPaths", base)?;
+            if counts.stdout_text().starts_with("-\t-") {
+                found.insert(name.to_string());
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Stages the changes to tracked files (resolved conflicts included),
-/// refusing while a file still has conflicts: markers in its text, or a
-/// deletion conflict with no side taken. Staging such a file would tell
-/// git it's resolved.
+/// refusing while a file still has conflicts: markers in its text, a
+/// deletion conflict, or a file without markers, with no side taken.
+/// Staging such a file would tell git it's resolved.
 pub(crate) fn stage_tracked(runtime: &GitRuntime, path: &Path, base: &ExecOptions) -> Result<(), GitError> {
     let status = get_status(runtime, path, true)?.unwrap_or_default();
+    let unmergeable = if status.files.iter().any(is_conflicted) { unmergeable_files(runtime, path, base)? } else { HashSet::new() };
     for file in status.files.iter().filter(|f| is_conflicted(f)) {
         let FileEntry::Conflicted { action, .. } = &file.status else { continue };
-        let unresolved = if is_deletion_conflict(*action) {
-            true
-        } else {
-            std::fs::read(path.join(&file.path)).map(|b| conflict_marker_count(&String::from_utf8_lossy(&b)) > 0).unwrap_or(false)
-        };
+        let unresolved = is_deletion_conflict(*action)
+            || unmergeable.contains(&file.path)
+            || match std::fs::read(path.join(&file.path)) {
+                Ok(bytes) => conflict_marker_count(&String::from_utf8_lossy(&bytes)) > 0,
+                // Deleted to resolve it. One that can't be read may have
+                // markers.
+                Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+            };
         if unresolved {
             return Err(GitError::Parse(format!("Resolve the conflicts in {} first.", file.path)));
         }

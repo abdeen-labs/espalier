@@ -704,7 +704,7 @@ impl MainWindow {
             C::Commit => done(self.repo.busy.is_none() && self.repo.place == Place::Changes && !self.shows_all_work()),
             C::GenerateMessage => done(self.can_generate_message() && !self.ai.is_generating()),
             C::GoToMessage => done(snapshot.is_some()),
-            C::Amend => done(idle && snapshot.is_some_and(|s| s.status.current_tip.is_some())),
+            C::Amend => done(idle && self.can_amend()),
             C::Edit(edit) => Some(Some(MenuAction::Edit(edit))),
             C::UndoCommit => self.undoable_commit().filter(|_| idle).map(|c| Some(MenuAction::UndoCommit(c.sha.clone()))),
             C::ResetToCommit => from_commit(|a| matches!(a, MenuAction::ResetToCommit(_))),

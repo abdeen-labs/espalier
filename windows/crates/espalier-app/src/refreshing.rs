@@ -94,6 +94,7 @@ impl MainWindow {
                 }
                 if this.repo.refresh.takes(ticket) {
                     this.apply_snapshot(fresh.map(Rc::new));
+                    this.reconcile_amending(cx);
                     this.continue_search(cx);
                     this.settle_stash_restore(cx);
                     cx.notify();

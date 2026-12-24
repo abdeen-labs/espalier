@@ -739,7 +739,7 @@ impl MainWindow {
         let options = &self.repo.changes.options;
         let is_amending = self.repo.changes.amending.is_some();
         let toggle = |label: &str, is_on, option| MenuEntry::choice(label, "", is_on, MenuAction::ToggleCommitOption(option));
-        let can_amend = self.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some());
+        let can_amend = self.can_amend();
         let pushes = self.store.record(&self.repo.path).is_some_and(|r| r.pushes_after_committing);
         let mut entries = vec![
             if can_amend {
@@ -830,8 +830,8 @@ impl MainWindow {
         }
         let (included, placeholder, summary) = self.composer_facts(cx);
         let summary = if summary.is_empty() { placeholder.unwrap_or_default() } else { summary };
-        let amend = self.repo.changes.amending.is_some();
-        if (included.is_empty() && !amend && !self.repo.changes.options.allow_empty) || summary.is_empty() || self.repo.changes.committing || self.repo.busy.is_some() || self.ai.is_generating() {
+        let amend = self.repo.changes.amending.clone();
+        if (included.is_empty() && amend.is_none() && !self.repo.changes.options.allow_empty) || summary.is_empty() || self.repo.changes.committing || self.repo.busy.is_some() || self.ai.is_generating() {
             return;
         }
         let Some(runtime) = self.runtime.clone() else { return };
@@ -839,7 +839,7 @@ impl MainWindow {
         let message = if description.trim().is_empty() { summary } else { format!("{summary}\n\n{description}") };
         let files = self.files_to_commit();
         let path = self.repo.path.clone();
-        if amend {
+        if amend.is_some() {
             self.begin_rewrite();
         }
         self.repo.changes.committing = true;

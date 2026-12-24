@@ -348,6 +348,17 @@ impl MainWindow {
         if missing_git {
             this.repo.notice = Some(crate::branches::Notice::error("Espalier couldn't find its copy of Git.".into()));
         }
+        if let Some(problem) = &this.store.problem {
+            let notice = crate::branches::Notice::error(problem.message());
+            let window = cx.entity().downgrade();
+            // After the repository that opens, which has its own.
+            cx.defer(move |cx| {
+                window.update(cx, |this, cx| {
+                    this.repo.notice = Some(notice);
+                    cx.notify();
+                }).ok();
+            });
+        }
         // The folder it was started with, else the repository open last.
         let opens_home = path.is_none() && this.store.preferences.shows_home;
         if let Some(path) = path {
@@ -389,6 +400,7 @@ impl MainWindow {
                 this.in_repository(&path, cx, |this, cx| {
                     if this.repo.refresh.takes(ticket) {
                         this.apply_snapshot(fresh.map(Rc::new));
+                        this.reconcile_amending(cx);
                         this.continue_search(cx);
                     }
                     then(this, cx);
@@ -440,6 +452,7 @@ impl MainWindow {
         self.reconcile_stash();
         self.reconcile_undo();
         self.reconcile_tags();
+        self.reconcile_rewrites();
     }
 
     /// Writes git's commit-graph file in the background when History shows a

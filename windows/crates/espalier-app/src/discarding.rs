@@ -40,7 +40,8 @@ pub enum Confirmed {
     DeleteBranch { name: String, upstream: Option<(String, String)>, include_upstream: bool },
     RemoveWorktree { path: std::path::PathBuf, force: bool, is_missing: bool, for_branch: Option<String> },
     RemoveRepository(std::path::PathBuf),
-    ForcePush,
+    /// The branch, and the commit its upstream has to be at still.
+    ForcePush { branch: String, lease: Option<String> },
     /// Aborts an operation whose conflicts were partly resolved.
     AbortOperation,
     DeleteRemoteBranch { remote: String, branch: String },
@@ -115,7 +116,7 @@ impl Confirmed {
                 | Confirmed::DiscardPermanently(_)
                 | Confirmed::DiscardLines { .. }
                 | Confirmed::DiscardStash { .. }
-                | Confirmed::ForcePush
+                | Confirmed::ForcePush { .. }
                 | Confirmed::Rewrite { .. }
                 | Confirmed::Amend
                 | Confirmed::DeleteRemoteBranch { .. }
@@ -298,7 +299,7 @@ impl MainWindow {
             Confirmed::DeleteBranch { name, upstream, include_upstream } => self.delete_branch_now(name, upstream.filter(|_| include_upstream), cx),
             Confirmed::RemoveWorktree { path, force, is_missing, for_branch } => self.remove_worktree_now(path, force, is_missing, for_branch, cx),
             Confirmed::RemoveRepository(path) => self.remove_repository(&path, cx),
-            Confirmed::ForcePush => self.force_push_now(cx),
+            Confirmed::ForcePush { branch, lease } => self.force_push_now(branch, lease, cx),
             Confirmed::AbortOperation => self.abort_operation_now(cx),
             Confirmed::InitializeLfs { paths, answer } => self.initialize_lfs_now(paths, answer, cx),
             Confirmed::UpdateLfsFilters(paths) => self.update_lfs_filters(paths, cx),
@@ -358,12 +359,28 @@ impl MainWindow {
     /// been pushed and nothing is being amended.
     pub(crate) fn undoable_commit(&self) -> Option<&espalier_git::Commit> {
         let snapshot = self.repo.snapshot.as_ref().ok()?;
-        if self.repo.changes.amending.is_some() {
+        // Resetting would lose the operation that waits on conflicts.
+        if self.repo.changes.amending.is_some() || snapshot.in_progress.is_some() {
             return None;
         }
         let tip = snapshot.status.current_tip.as_deref()?;
         let head = snapshot.commits.iter().find(|c| c.sha == tip)?;
         snapshot.local_commits.contains(&head.sha).then_some(head)
+    }
+
+    /// Whether there's a commit to amend, and nothing git would rather
+    /// have continued.
+    pub(crate) fn can_amend(&self) -> bool {
+        self.repo.snapshot.as_ref().is_ok_and(|s| s.status.current_tip.is_some() && s.in_progress.is_none())
+    }
+
+    /// Amending ends when HEAD moves from the commit being amended, in a
+    /// terminal say, and what was typed before comes back.
+    pub(crate) fn reconcile_amending(&mut self, cx: &mut Context<Self>) {
+        let (Some(amended), Ok(s)) = (&self.repo.changes.amending, &self.repo.snapshot) else { return };
+        if !self.repo.changes.committing && s.status.current_tip.as_ref() != Some(amended) {
+            self.stop_amending(cx);
+        }
     }
 
     /// Starts amending: the last commit's message goes in the composer.
@@ -372,6 +389,9 @@ impl MainWindow {
         self.choose_all_work(false, cx);
         if self.repo.changes.amending.is_some() {
             self.stop_amending(cx);
+            return;
+        }
+        if !self.can_amend() {
             return;
         }
         let was_pushed = self.repo.snapshot.as_ref().is_ok_and(|s| {

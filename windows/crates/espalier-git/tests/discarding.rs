@@ -13,8 +13,8 @@ use espalier_git::{
     FileToCommit, GitRuntime, LineSelection, Trash, WorkingDirectoryFile,
 };
 
-fn amending() -> CommitOptions {
-    CommitOptions { amend: true, ..Default::default() }
+fn amending(repo: &Repo) -> CommitOptions {
+    CommitOptions { amend: Some(repo.git(&["rev-parse", "HEAD"]).trim().to_string()), ..Default::default() }
 }
 
 struct Repo {
@@ -370,7 +370,7 @@ fn amends_with_more_files_and_a_new_message() {
     repo.commit_all("Add b");
     repo.write("c.txt", b"three\n");
     repo.write("d.txt", b"left out\n");
-    commit_files(&repo.rt, repo.path(), "Add b and c", &[FileToCommit { file: repo.file("c.txt"), lines: None }], &amending(), &repo.opts).unwrap();
+    commit_files(&repo.rt, repo.path(), "Add b and c", &[FileToCommit { file: repo.file("c.txt"), lines: None }], &amending(&repo), &repo.opts).unwrap();
     assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]).trim(), "2", "the commit was replaced, not added to");
     assert_eq!(repo.head_message(), "Add b and c");
     let names = repo.git(&["show", "--name-only", "--format=", "HEAD"]);
@@ -378,7 +378,7 @@ fn amends_with_more_files_and_a_new_message() {
     assert_eq!(repo.files().len(), 1, "d.txt waits");
 
     // An amend with no files rewords.
-    commit_files(&repo.rt, repo.path(), "Reworded", &[], &amending(), &repo.opts).unwrap();
+    commit_files(&repo.rt, repo.path(), "Reworded", &[], &amending(&repo), &repo.opts).unwrap();
     assert_eq!(repo.head_message(), "Reworded");
     assert_eq!(repo.git(&["show", "--name-only", "--format=", "HEAD"]).lines().count(), 2);
 }
@@ -440,4 +440,39 @@ fn the_recycle_bin_takes_a_file_and_refuses_a_network_one() {
     let error = espalier_git::RecycleBin.move_to_trash(&shared).unwrap_err();
     println!("refused: {error}");
     assert!(file.exists(), "a refused file isn't deleted");
+}
+
+#[test]
+fn an_amend_replaces_only_the_commit_it_was_begun_on() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"one\n");
+    repo.commit_all("Start");
+    let how = amending(&repo);
+    // Committed meanwhile, in a terminal.
+    repo.write("a.txt", b"two\n");
+    repo.commit_all("Theirs");
+    repo.write("b.txt", b"b\n");
+    repo.git(&["add", "b.txt"]);
+    assert!(commit_files(&repo.rt, repo.path(), "Mine", &[], &how, &repo.opts).is_err());
+    assert_eq!(repo.head_message(), "Theirs");
+    assert_eq!(repo.git(&["diff", "--cached", "--name-only"]).trim(), "b.txt", "what's staged stays");
+}
+
+#[test]
+fn a_commit_isnt_undone_while_a_cherry_pick_waits() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"one\n");
+    repo.commit_all("Start");
+    repo.git(&["checkout", "-q", "-b", "side"]);
+    repo.write("a.txt", b"side\n");
+    repo.commit_all("Side");
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("a.txt", b"main\n");
+    repo.commit_all("Main");
+    let head = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let side = repo.git(&["rev-parse", "side"]).trim().to_string();
+    assert_eq!(espalier_git::cherry_pick(&repo.rt, repo.path(), &[side], &repo.opts).unwrap(), espalier_git::OperationResult::Conflicts);
+    assert!(undo_commit(&repo.rt, repo.path(), &head, &repo.opts).is_err());
+    assert_eq!(repo.git(&["rev-parse", "HEAD"]).trim(), head);
+    assert!(repo.path().join(".git/CHERRY_PICK_HEAD").exists());
 }

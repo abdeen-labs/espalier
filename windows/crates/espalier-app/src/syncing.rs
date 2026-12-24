@@ -147,6 +147,18 @@ impl MainWindow {
         self.unqueue_tags(&self.repo.path.clone(), &gone);
     }
 
+    /// Forgets the rewritten branches that are gone, or whose upstream
+    /// moved since: forcing would no longer replace just what was rewritten.
+    pub(crate) fn reconcile_rewrites(&mut self) {
+        let Ok(s) = self.repo.snapshot.clone() else { return };
+        let Some(record) = self.store.record_mut(&self.repo.path).filter(|r| !r.rewritten.is_empty() && !s.branches.is_empty()) else { return };
+        let before = record.rewritten.len();
+        record.rewritten.retain(|name, tip| s.upstream_tips.get(name) == Some(tip));
+        if record.rewritten.len() != before {
+            self.store.save();
+        }
+    }
+
     // MARK: Running it
 
     /// Runs `job` like `run`, and offers Stop once git says nothing for a
@@ -233,8 +245,10 @@ impl MainWindow {
     pub(crate) fn push_request(&self) -> Option<PushRequest> {
         let s = self.repo.snapshot.as_ref().ok()?;
         let branch = s.status.current_branch.clone()?;
-        let upstream = s.status.current_upstream_branch.as_deref().filter(|_| s.status.ahead_behind.is_some());
-        let (remote, remote_branch) = match upstream.map(|u| split_upstream(u, &s.remotes)) {
+        // An upstream that's gone from its remote is pushed there again,
+        // under the same name.
+        let upstream = s.status.current_upstream_branch.as_deref().map(|u| split_upstream(u, &s.remotes));
+        let (remote, remote_branch) = match upstream.filter(|(remote, name)| s.remotes.contains(remote) && !name.is_empty()) {
             Some((remote, name)) => (remote, Some(name)),
             None => (s.remotes.first()?.clone(), None),
         };
@@ -317,20 +331,28 @@ impl MainWindow {
     }
 
     pub(crate) fn request_force_push(&mut self, cx: &mut Context<Self>) {
-        let Some(upstream) = self.repo.snapshot.as_ref().ok().and_then(|s| s.status.current_upstream_branch.clone()) else { return };
+        let Ok(s) = &self.repo.snapshot else { return };
+        let (Some(upstream), Some(branch)) = (s.status.current_upstream_branch.clone(), s.status.current_branch.clone()) else { return };
+        // Where the upstream was when the app rewrote the branch, else where
+        // it's shown to be as this is asked: never a commit fetched since.
+        let recorded = self.store.record(&self.repo.path).and_then(|r| r.rewritten.get(&branch).cloned());
+        let lease = recorded.or_else(|| self.upstream_tip(&branch));
         self.ask(Question {
             title: "Force Push?".into(),
             message: format!("Force pushing rewrites the history of {upstream}. Anyone working on this branch will need to reset their local branch to match it."),
             button: "Force Push".into(),
-            action: Confirmed::ForcePush,
+            action: Confirmed::ForcePush { branch, lease },
         }, cx);
     }
 
-    pub(crate) fn force_push_now(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn force_push_now(&mut self, branch: String, lease: Option<String>, cx: &mut Context<Self>) {
         let Some(request) = self.push_request().filter(|r| r.remote_branch.is_some()) else { return };
-        // The commit History shows as the upstream's, not one fetched since.
-        let lease = self.upstream_tip(&request.branch);
-        let (branch, path) = (request.branch.clone(), self.repo.path.clone());
+        if request.branch != branch {
+            self.repo.notice = Some(Notice::error("The current branch changed, so nothing was pushed.".into()));
+            return;
+        }
+        let path = self.repo.path.clone();
+        let again = (branch.clone(), lease.clone());
         self.push_with(PushRequest { force: true, lease, ..request }, cx, move |this, result| match result {
             Ok(()) => {
                 if let Some(record) = this.store.record_mut(&path) {
@@ -338,7 +360,7 @@ impl MainWindow {
                 }
                 this.store.save();
             }
-            Err(error) => this.push_failed(error, Rc::new(Self::force_push_now)),
+            Err(error) => this.push_failed(error, Rc::new(move |this: &mut Self, cx: &mut Context<Self>| this.force_push_now(again.0.clone(), again.1.clone(), cx))),
         });
     }
 

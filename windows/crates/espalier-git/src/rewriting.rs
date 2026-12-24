@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::merging::{git_dir, in_progress, InProgress, OperationResult};
+use crate::merging::{begin_operation, git_dir, in_progress, stopped_on_conflicts, InProgress, OperationResult};
 use crate::{ExecOptions, GitError, GitRuntime};
 
 fn sequencer_options(base: &ExecOptions) -> ExecOptions {
@@ -27,7 +27,7 @@ fn sequencer_result(runtime: &GitRuntime, path: &Path, name: &str, out: crate::G
     if out.exit_code == 0 {
         return Ok(OperationResult::Completed);
     }
-    if in_progress(&git_dir(runtime, path, base)?).is_some() {
+    if in_progress(&git_dir(runtime, path, base)?).is_some() && stopped_on_conflicts(runtime, path, &out, base)? {
         return Ok(OperationResult::Conflicts);
     }
     Err(failed(name, &out))
@@ -52,8 +52,10 @@ pub fn cherry_pick(runtime: &GitRuntime, path: &Path, shas: &[String], base: &Ex
     args.extend(shas.iter().cloned());
     args.extend(["--empty=keep".to_string(), "-m".to_string(), "1".to_string()]);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    let out = runtime.git(&refs, path, "cherryPick", &sequencer_options(base))?;
-    sequencer_result(runtime, path, "cherryPick", out, base)
+    begin_operation(runtime, path, "cherry-pick", base, || {
+        let out = runtime.git(&refs, path, "cherryPick", &sequencer_options(base))?;
+        sequencer_result(runtime, path, "cherryPick", out, base)
+    })
 }
 
 /// Commits a new commit that undoes `sha`'s changes (a merge's, against
@@ -64,8 +66,10 @@ pub fn revert(runtime: &GitRuntime, path: &Path, sha: &str, base: &ExecOptions) 
         args.extend(["-m", "1"]);
     }
     args.extend(["--end-of-options", sha]);
-    let out = runtime.git(&args, path, "revert", &sequencer_options(base))?;
-    sequencer_result(runtime, path, "revert", out, base)
+    begin_operation(runtime, path, "revert", base, || {
+        let out = runtime.git(&args, path, "revert", &sequencer_options(base))?;
+        sequencer_result(runtime, path, "revert", out, base)
+    })
 }
 
 /// Continues a cherry-pick or revert once its conflicts are resolved; a
@@ -146,7 +150,8 @@ fn rewrite_start(line: &[LineCommit], shas: &[&str]) -> Result<usize, GitError> 
 }
 
 /// Runs an interactive rebase from `base` (or the root) with `todo` as its
-/// list. Stops on conflicts, which Continue Rebase takes up.
+/// list. Stops on conflicts, which Continue Rebase takes up; anything else
+/// that stops it (a hook, signing, changes that cancel out) aborts it.
 fn run_todo(runtime: &GitRuntime, path: &Path, base_sha: Option<&str>, todo: &str, name: &str, opts: &ExecOptions) -> Result<OperationResult, GitError> {
     let dir = tempfile::tempdir().map_err(|e| GitError::Parse(e.to_string()))?;
     let todo_path = dir.path().join("todo");
@@ -161,14 +166,10 @@ fn run_todo(runtime: &GitRuntime, path: &Path, base_sha: Option<&str>, todo: &st
         None => vec!["--root".into()],
     };
     args.extend(base_args.iter().map(String::as_str));
-    let out = runtime.git(&args, path, name, &sequencer_options(opts))?;
-    if out.exit_code == 0 {
-        return Ok(OperationResult::Completed);
-    }
-    if matches!(in_progress(&git_dir(runtime, path, opts)?), Some(InProgress::Rebase { .. })) {
-        return Ok(OperationResult::Conflicts);
-    }
-    Err(failed(name, &out))
+    begin_operation(runtime, path, "rebase", opts, || {
+        let out = runtime.git(&args, path, name, &sequencer_options(opts))?;
+        sequencer_result(runtime, path, name, out, opts)
+    })
 }
 
 fn refuse_merges(commits: &[LineCommit], verb: &str) -> Result<(), GitError> {
@@ -201,7 +202,8 @@ pub fn combined_message(runtime: &GitRuntime, path: &Path, shas: &[String], opts
 }
 
 /// Squashes `shas` into `onto`: one commit where `onto` was, with all
-/// their changes and `message` (theirs combined when empty). Every
+/// their changes, replayed in the order they were made whichever is
+/// squashed into which, and `message` (theirs combined when empty). Every
 /// commit must be on the current branch's line after its last merge.
 pub fn squash(runtime: &GitRuntime, path: &Path, shas: &[String], onto: &str, message: &str, opts: &ExecOptions) -> Result<OperationResult, GitError> {
     let line = line_since(runtime, path, None, opts)?;
@@ -219,9 +221,7 @@ pub fn squash(runtime: &GitRuntime, path: &Path, shas: &[String], onto: &str, me
     let replayed = &line[first..];
     refuse_merges(replayed, "squashed")?;
     let base = first.checked_sub(1).map(|i| line[i].sha.clone());
-    // The squashed commits in history order, `onto` first.
-    let mut squashed = vec![line.iter().find(|c| c.sha == onto).unwrap().clone()];
-    squashed.extend(replayed.iter().filter(|c| shas.contains(&c.sha)).cloned());
+    let squashed: Vec<LineCommit> = replayed.iter().filter(|c| involved.contains(&c.sha.as_str())).cloned().collect();
     let message = if message.trim().is_empty() {
         combined_message(runtime, path, &squashed.iter().map(|c| c.sha.clone()).collect::<Vec<_>>(), opts)?
     } else {

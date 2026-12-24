@@ -251,7 +251,7 @@ impl MainWindow {
             };
         }
         let trailers = if self.takes_co_authors() { self.repo.changes.co_authors.trailers() } else { Vec::new() };
-        let how = CommitOptions { amend: false, trailers, ..self.repo.changes.options.clone() };
+        let how = CommitOptions { amend: None, trailers, ..self.repo.changes.options.clone() };
         let (path, transport) = (self.repo.path.clone(), self.ai.transport.clone());
         self.start_assisted(Phase::Preparing, cx, move |cancelled, on_phase| {
             let progress = |p| on_phase(Phase::from(p));

@@ -24,7 +24,7 @@ pub enum SyncAction {
     NoRemote,
     /// HEAD isn't on a branch.
     DetachedHead,
-    /// The branch has no upstream yet: push it and track it.
+    /// The branch has no upstream yet, or it's gone: push it.
     PublishBranch { remote: String },
     /// Up to date as far as the app knows: fetch to find out.
     Fetch { remote: String },
@@ -57,6 +57,8 @@ impl SyncAction {
         match status.ahead_behind {
             Some((ahead, behind)) if behind > 0 => SyncAction::Pull { remote, ahead, behind },
             Some((ahead, 0)) if ahead > 0 => SyncAction::Push { remote, ahead },
+            // The upstream is gone from the remote: publish it there again.
+            None => SyncAction::PublishBranch { remote },
             _ => SyncAction::Fetch { remote },
         }
     }
@@ -281,6 +283,11 @@ mod tests {
         assert_eq!(
             SyncAction::for_status(&status(Some("main"), None, None), &remotes),
             SyncAction::PublishBranch { remote: "origin".into() }
+        );
+        // Its upstream was deleted on the remote it's on.
+        assert_eq!(
+            SyncAction::for_status(&status(Some("x"), Some("my/fork/x"), None), &remotes),
+            SyncAction::PublishBranch { remote: "my/fork".into() }
         );
         assert_eq!(
             SyncAction::for_status(&status(Some("main"), Some("origin/main"), Some((0, 0))), &remotes),

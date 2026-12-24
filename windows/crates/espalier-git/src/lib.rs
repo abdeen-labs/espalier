@@ -63,7 +63,7 @@ pub use log::{get_commits, get_commits_with_file_counts, Commit, CommitIdentity}
 pub use commit_graph::write_commit_graph_if_missing;
 pub use merging::{clear_leftover_rebase, leftover_rebase, LeftoverRebase};
 pub use merging::{
-    abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, in_progress, is_conflicted,
+    abort_merge, abort_rebase, commit_merge, conflict_marker_count, conflicted_files, continue_rebase, git_dir, unmergeable_files, in_progress, is_conflicted,
     is_deletion_conflict, mark_resolved, merge, merge_message, parse_conflicts, rebase, resolve_block, resolve_block_in_file, resolve_with_side,
     undo_resolution, BlockChoice, ConflictBlock, InProgress, OperationResult, Side,
 };

@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use espalier_git::{
+use espalier_git::{unmergeable_files, 
     abort_merge, abort_rebase, clear_leftover_rebase, commit_merge, leftover_rebase, conflicted_files, continue_rebase, create_commit, get_status, get_working_directory_diff, git_dir,
     in_progress, mark_resolved, merge, rebase, resolve_block_in_file, resolve_with_side, undo_resolution, BlockChoice, ExecOptions, FileDiff, FileToCommit, GitRuntime,
     InProgress, OperationResult, Side, WorkingDirectoryFile,
@@ -516,4 +516,67 @@ fn each_sides_commits_are_the_ones_since_they_parted() {
     assert!(commits("nowhere").is_none());
     repo.git(&["branch", "twin", "feature"]);
     assert_eq!(merge_head_branch(&repo.rt, repo.path(), &repo.opts), None);
+}
+
+/// `name` changed to `ours` on main and `theirs` on side, and merged.
+fn conflicted(name: &str, start: &[u8], ours: &[u8], theirs: &[u8], attributes: &str) -> Repo {
+    let repo = Repo::new();
+    repo.write(".gitattributes", attributes.as_bytes());
+    repo.write(name, start);
+    repo.commit_all("Start");
+    repo.branch("side");
+    repo.write(name, theirs);
+    repo.commit_all("Theirs");
+    repo.checkout("main");
+    repo.write(name, ours);
+    repo.commit_all("Ours");
+    assert_eq!(merge(&repo.rt, repo.path(), "side", false, &repo.opts).unwrap(), OperationResult::Conflicts);
+    repo
+}
+
+#[test]
+fn a_conflicted_file_without_markers_waits_for_a_side() {
+    let cases: [(&str, &str, [&[u8]; 3], &str); 3] = [
+        ("an image", "[a].png", [b"\x89PNG\0one", b"\x89PNG\0two", b"\x89PNG\0three"], ""),
+        ("merge=binary", "a.txt", [b"one\n", b"two\n", b"three\n"], "*.txt merge=binary\n"),
+        ("-merge", "a.txt", [b"one\n", b"two\n", b"three\n"], "*.txt -merge\n"),
+    ];
+    for (case, name, [start, ours, theirs], attributes) in cases {
+        let repo = conflicted(name, start, ours, theirs, attributes);
+        assert_eq!(unmergeable_files(&repo.rt, repo.path(), &repo.opts).unwrap().into_iter().collect::<Vec<_>>(), [name], "{case}");
+        assert!(commit_merge(&repo.rt, repo.path(), "Merge", &repo.opts).is_err(), "{case}");
+        assert_eq!(conflicted_files(&repo.rt, repo.path(), &repo.opts).unwrap(), [name], "{case}: still in conflict");
+        let file = get_status(&repo.rt, repo.path(), true).unwrap().unwrap().files.into_iter().find(|f| f.path == name).unwrap();
+        resolve_with_side(&repo.rt, repo.path(), &file, Side::Theirs, &repo.opts).unwrap();
+        commit_merge(&repo.rt, repo.path(), "Merge", &repo.opts).unwrap();
+        assert_eq!(fs::read(repo.path().join(name)).unwrap(), theirs, "{case}");
+        assert!(in_progress(&git_dir(&repo.rt, repo.path(), &repo.opts).unwrap()).is_none(), "{case}");
+    }
+}
+
+#[test]
+fn text_with_its_markers_taken_out_is_resolved() {
+    let repo = conflicted("a.txt", b"one\n", b"two\n", b"three\n", "");
+    assert!(unmergeable_files(&repo.rt, repo.path(), &repo.opts).unwrap().is_empty());
+    // Just as our side has it: taking it is a choice too.
+    repo.write("a.txt", b"two\n");
+    commit_merge(&repo.rt, repo.path(), "Merge", &repo.opts).unwrap();
+}
+
+#[test]
+fn a_rebase_that_fails_without_conflicts_is_aborted() {
+    let repo = Repo::new();
+    repo.write("a.txt", b"one\n");
+    repo.commit_all("Start");
+    repo.branch("side");
+    repo.write("b.txt", b"b\n");
+    repo.commit_all("Side");
+    repo.checkout("main");
+    repo.write("c.txt", b"c\n");
+    repo.commit_all("Main");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    fs::write(repo.path().join(".git/hooks/prepare-commit-msg"), "#!/bin/sh\nexit 1\n").unwrap();
+    assert!(rebase(&repo.rt, repo.path(), "refs/heads/side", &repo.opts).is_err());
+    assert!(in_progress(&git_dir(&repo.rt, repo.path(), &repo.opts).unwrap()).is_none());
+    assert_eq!(repo.git(&["rev-parse", "main"]), head);
 }
