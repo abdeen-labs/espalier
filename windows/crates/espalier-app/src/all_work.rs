@@ -4,6 +4,7 @@
 // Branch ▸ Show All Work and Home's Review step; Done goes back to the
 // uncommitted changes.
 
+use crate::motion::Washed;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
@@ -392,7 +393,7 @@ impl MainWindow {
             .child(
                 self.viewed_mark(self.is_viewed(item))
                     .id(gpui::ElementId::Name(format!("viewed-{}", file.path).into()))
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.set_viewed(&marked, !this.is_viewed(&marked));
@@ -408,7 +409,7 @@ impl MainWindow {
             .children((!dir.is_empty()).then(|| label(dir.to_string())))
             .child(div().flex_1().min_w(px(8.)))
             .children(counts.map(|(added, deleted)| self.row_count_pills(added, deleted)));
-        let row = if is_selected { row.bg(t.col(d.selection)) } else { row.hover(|s| s.bg(t.col(d.hover))) };
+        let row = if is_selected { row.bg(t.col(d.selection)) } else { row.row_wash(t.col(d.hover)) };
         let row = row.on_click(cx.listener(move |this, _, _, cx| this.select_all_work(&path, cx))).on_mouse_down(
             gpui::MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {

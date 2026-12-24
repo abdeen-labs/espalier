@@ -27,6 +27,7 @@ pub enum ToolChoice {
 }
 
 /// The path and arguments fields.
+#[derive(Clone)]
 pub struct ToolFields {
     path: Entity<TextField>,
     arguments: Entity<TextField>,
@@ -39,6 +40,7 @@ impl ToolFields {
 }
 
 /// "Custom Editor" or "Custom Shell".
+#[derive(Clone)]
 pub struct CustomToolSheet {
     kind: ToolKind,
     fields: ToolFields,
@@ -51,6 +53,7 @@ impl CustomToolSheet {
 }
 
 /// "Open With": an editor for this once.
+#[derive(Clone)]
 pub struct OpenWithSheet {
     path: PathBuf,
     choice: ToolChoice,

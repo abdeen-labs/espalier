@@ -3,6 +3,7 @@
 // Save (RepositorySettingsSheet.swift). Also the sheet that gives a
 // repository an alias (AliasSheet.swift).
 
+use crate::motion::Washed;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{ExecOptions, GitError, GitRuntime, RepositoryAuthor};
@@ -45,12 +46,14 @@ impl SettingsPane {
 }
 
 /// A remote's row; without `existing` it's one to add.
+#[derive(Clone)]
 struct RemoteDraft {
     existing: Option<String>,
     name: Entity<TextField>,
     url: Entity<TextField>,
 }
 
+#[derive(Clone)]
 pub struct RepositorySettingsSheet {
     path: PathBuf,
     pane: SettingsPane,
@@ -476,7 +479,7 @@ impl MainWindow {
                 .bg(t.col(d.field))
                 .when(entries.is_empty(), |b| b.opacity(0.45))
                 .when(!entries.is_empty(), |b| {
-                    b.cursor_pointer().hover(|s| s.bg(t.col(d.hover))).on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    b.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                         this.open_menu(event.position(), entries.clone(), cx);
                     }))
                 })
@@ -532,7 +535,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .cursor_pointer()
+                    .cursor_pointer().button_wash(self.hover_color())
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
                     .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -594,7 +597,7 @@ impl MainWindow {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
+                    .button_wash(t.col(d.hover))
                     .tooltip(crate::tooltip::tooltip(&t, SharedString::from(remote.existing.as_ref().map_or("Remove".into(), |n| format!("Remove {n}")))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(sheet) = this.settings_sheet().filter(|s| ix < s.remotes.len()) {
@@ -656,7 +659,7 @@ impl MainWindow {
             .child(
                 sans(div(), &t, text_style::CALLOUT, 500)
                     .id("ignore-help")
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .text_color(t.col(d.palette.accent))
                     .on_click(|_, _, cx| cx.open_url(LEARN_MORE))
                     .child("Learn more about .gitignore files"),
@@ -680,7 +683,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(11.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(on_click)
             .child(mark)
             .child(sans(div(), t, text_style::BODY, if is_chosen { 600 } else { 400 }).child(title.to_string()))

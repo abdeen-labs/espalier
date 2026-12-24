@@ -3,6 +3,7 @@
 // control at the end. Changes apply at once, and invalid values are never
 // written.
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -467,26 +468,27 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let d = &t.definition;
+        let (off, on) = (t.col(d.line2), t.col(d.palette.accent));
+        let marks = t.col(d.palette.marks);
         let switch = div()
             .id(title)
             .w(px(32.))
             .h(px(19.))
-            .p(px(2.))
-            .flex()
-            .when(is_on, |s| s.justify_end())
             .rounded_full()
             .cursor_pointer()
-            .bg(t.col(if is_on { d.palette.accent } else { d.line2 }))
             .on_click(cx.listener(move |this, _, _, cx| turn(this, !is_on, cx)))
-            .child(
-                div().size(px(15.)).rounded_full().bg(if is_on { t.col(d.palette.marks) } else { gpui::white() }).shadow(vec![gpui::BoxShadow {
-                    color: gpui::black().opacity(0.25),
-                    offset: gpui::point(px(0.), px(1.)),
-                    blur_radius: px(1.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }]),
-            );
+            .child(crate::motion::tween("switch", if is_on { 1. } else { 0. }, crate::motion::ARRIVE, move |at| {
+                div().w(px(32.)).h(px(19.)).p(px(2.)).pl(px(2. + 13. * at)).rounded_full().bg(crate::motion::mix(off, on, at)).child(
+                    div().size(px(15.)).rounded_full().bg(crate::motion::mix(gpui::white(), marks, at)).shadow(vec![gpui::BoxShadow {
+                        color: gpui::black().opacity(0.25),
+                        offset: gpui::point(px(0.), px(1.)),
+                        blur_radius: px(1.),
+                        spread_radius: px(0.),
+                        inset: false,
+                    }]),
+                )
+            }))
+            .washes(gpui::transparent_black(), gpui::black().opacity(0.1));
         self.row(t, title, description, switch)
     }
 
@@ -500,8 +502,9 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let d = &t.definition;
+        let pill = crate::motion::Pill::new(id, t.col(d.segment_selection), card_shadow(t));
         let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).rounded_full().bg(t.col(d.field));
-        for (label, value) in choices.iter().copied() {
+        for (ix, (label, value)) in choices.iter().copied().enumerate() {
             let (is_chosen, choose) = (value == chosen, choose.clone());
             control = control.child(
                 sans(div(), t, text_style::BODY, 600)
@@ -512,7 +515,7 @@ impl SettingsWindow {
                     .rounded_full()
                     .cursor_pointer()
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
-                    .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(t)))
+                    .when(is_chosen, |s| s.child(pill.mark(ix)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         choose(this, value, cx);
                         cx.notify();
@@ -520,7 +523,8 @@ impl SettingsWindow {
                     .child(label),
             );
         }
-        control
+        // Under the segments, whose marks say where it goes.
+        div().relative().child(pill).child(control.bg(gpui::transparent_black())).rounded_full().bg(t.col(d.field))
     }
 
     /// A pop-up's capsule: the choice, and the list it opens on a click.
@@ -555,7 +559,7 @@ impl SettingsWindow {
             .rounded_full()
             .cursor_pointer()
             .bg(t.col(d.field))
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), headings: headings.clone(), chosen, width, choose: choose.clone() });
                 cx.notify();
@@ -668,7 +672,7 @@ impl SettingsWindow {
             .rounded_full()
             .cursor_pointer()
             .bg(t.col(d.field))
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .child(label)
     }
 
@@ -951,7 +955,7 @@ impl SettingsWindow {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 this.popup = Some(PopUp { position: event.position(), titles: titles.clone(), headings: Vec::new(), chosen: None, width: 160., choose: act.clone() });
                 cx.notify();
@@ -1174,7 +1178,7 @@ impl SettingsWindow {
             }
             if is_editor && tools.is_empty() {
                 let d = &t.definition;
-                let install = sans(div(), t, 12., 500).id("install-editor").cursor_pointer().text_color(t.col(d.link)).child("Install Visual Studio Code?");
+                let install = sans(div(), t, 12., 500).id("install-editor").cursor_pointer().dims().text_color(t.col(d.link)).child("Install Visual Studio Code?");
                 let install = install.on_click(cx.listener(|_, _, _, cx| cx.open_url("https://code.visualstudio.com")));
                 let note = sans(div(), t, 12., 400).text_color(t.col(d.text3)).child("No other editors found.");
                 rows.push(div().min_h(px(ROW_HEIGHT)).flex().items_center().gap(px(4.)).child(note).child(install));
@@ -1329,7 +1333,7 @@ impl SettingsWindow {
             .bg(hsla(fill))
             .border_1()
             .border_color(t.col(d.line))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .when(is_chosen, |s| s.shadow(self.ring(t)))
             .on_click(cx.listener(move |this, _, _, cx| this.change(&choose, cx)))
     }
@@ -1398,7 +1402,7 @@ impl SettingsWindow {
             .flex_col()
             .items_center()
             .gap(px(6.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.look.theme = theme, cx)))
             .child(
                 div()
@@ -1434,7 +1438,7 @@ impl SettingsWindow {
                 .rounded_full()
                 .when(next.is_none(), |h| h.opacity(0.4))
                 .when_some(next, |h, next| {
-                    h.cursor_pointer().hover(|s| s.bg(t.col(d.hover))).on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.code_size = next, cx)))
+                    h.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(move |this, _, _, cx| this.change(|p| p.code_size = next, cx)))
                 })
                 .child(icon(glyph, 10., t.col(d.text2)))
         };
@@ -1581,7 +1585,7 @@ impl SettingsWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(move |this, _, _, cx| this.change(&toggle, cx)))
             .child(crate::changes::checkbox(t, check, true))
             .child(sans(div(), t, text_style::BODY, 400).child(title))
@@ -1732,7 +1736,7 @@ impl SettingsWindow {
                     .rounded(px(d.radii.row))
                     .cursor_pointer()
                     .when(is_selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
-                    .when(!is_selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+                    .when(!is_selected, |r| r.row_wash(t.col(d.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.pane = pane;
                         cx.notify();
@@ -1780,7 +1784,7 @@ impl Render for SettingsWindow {
                     .items_center()
                     .justify_center()
                     .window_control_area(WindowControlArea::Close)
-                    .hover(|s| s.bg(t.col(d.hover)))
+                    .button_wash(t.col(d.hover))
                     .child(icon(Icon::Close, 14., t.col(d.text2))),
             );
         let popup = self.popup_layer(&t, window, cx);

@@ -3,6 +3,7 @@
 // each with its status. The arrows move the highlight, which the pointer
 // takes too, and Return opens the highlighted row.
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,7 @@ const GROUP_AVATAR: f32 = 18.;
 const ROW_AVATAR: f32 = 16.;
 const LIST_HEIGHT: f32 = 420.;
 
+#[derive(Clone)]
 pub struct RepositoryList {
     pub filter: Entity<TextField>,
     /// Show Worktrees lists them even when there's only the main one.
@@ -256,7 +258,7 @@ impl MainWindow {
             .gap(px(8.))
             .rounded(px(d.radii.row))
             .when(is_highlighted, |r| r.bg(t.col(d.selection)))
-            .cursor_pointer()
+            .cursor_pointer().row_wash(self.hover_color())
             .on_hover(cx.listener(move |this, is_over: &bool, _, cx| {
                 if *is_over {
                     this.highlight_repository(Some(row.clone()), false);

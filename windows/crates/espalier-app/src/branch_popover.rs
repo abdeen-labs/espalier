@@ -2,6 +2,7 @@
 // branches to switch to, or to merge or rebase with. Compare to Branch's
 // sheet picks from the same list.
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -43,6 +44,7 @@ pub struct BranchFacts {
 }
 
 /// What a list of branches shows, and the one highlighted.
+#[derive(Clone)]
 pub struct BranchPick {
     filter: Entity<TextField>,
     query: String,
@@ -506,7 +508,7 @@ impl MainWindow {
             .cursor_pointer()
             .text_color(t.col(d.text))
             .bg(t.col(d.field))
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
     }
 
     fn pick_list(&self, pick: &BranchPick, cx: &mut Context<Self>) -> AnyElement {
@@ -601,7 +603,7 @@ impl MainWindow {
             .children(counts)
             .children(date);
         if is_sheet {
-            row = row.when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))));
+            row = row.when(!selected, |r| r.row_wash(t.col(d.hover)));
         } else {
             row = row
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {

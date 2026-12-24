@@ -4,6 +4,7 @@
 // loading older commits, and the changed files' filter (FileListFilter,
 // FilterMenu) are here too.
 
+use crate::motion::Washed;
 use espalier_core::search::{commit_id, fuzzy_matches, SearchQuery};
 use espalier_git::{AppFileStatusKind, ExecOptions, WorkingDirectoryFile};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, Focusable};
@@ -249,7 +250,7 @@ impl MainWindow {
                 .child(icon(glyph, 11., t.col(d.text2)))
                 .tooltip(crate::tooltip::tooltip(&theme, tip))
                 .when(!can_move, |b| b.opacity(0.45))
-                .when(can_move, |b| b.cursor_pointer().hover(|s| s.bg(t.col(d.hover))).on_click(cx.listener(move |this, _, _, cx| this.step_match(forward, cx))))
+                .when(can_move, |b| b.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(move |this, _, _, cx| this.step_match(forward, cx))))
         };
         let first = div()
             .flex()
@@ -314,7 +315,7 @@ impl MainWindow {
                 div()
                     .id("clear-search")
                     .p(px(4.))
-                    .cursor_pointer()
+                    .cursor_pointer().icon_wash(self.hover_color())
                     .on_click(cx.listener(|this, _, _, cx| this.clear_search(cx)))
                     .child(icon(Icon::Close, 12., t.col(d.text3)))
             }))
@@ -429,7 +430,7 @@ impl MainWindow {
             .p(px(4.))
             .rounded(px(6.))
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(t.definition.hover)))
+            .button_wash(t.col(t.definition.hover))
             .when(is_on, |b| b.bg(hsla(t.c(color).with_alpha(0.14))))
             // Not over its own menu.
             .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(&theme, "Filter Options")))

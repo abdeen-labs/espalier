@@ -4,6 +4,7 @@
 // use. The branches the app rewrote, which a push has to force, are here
 // too (ForcePushState).
 
+use crate::motion::Washed;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{
@@ -25,6 +26,7 @@ use crate::views::MainWindow;
 
 /// "Add Worktree": its name, the folder it goes in, and its branch, which
 /// takes the worktree's name when it's left empty.
+#[derive(Clone)]
 pub struct AddWorktreeSheet {
     pub name: Entity<TextField>,
     pub directory: Entity<TextField>,
@@ -425,7 +427,7 @@ impl MainWindow {
         label.child(
             div()
                 .id("new-worktree")
-                .cursor_pointer()
+                .cursor_pointer().icon_wash(self.hover_color())
                 .tooltip(crate::tooltip::tooltip(&t, "New Worktree…"))
                 .on_click(cx.listener(|this, _, window, cx| this.open_add_worktree(None, window, cx)))
                 .child(icon(Icon::Plus, 14., t.col(d.text3))),

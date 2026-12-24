@@ -3,6 +3,7 @@
 // in bold, with its count in a pill while it's collapsed; the filter field
 // at the foot narrows all three.
 
+use crate::motion::Washed;
 use espalier_theme::{metrics, text_style, Dynamic};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, SharedString, Stateful};
 
@@ -73,6 +74,11 @@ pub(crate) fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
+/// Rows one under the other.
+pub(crate) fn stack(rows: Vec<AnyElement>) -> Div {
+    div().w_full().flex().flex_col().children(rows)
+}
+
 impl MainWindow {
     /// Goes to a place, loading what it shows.
     pub(crate) fn show_place(&mut self, place: Place, cx: &mut Context<Self>) {
@@ -113,13 +119,14 @@ impl MainWindow {
             .items_center()
             .gap(px(6.))
             .when(self.rail_popover.is_none(), |head| {
-                head.cursor_pointer()
+                head.cursor_pointer().dims()
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.closing = open.then(|| (id.to_string(), std::time::Instant::now()));
                         this.store.sidebar_expanded.insert(id.into(), !open);
                         this.store.save();
                         cx.notify();
                     }))
-                    .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(d.text3)))
+                    .child(crate::motion::chevron("chevron", open, 12., t.col(d.text3)))
             })
             .child(if d.is_frost() {
                 sans(div(), t, d.section_label_size, d.section_label_weight).text_color(t.col(d.text2)).child(title.to_string())
@@ -185,7 +192,7 @@ impl MainWindow {
             .gap(px(8.))
             .rounded(px(d.radii.row))
             .when(selected, |row| row.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
-            .when(!selected, |row| row.hover(|s| s.bg(t.col(d.hover))))
+            .when(!selected, |row| row.row_wash(t.col(d.hover)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 // A double-click restores a stash.
                 if let (Place::Stash(sha), true) = (&place, event.click_count() == 2) {
@@ -261,7 +268,7 @@ impl MainWindow {
             .children((!filter.is_empty()).then(|| {
                 div()
                     .id("clear-sidebar-filter")
-                    .cursor_pointer()
+                    .cursor_pointer().icon_wash(self.hover_color())
                     .on_click(cx.listener(|this, _, _, cx| this.sidebar_filter.update(cx, |f, cx| f.set_text("", cx))))
                     .child(icon(Icon::Close, 12., t.col(t.definition.text3)))
             }))
@@ -279,7 +286,7 @@ impl MainWindow {
             div()
                 .id("more-branch-actions")
                 .mr(px(8.))
-                .cursor_pointer()
+                .cursor_pointer().icon_wash(self.hover_color())
                 .tooltip(crate::tooltip::tooltip(t, "More"))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), menu.clone(), cx)))
                 .child(icon(Icon::Ellipsis, 14., t.col(t.definition.text3)))
@@ -293,12 +300,12 @@ impl MainWindow {
         ).child(
             div()
                 .id("new-branch")
-                .cursor_pointer()
+                .cursor_pointer().icon_wash(self.hover_color())
                 .on_click(cx.listener(|this, _, window, cx| this.open_new_branch(window, cx)))
                 .child(icon(Icon::Plus, 14., t.col(t.definition.text3))),
         );
         let mut section = vec![header.into_any_element()];
-        if open_branches {
+        if self.draws_section("branches", open_branches) {
             let mut rows: Vec<AnyElement> = Vec::new();
             match (&s.status.current_branch, &s.status.current_tip) {
                 (None, Some(tip)) if matches("Detached HEAD") => {
@@ -331,9 +338,7 @@ impl MainWindow {
                 let open = is_filtering || self.section_is_open("branches.other", true);
                 let count = crate::branch_list::count(&content.other);
                 rows.push(self.group_row("branches.other".into(), Icon::Branch, "Other Branches", Some(count), open, 0, cx));
-                if open {
-                    self.push_nodes(s, &content.other, 1, is_filtering, &mut rows, cx);
-                }
+                rows.push(self.group_rows(s, "branches.other", &content.other, 1, (open, is_filtering), cx));
             }
             if !content.remotes.is_empty() {
                 let open = is_filtering || self.section_is_open("branches.remote", false);
@@ -341,13 +346,14 @@ impl MainWindow {
                 for (name, nodes) in content.remotes.iter().filter(|_| open) {
                     let id = format!("branches.remote.{name}");
                     let open = is_filtering || self.section_is_open(&id, false);
+                    let key = id.clone();
                     rows.push(self.group_row(id, Icon::Remotes, name, None, open, 1, cx));
-                    if open {
-                        self.push_nodes(s, nodes, 2, is_filtering, &mut rows, cx);
-                    }
+                    rows.push(self.group_rows(s, &key, nodes, 2, (open, is_filtering), cx));
                 }
             }
-            section.extend(rows);
+            section.push(crate::motion::section("branches-rows", open_branches, stack(rows)).into_any_element());
+        } else {
+            section.push(crate::motion::bar("branches-rows", None::<Div>).into_any_element());
         }
         section
     }
@@ -359,7 +365,11 @@ impl MainWindow {
         let tags: Vec<&(String, String)> = s.tags.iter().filter(|(name, _)| filter.is_empty() || name.to_lowercase().contains(filter)).collect();
         let open = self.section_is_open("tags", false);
         let mut section = vec![self.section_header("tags", "Tags", tags.len(), open, cx).into_any_element()];
-        section.extend(tags.into_iter().filter(|_| open).map(|(name, sha)| self.tag_row(name, sha, cx).into_any_element()));
+        self.follow_rows("tags", filter, tags.iter().map(|(name, _)| name.as_str()));
+        let draws = self.draws_section("tags", open);
+        let height = row_height(&self.theme);
+        let rows = tags.into_iter().enumerate().filter(|_| draws).map(|(ix, (name, sha))| self.moving_row("tags", name, ix, height, self.tag_row(name, sha, cx).into_any_element())).collect();
+        section.push(crate::motion::section("tags-rows", open, stack(rows)).into_any_element());
         section
     }
 
@@ -370,8 +380,22 @@ impl MainWindow {
         let stashes: Vec<_> = s.stashes.iter().filter(|e| filter.is_empty() || e.title().to_lowercase().contains(filter)).collect();
         let open = self.section_is_open("stashes", true);
         let mut section = vec![self.section_header("stashes", "Stashes", stashes.len(), open, cx).into_any_element()];
-        section.extend(stashes.into_iter().filter(|_| open).map(|entry| self.stash_row(entry, cx).into_any_element()));
+        self.follow_rows("stashes", filter, stashes.iter().map(|e| e.sha.as_str()));
+        let draws = self.draws_section("stashes", open);
+        let height = row_height(&self.theme);
+        let rows = stashes.into_iter().enumerate().filter(|_| draws).map(|(ix, entry)| self.moving_row("stashes", &entry.sha, ix, height, self.stash_row(entry, cx).into_any_element())).collect();
+        section.push(crate::motion::section("stashes-rows", open, stack(rows)).into_any_element());
         section
+    }
+
+    /// A group's rows, which close up under its own.
+    fn group_rows(&self, s: &RepoSnapshot, id: &str, nodes: &[Node], depth: usize, (open, is_filtering): (bool, bool), cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = Vec::new();
+        if self.draws_section(id, open) {
+            self.push_nodes(s, nodes, depth, is_filtering, &mut rows, cx);
+        }
+        let name = SharedString::from(format!("rows:{id}"));
+        crate::motion::section(name, open, stack(rows)).into_any_element()
     }
 
     fn push_nodes(&self, s: &RepoSnapshot, nodes: &[Node], depth: usize, is_filtering: bool, rows: &mut Vec<AnyElement>, cx: &mut Context<Self>) {
@@ -381,10 +405,8 @@ impl MainWindow {
                 Node::Folder { id, name, children } => {
                     let key = format!("branches.folder.{id}");
                     let open = is_filtering || self.section_is_open(&key, false);
-                    rows.push(self.group_row(key, Icon::Folder, name, None, open, depth, cx));
-                    if open {
-                        self.push_nodes(s, children, depth + 1, is_filtering, rows, cx);
-                    }
+                    rows.push(self.group_row(key.clone(), Icon::Folder, name, None, open, depth, cx));
+                    rows.push(self.group_rows(s, &key, children, depth + 1, (open, is_filtering), cx));
                 }
             }
         }
@@ -421,10 +443,11 @@ impl MainWindow {
         self.row_frame(depth)
             .id(SharedString::from(id))
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 // The filter opens every group; it leaves what's remembered.
                 if this.sidebar_filter.read(cx).text().trim().is_empty() {
+                    this.closing = open.then(|| (key.clone(), std::time::Instant::now()));
                     this.store.sidebar_expanded.insert(key.clone(), !open);
                     this.store.save();
                     cx.notify();
@@ -435,7 +458,7 @@ impl MainWindow {
                 div()
                     .ml(px(-DISCLOSURE_WIDTH))
                     .w(px(DISCLOSURE_WIDTH - 8.))
-                    .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 10., t.col(d.text3))),
+                    .child(crate::motion::chevron("chevron", open, 10., t.col(d.text3))),
             )
             .child(div().w(px(SYMBOL_WIDTH)).flex().justify_center().child(icon(glyph, SYMBOL_WIDTH, t.col(d.text2))))
             .child(sans(div().flex_1().min_w_0().truncate(), t, text_style::BODY, 500).child(title.to_string()))
@@ -485,7 +508,7 @@ impl MainWindow {
         let framed = self.row_frame(depth).id(SharedString::from(format!("branch:{}", row.reference)));
         self.commit_drop_target(framed, row.reference.clone(), row.is_current, cx)
             .when(selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
-            .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+            .when(!selected, |r| r.row_wash(t.col(d.hover)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| match event.click_count() {
                 2 => this.request_switch(&reference, cx),
                 1 => this.show_place(place.clone(), cx),

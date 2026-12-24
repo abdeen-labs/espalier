@@ -4,6 +4,7 @@
 // shows for several selected commits (RangeSummary, NonContiguousView,
 // UnreachableCommitsPopover).
 
+use crate::motion::Washed;
 use std::collections::{BTreeSet, HashSet};
 
 use espalier_git::{create_stash_entry, get_changed_files_between, rebase, reorder, run_undoable, squash, Commit, OperationResult, UndoableKind};
@@ -122,6 +123,7 @@ fn reachable_in_range(selected: &[&Commit]) -> HashSet<String> {
 }
 
 /// "Squash N Commits".
+#[derive(Clone)]
 pub struct SquashSheet {
     shas: Vec<String>,
     onto: String,
@@ -455,7 +457,7 @@ impl MainWindow {
                         div()
                             .id(("remove-co-author", ix))
                             .flex_shrink_0()
-                            .cursor_pointer()
+                            .cursor_pointer().icon_wash(self.hover_color())
                             .tooltip(crate::tooltip::tooltip(&t, format!("Remove {name}")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(Sheet::Squash(sheet)) = &mut this.repo.sheet {
@@ -649,7 +651,7 @@ impl MainWindow {
         }
         let link = sans(div(), &t, 12., 400)
             .id("unreachable-commits")
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .text_color(t.col(d.link))
             .child(format!("{} unreachable {}", count(left_out.len()), noun(left_out.len())))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -678,8 +680,9 @@ impl MainWindow {
     fn reachability_card(&self, shows_reachable: bool, listed: &[&Commit], cx: &mut Context<Self>) -> Stateful {
         let t = self.theme;
         let d = &t.definition;
+        let pill = crate::motion::Pill::new("reach-pill", t.col(d.background), card_shadow(&t));
         let mut tabs = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().flex_none().rounded_full().bg(t.col(d.field));
-        for (id, label, value) in [("unreachable-tab", "Unreachable", false), ("reachable-tab", "Reachable", true)] {
+        for (ix, (id, label, value)) in [("unreachable-tab", "Unreachable", false), ("reachable-tab", "Reachable", true)].into_iter().enumerate() {
             let is_chosen = value == shows_reachable;
             tabs = tabs.child(
                 sans(div(), &t, 13., 600)
@@ -691,7 +694,7 @@ impl MainWindow {
                     .rounded_full()
                     .cursor_pointer()
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
-                    .when(is_chosen, |tab| tab.bg(t.col(d.background)).shadow(card_shadow(&t)))
+                    .when(is_chosen, |s| s.child(pill.mark(ix)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.repo.reachability = Some(value);
                         cx.notify();
@@ -699,6 +702,7 @@ impl MainWindow {
                     .child(label),
             );
         }
+        let tabs = div().relative().flex_none().rounded_full().bg(t.col(d.field)).child(pill).child(tabs.bg(gpui::transparent_black()));
         let one = listed.len() == 1;
         let (will, noun, pronoun) = (if shows_reachable { "will" } else { "will not" }, if one { "commit" } else { "commits" }, if one { "it's" } else { "they're" });
         let isnt = if shows_reachable { "" } else { "not " };

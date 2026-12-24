@@ -1,5 +1,6 @@
 // The Create a New Repository sheet (CreateRepositorySheet.swift).
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 
 use espalier_git::{check_destination, existing_files, fill_repository, git_ignore_names, init_repository, licenses, new_repository_path, CreateRequest, Destination, ExecOptions, ExistingFiles};
@@ -20,6 +21,7 @@ use crate::views::MainWindow;
 
 const SUBMODULES: &str = "https://git-scm.com/book/en/v2/Git-Tools-Submodules";
 
+#[derive(Clone)]
 pub struct CreateSheet {
     name: Entity<TextField>,
     description: Entity<TextField>,
@@ -244,7 +246,7 @@ impl MainWindow {
             let (line, action) = if destination.is_repository {
                 let add = sans(div(), &t, text_style::BODY, 500)
                     .id("add-instead")
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .text_color(t.col(d.link))
                     .on_click(cx.listener(|this, _, _, cx| this.add_instead(cx)))
                     .child("Add This Repository Instead");
@@ -268,7 +270,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(sheet) = this.create_sheet().filter(|s| !s.is_creating) {
                     sheet.readme = !sheet.readme;

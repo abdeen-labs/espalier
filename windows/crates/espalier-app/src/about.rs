@@ -1,6 +1,7 @@
 // About Espalier and its Acknowledgements (AboutWindow.swift,
 // AcknowledgementsView.swift, BrandMark.swift), each a window of its own.
 
+use crate::motion::Washed;
 use std::sync::{Arc, LazyLock};
 
 use espalier_theme::{metrics, text_style, Appearance, Theme};
@@ -68,7 +69,7 @@ fn title_bar(t: &Theme) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .window_control_area(WindowControlArea::Close)
-        .hover(|s| s.bg(t.col(d.hover)))
+        .button_wash(t.col(d.hover))
         .child(icon(Icon::Close, 14., t.col(d.text2)));
     let drag = div().flex_1().h_full().window_control_area(WindowControlArea::Drag);
     div().absolute().top_0().left_0().w_full().h(px(TITLE_BAR - 4.)).flex().child(drag).child(close)
@@ -99,7 +100,7 @@ impl Render for About {
             .rounded_full()
             .cursor_pointer()
             .bg(t.col(d.field))
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.main.update(cx, |main, cx| main.open_acknowledgements(cx));
             }))
@@ -366,7 +367,7 @@ impl Render for Acknowledgements {
         let entry = &ALL[self.selected];
         let version = (!entry.version.is_empty()).then(|| format!("Version {} · ", entry.version)).unwrap_or_default();
         let url = entry.url;
-        let link = sans(div(), &t, 12., 400).id("link").cursor_pointer().text_color(t.col(d.link)).on_click(move |_, _, cx| cx.open_url(url)).child(url);
+        let link = sans(div(), &t, 12., 400).id("link").cursor_pointer().dims().text_color(t.col(d.link)).on_click(move |_, _, cx| cx.open_url(url)).child(url);
         let heading = div()
             .flex()
             .flex_col()

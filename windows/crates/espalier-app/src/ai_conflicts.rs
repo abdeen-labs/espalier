@@ -3,6 +3,7 @@
 // of each file, and applying that and going on (AIConflictSheet,
 // AIConflictSummary, AIResolutionChanges, RepositoryAIModel).
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -682,7 +683,7 @@ impl MainWindow {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.col(t.definition.hover)))
+                    .button_wash(t.col(t.definition.hover))
                     .tooltip(crate::tooltip::tooltip(&t, "AI Settings"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_settings(Some(crate::settings::Pane::Ai), cx)))
                     .child(icon(Icon::Settings, 15., t.col(d.text2)))
@@ -755,7 +756,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
                     .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -818,7 +819,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.change_preferences(|p| p.always_uses_ai_for_conflicts = !is_on, cx);
                 cx.notify();
@@ -966,7 +967,7 @@ impl MainWindow {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(t.definition.hover)))
+            .button_wash(t.col(t.definition.hover))
             .on_mouse_down(MouseButton::Left, opens(file_options))
             .child(icon(Icon::More, 15., t.col(d.text2)));
         row.child(pick).child(more).into_any_element()
@@ -1018,7 +1019,7 @@ impl MainWindow {
             };
             let title = sans(div().min_w_0().truncate(), &t, text_style::CALLOUT, 400).id(("reference", ix)).child(title.clone());
             let title = match url {
-                Some(url) => title.text_color(t.col(d.palette.accent)).cursor_pointer().on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
+                Some(url) => title.text_color(t.col(d.palette.accent)).cursor_pointer().dims().on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url))),
                 None => title.text_color(t.col(d.text)),
             };
             let row = div().flex().items_center().gap(px(8.)).child(div().w(px(16.)).flex_shrink_0().flex().justify_center().child(icon(glyph, 13., t.col(d.text2)))).child(title);
@@ -1054,7 +1055,7 @@ impl MainWindow {
                     .rounded(px(d.radii.row))
                     .cursor_pointer()
                     .when(is_selected, |r| r.bg(t.col(d.selection)))
-                    .when(!is_selected, |r| r.hover(|s| s.bg(t.col(t.definition.hover))))
+                    .when(!is_selected, |r| r.row_wash(t.col(t.definition.hover)))
                     .tooltip(crate::tooltip::tooltip(&t, path.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.repo.ai_conflicts.selected = Some(path.clone());

@@ -3,6 +3,7 @@
 // then the body), and under it the changed files beside the selected
 // file's diff.
 
+use crate::motion::Washed;
 use espalier_git::{AppFileStatusKind, Commit};
 use espalier_theme::{Dynamic, Theme};
 use gpui::{div, prelude::*, px, uniform_list, Context, Div, Hsla};
@@ -209,6 +210,12 @@ impl MainWindow {
         .detach();
     }
 
+    /// The copy symbol, fading to a check and back.
+    pub(crate) fn copy_mark(&self, button: &str, size: f32, color: gpui::Hsla) -> impl IntoElement + use<> {
+        let glyph = self.copy_glyph(button);
+        crate::motion::swapped("copy-mark", format!("{glyph:?}"), crate::motion::LEAVE, div().child(icon(glyph, size, color)))
+    }
+
     pub(crate) fn copy_glyph(&self, button: &str) -> Icon {
         if self.copied.as_ref().is_some_and(|(b, _)| b == button) { Icon::Check } else { Icon::Copy }
     }
@@ -225,7 +232,7 @@ impl MainWindow {
         let sha = c.sha.clone();
         let chip = mono(div(), t, 11., 400)
             .id("copy-sha")
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check("copy-sha", &sha, cx)))
             .flex_shrink_0()
             .px(px(8.))
@@ -237,7 +244,7 @@ impl MainWindow {
             .bg(t.col(d.field))
             .text_color(t.col(d.text2))
             .child(c.short_sha.clone())
-            .child(icon(self.copy_glyph("copy-sha"), 10., t.col(d.text2)));
+            .child(self.copy_mark("copy-sha", 10., t.col(d.text2)));
         let metadata = div()
             .flex()
             .items_center()
@@ -286,7 +293,7 @@ impl MainWindow {
         let sha = c.sha.clone();
         let sha_pill = mono(div(), t, 11.0, 600)
             .id("copy-sha")
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check("copy-sha", &sha, cx)))
             .flex_shrink_0()
             .h(px(SHA_PILL_HEIGHT))
@@ -298,7 +305,7 @@ impl MainWindow {
             .bg(t.col(t.definition.field))
             .text_color(t.col(t.definition.text2))
             .child(c.short_sha.clone())
-            .child(icon(self.copy_glyph("copy-sha"), 11., t.col(t.definition.text2)));
+            .child(self.copy_mark("copy-sha", 11., t.col(t.definition.text2)));
 
         let mut header = div()
             .w_full()
@@ -401,7 +408,7 @@ impl MainWindow {
                         row = if selected == Some(ix) {
                             row.bg(t.col(t.definition.selection))
                         } else {
-                            row.hover(|s| s.bg(t.col(t.definition.hover)))
+                            row.row_wash(t.col(t.definition.hover))
                         };
                         div().w_full().px(px(8.)).child(row).into_any_element()
                     })

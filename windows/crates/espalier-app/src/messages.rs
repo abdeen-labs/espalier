@@ -5,6 +5,7 @@
 // (MissingRepositoryView), and Changes with nothing to commit
 // (NoChangesSuggestions).
 
+use crate::motion::Washed;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{add_safe_directory, repository_type, ExecOptions, RepositoryType, SyncAction};
@@ -509,7 +510,7 @@ impl MainWindow {
             .bg(t.col(d.field))
             .tooltip(crate::tooltip::tooltip(&t, s.tooltip.clone()))
             .when(!enabled, |c| c.opacity(0.5))
-            .when(enabled, |c| c.cursor_pointer().hover(|h| h.bg(t.col(d.hover))).on_click(cx.listener(move |this, _, window, cx| this.run_command(command, window, cx))))
+            .when(enabled, |c| c.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(move |this, _, window, cx| this.run_command(command, window, cx))))
             .child(icon(s.glyph, 17., t.col(d.text2)))
             .child(sans(div(), &t, text_style::BODY, 600).child(s.button.clone()))
             .child(div().flex_1())
@@ -543,7 +544,7 @@ impl MainWindow {
             .tooltip(crate::tooltip::tooltip(&t, s.tooltip.clone()))
             .when(!is_primary && !enabled, |r| r.opacity(0.5))
             .when(!is_primary && enabled, |r| {
-                r.cursor_pointer().hover(|h| h.bg(t.col(d.hover))).on_click(cx.listener(move |this, _, window, cx| this.run_command(command, window, cx)))
+                r.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(move |this, _, window, cx| this.run_command(command, window, cx)))
             })
             .child(div().w(px(18.)).flex_shrink_0().flex().justify_center().child(glyph))
             .child(text)

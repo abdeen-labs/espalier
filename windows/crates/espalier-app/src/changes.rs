@@ -5,6 +5,7 @@
 // on the right the selected file's diff, whose changed lines the commit
 // includes or leaves out one by one, by block, or by hunk.
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -779,7 +780,7 @@ impl MainWindow {
                 .rounded(px(d.radii.small))
                 .child(icon(symbol, 15., t.col(color)))
                 .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(&t, help.to_string())))
-                .map(|b| if is_enabled { b.cursor_pointer().hover(|s| s.bg(t.col(d.hover))) } else { b.opacity(0.4) })
+                .map(|b| if is_enabled { b.cursor_pointer().button_wash(t.col(d.hover)) } else { b.opacity(0.4) })
         };
         let mut buttons = Vec::new();
         if self.takes_co_authors() {
@@ -978,7 +979,7 @@ impl MainWindow {
                     .id("include-all")
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
             )
-            .child(sans(div().flex_1().min_w_0().truncate(), &t, title_size, title_weight).child(header_title(files.len(), total)))
+            .child(div().flex_1().min_w_0().child(crate::motion::rolling("changes-title", header_title(files.len(), total), move |title| sans(div().w_full().truncate(), &t, title_size, title_weight).child(title.to_string()))))
             .child(self.filter_button(cx));
         header = header.child(title_row);
         let header = header.id("changes-header").on_mouse_down(
@@ -995,20 +996,24 @@ impl MainWindow {
         if !files.is_empty() {
             let color = if included > 0 { t.definition.palette.accent } else { t.definition.text3 };
             let label = included_label(included, files.len());
-            header = header.child(div().pl(px(checkbox_side(&t) + CHECKBOX_TITLE_SPACING)).flex().child(if t.definition.is_frost() {
-                sans(div(), &t, 12., 500).text_color(t.col(color)).child(label)
-            } else {
-                tinted_pill(&t, &label, color)
-            }));
+            header = header.child(div().pl(px(checkbox_side(&t) + CHECKBOX_TITLE_SPACING)).flex().child(crate::motion::rolling("included", label, move |label| {
+                if t.definition.is_frost() {
+                    sans(div(), &t, 12., 500).text_color(t.col(color)).child(label.to_string())
+                } else {
+                    tinted_pill(&t, label, color)
+                }
+            })));
         }
 
         let rows = files.len();
+        self.follow_rows("changes-files", &self.repo.search.text, files.iter().map(|f| f.path.as_str()));
+        let height = row_height(&t);
         let list = uniform_list(
             "changes-files",
             rows,
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                 let files = this.visible_files();
-                range.filter_map(|ix| files.get(ix).map(|f| this.file_row(f, cx))).collect()
+                range.filter_map(|ix| files.get(ix).map(|f| this.moving_row("changes-files", &f.path, ix, height, this.file_row(f, cx)))).collect()
             }),
         )
         .track_scroll(&self.changes_scroll)
@@ -1038,8 +1043,8 @@ impl MainWindow {
                     } else {
                         list.into_any_element()
                     })
-                    .children(self.hidden_files_note(cx))
-                    .children(self.stashed_changes_row(cx))
+                    .child(crate::motion::bar("hidden-note", self.hidden_files_note(cx)))
+                    .child(crate::motion::bar("stashed-changes-bar", self.stashed_changes_row(cx)))
                     // The panel over the place continues the other operations.
                     .children(matches!(self.operation(), None | Some(espalier_git::InProgress::Merge { .. })).then(|| self.composer(cx))),
             )
@@ -1111,7 +1116,7 @@ impl MainWindow {
         row = if selected {
             row.bg(t.col(t.definition.selection))
         } else {
-            row.hover(|s| s.bg(t.col(t.definition.hover)))
+            row.row_wash(t.col(t.definition.hover))
         };
         let menu_path = file.path.clone();
         let row = row.on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
@@ -1419,11 +1424,11 @@ impl MainWindow {
             .pt(px(if is_split { 12. } else { 8. }))
             .when(is_split, |c| c.border_t_1().border_color(t.col(t.definition.line)))
             .children(self.commit_mode_switch(cx))
-            .when(!merging, |c| c.children(self.amend_banner(cx)))
+            .when(!merging, |c| c.child(crate::motion::bar("amend-banner", self.amend_banner(cx)).gap(INSET_SMALL)))
             .child(card)
-            .children(if assisted { None } else { self.generation_failure(cx) })
-            .children(self.commit_warning_banner(cx))
-            .children(self.hook_line(cx))
+            .child(crate::motion::bar("generation-failure", if assisted { None } else { self.generation_failure(cx) }).gap(INSET_SMALL))
+            .child(crate::motion::bar("commit-warning", self.commit_warning_banner(cx)).gap(INSET_SMALL))
+            .child(crate::motion::bar("hook-line", self.hook_line(cx)).gap(INSET_SMALL))
             // The panel over the place has a merge's Commit Merge.
             .children((!merging).then(|| {
                 self.pillow(lead, if hides_branch { None } else { branch }, trail, self.repo.changes.committing || self.ai.is_generating(), enabled)
@@ -1449,11 +1454,11 @@ impl MainWindow {
             column = column.child(line.tooltip(crate::tooltip::tooltip(&t, caption.clone())).child(caption));
         }
         // The last commit, with its Undo, under the button.
-        if let Some(row) = self.last_commit_row(cx).filter(|_| !merging) {
-            column = column
-                .children(is_split.then(|| div().mx(px(-COMPOSER_PADDING)).h(px(1.)).bg(t.col(t.definition.line))))
-                .child(row);
-        }
+        let last = self.last_commit_row(cx).filter(|_| !merging).map(|row| {
+            let rule = is_split.then(|| div().mx(px(-COMPOSER_PADDING)).h(px(1.)).mb(px(INSET_SMALL)).bg(t.col(t.definition.line)));
+            div().flex().flex_col().children(rule).child(row)
+        });
+        column = column.child(crate::motion::bar("last-commit", last).gap(INSET_SMALL));
         if let Some(error) = &self.repo.changes.error {
             column = column.child(sans(div(), &t, 12.0, 500).text_color(t.col(t.definition.delete)).child(error.clone()));
         }
@@ -1628,6 +1633,30 @@ pub(crate) fn checkbox(t: &Theme, state: Check, enabled: bool) -> Div {
 }
 
 pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) -> Div {
+    let theme = *t;
+    let is_flat = t.definition.is_frost();
+    let mark = crate::motion::changing("checkbox", state, crate::motion::POP, move |state, before| {
+        let drawn = |state: Check, scale: f32, opacity: f32| {
+            let paint = checkbox_painter(&theme, state, side * scale);
+            let inset = side * (1. - scale) / 2.;
+            div().absolute().top(px(inset)).left(px(inset)).size(px(side * scale)).opacity(opacity).child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, window)).size_full())
+        };
+        let mark = div().relative().size(px(side));
+        let Some((old, at)) = before else { return mark.child(drawn(*state, 1., 1.)) };
+        let faded = crate::motion::curve((at * crate::motion::POP.as_secs_f32() / crate::motion::LEAVE.as_secs_f32()).min(1.));
+        let scale = if is_flat { 1. } else { crate::motion::pop(at) };
+        mark.child(drawn(*old, scale, 1.)).child(drawn(*state, scale, faded))
+    });
+    let el = div().size(px(side)).flex_shrink_0().child(mark);
+    if enabled {
+        el.cursor_pointer()
+    } else {
+        el.opacity(0.45)
+    }
+}
+
+/// Paints a checkbox `side` wide.
+fn checkbox_painter(t: &Theme, state: Check, side: f32) -> impl Fn(Bounds<Pixels>, &mut Window) + 'static {
     let d = t.definition;
     let is_flat = d.is_frost();
     let scale = side / checkbox_side(t);
@@ -1641,7 +1670,7 @@ pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) 
     let radius = if is_flat { d.radii.small } else { CHECKBOX_RADIUS } * scale;
     // A flat box is a 1-point border, or the accent alone.
     let (rim_width, lip_height, mark_width) = if is_flat { (1., 0., FLAT_MARK) } else { (CHECKBOX_RIM, CHECKBOX_LIP, CHECKBOX_MARK) };
-    let paint = move |bounds: Bounds<Pixels>, window: &mut Window| {
+    move |bounds: Bounds<Pixels>, window: &mut Window| {
         let o = bounds.origin;
         let s = |v: f32| px(v * scale);
         window.paint_quad(gpui::fill(bounds, rim).corner_radii(px(radius)));
@@ -1678,15 +1707,6 @@ pub(crate) fn checkbox_sized(t: &Theme, state: Check, enabled: bool, side: f32) 
         if let Ok(path) = builder.build() {
             window.paint_path(path, marks);
         }
-    };
-    let el = div()
-        .size(px(side))
-        .flex_shrink_0()
-        .child(canvas(|_, _, _| {}, move |bounds, _, window, _| paint(bounds, window)).size_full());
-    if enabled {
-        el.cursor_pointer()
-    } else {
-        el.opacity(0.45)
     }
 }
 

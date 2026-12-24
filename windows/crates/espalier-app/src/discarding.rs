@@ -2,6 +2,7 @@
 // confirmations the Mac asks (Confirmation's discardChanges,
 // discardAllChanges, discardLines and undoCommitWithChanges).
 
+use crate::motion::Washed;
 use crate::changes::CommitGate;
 use std::rc::Rc;
 
@@ -20,6 +21,7 @@ use crate::views::{MainWindow, Place};
 const MAX_ITEMS_TO_LIST: usize = 10;
 
 /// What a confirmation runs when it's accepted.
+#[derive(Clone)]
 pub enum Confirmed {
     DiscardFiles(Vec<WorkingDirectoryFile>),
     /// Discards what the Recycle Bin refused.
@@ -468,7 +470,7 @@ impl MainWindow {
             .bg(t.col(d.quiet_control))
             .shadow(crate::style::card_shadow(&t))
             .when(!enabled, |b| b.opacity(0.45))
-            .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.request_undo(sha.clone(), cx))))
+            .when(enabled, |b| b.cursor_pointer().icon_wash(self.hover_color()).on_click(cx.listener(move |this, _, _, cx| this.request_undo(sha.clone(), cx))))
             .child(icon(Icon::Undo, 12., t.col(d.text2)))
             .child(sans(div(), &t, 12.0, 500).text_color(t.col(d.text)).child("Undo"));
         let is_card = !d.is_frost();

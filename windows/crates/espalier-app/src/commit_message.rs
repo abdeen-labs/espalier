@@ -4,6 +4,7 @@
 // it's expanded. Also Commit Info (CommitInspector.swift), what the header
 // doesn't show, in a column at the window's end.
 
+use crate::motion::Washed;
 use espalier_core::rich_text::{emojified, tokenize, Repository, Token};
 use espalier_git::Commit;
 use espalier_theme::metrics;
@@ -102,7 +103,7 @@ impl MainWindow {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .when(is_card, |b| b.bg(t.col(d.field)))
                     .tooltip(tooltip(t, if is_expanded { "Collapse" } else { "Expand" }))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -285,7 +286,7 @@ impl MainWindow {
                     .child(mono(div().flex_shrink_0(), t, 11., 500).text_color(t.col(d.link)).child(short.clone()))
                     .children(summary.map(|summary| sans(div().flex_1().min_w_0().truncate(), t, 12., 400).text_color(t.col(d.text2)).child(summary)))
                     .when_some(listed, |row, ix| {
-                        row.cursor_pointer().tooltip(tooltip(t, format!("Select {short}"))).on_click(cx.listener(move |this, _, _, cx| this.go_to_commit(ix, cx)))
+                        row.cursor_pointer().dims().tooltip(tooltip(t, format!("Select {short}"))).on_click(cx.listener(move |this, _, _, cx| this.go_to_commit(ix, cx)))
                     })
                     .into_any_element()
             })

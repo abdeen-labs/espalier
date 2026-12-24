@@ -2,6 +2,7 @@
 // waits for (SignInSheet, EnterpriseAddressStep). The password is only ever
 // typed in the browser.
 
+use crate::motion::Washed;
 use std::time::{Duration, SystemTime};
 
 use espalier_github::{is_dot_com, is_dot_com_address, Account, DeviceAuthorization, DeviceFlow, Endpoint, Poll, Poller};
@@ -17,6 +18,7 @@ use crate::views::MainWindow;
 /// How long "Signed in as" shows.
 const DONE_SHOWS: Duration = Duration::from_secs(1);
 
+#[derive(Clone)]
 pub struct SignInSheet {
     /// Tells this attempt from one that was cancelled.
     id: u64,
@@ -30,6 +32,7 @@ pub struct SignInSheet {
     step: Step,
 }
 
+#[derive(Clone)]
 enum Step {
     Address { error: Option<String>, is_checking: bool },
     GettingCode,
@@ -333,7 +336,7 @@ impl MainWindow {
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .bg(t.col(d.palette.prominent))
                     .border_b(px(d.control_lip))
                     .border_color(lip)

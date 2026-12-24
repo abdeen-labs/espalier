@@ -3,6 +3,7 @@
 // (CherryPickTargetSheet, SidebarDropTargets), and asking before commits
 // are left behind.
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -10,7 +11,7 @@ use espalier_git::{
     cherry_pick_onto, commits_left_behind, create_stash_entry, undo_operation, CherryPickTarget, ExecOptions, GitError, OperationResult, OperationUndo, StartedOperation,
     UndoOffer, Undoable, UndoableKind,
 };
-use gpui::{div, AnimationExt, prelude::*, px, AnyElement, Context, Pixels, Point, SharedString, Stateful, Window};
+use gpui::{div, prelude::*, px, AnyElement, Context, Pixels, Point, Stateful, Window};
 
 use crate::branches::{Notice, Question, Sheet, Tone};
 use crate::commits::CommitDrag;
@@ -138,6 +139,11 @@ impl MainWindow {
         .detach();
     }
 
+    /// No toast shows: the next one counts its own time.
+    pub(crate) fn forget_toast(&mut self) {
+        self.toast.message = None;
+    }
+
     fn close_toast(&mut self, cx: &mut Context<Self>) {
         self.toast.timer += 1;
         self.toast.message = None;
@@ -155,7 +161,7 @@ impl MainWindow {
             return None;
         };
         let has_undo = self.offered_undo().is_some() && self.repo.undo.candidate.as_ref().is_some_and(|(_, _, m)| *m == notice.message);
-        if self.toast.message.as_deref() != Some(notice.message.as_str()) {
+        if !self.layers.is_leaving && self.toast.message.as_deref() != Some(notice.message.as_str()) {
             self.toast.message = Some(notice.message.clone());
             self.time_toast(has_undo, cx);
         }
@@ -220,7 +226,7 @@ impl MainWindow {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
+                    .button_wash(t.col(d.hover))
                     .tooltip(crate::tooltip::tooltip(&t, "Close"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_toast(cx)))
                     .child(icon(Icon::Close, if is_frost { 11. } else { 12. }, t.col(d.text2))),
@@ -228,11 +234,7 @@ impl MainWindow {
         let left = if self.is_sidebar_hidden() || self.shows_rail() { 0. } else { metrics::columns::SIDEBAR.ideal };
         // The lip: the pillow's shape in line2, 3 below it.
         let lip = (!is_frost).then(|| div().absolute().left_0().right_0().top(px(LIP)).bottom(px(-LIP)).rounded_full().bg(t.col(d.line2)));
-        let shown = div().relative().children(lip).child(card).with_animation(
-            SharedString::from(format!("toast-{}", notice.message)),
-            crate::style::entrance(),
-            |el, delta| el.opacity(delta).mt(px(12. * (1. - delta))),
-        );
+        let shown = div().relative().children(lip).child(card);
         Some(div().absolute().left(px(left)).right_0().bottom(px(TOAST_BOTTOM + LIP)).flex().justify_center().child(shown).into_any_element())
     }
 

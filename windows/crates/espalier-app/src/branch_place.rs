@@ -4,6 +4,7 @@
 // a merge, a squash and merge, or a rebase starts (MergeCallToAction).
 // Renaming and deleting branches are here too.
 
+use crate::motion::Washed;
 use std::rc::Rc;
 
 use espalier_core::graph::GraphLayout;
@@ -385,7 +386,7 @@ impl MainWindow {
             .rounded_full()
             .cursor_pointer()
             .bg(t.col(t.definition.field))
-            .hover(|s| s.bg(t.col(t.definition.hover)))
+            .button_wash(t.col(t.definition.hover))
             .child(label.to_string())
     }
 
@@ -425,12 +426,13 @@ impl MainWindow {
     fn branch_segments(&self, ahead: u32, behind: u32, fills: bool, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
+        let pill = crate::motion::Pill::new("branch-pill", t.col(d.segment_selection), card_shadow(&t));
         let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).flex_shrink_0().rounded_full().bg(t.col(d.field));
-        for (id, label, count, view) in [
+        for (ix, (id, label, count, view)) in [
             ("branch-history", "History", None, BranchView::History),
             ("branch-ahead", "Ahead", Some(ahead), BranchView::Ahead),
             ("branch-behind", "Behind", Some(behind), BranchView::Behind),
-        ] {
+        ].into_iter().enumerate() {
             let selected = self.repo.branch.view == view;
             control = control.child(
                 sans(div(), &t, text_style::BODY, 600)
@@ -443,7 +445,7 @@ impl MainWindow {
                     .rounded_full()
                     .cursor_pointer()
                     .text_color(t.col(if selected { d.text } else { d.text2 }))
-                    .when(selected, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
+                    .when(selected, |s| s.child(pill.mark(ix)))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_branch_view(view, cx)))
                     .child(label)
                     .children(count.map(|n| {
@@ -451,7 +453,7 @@ impl MainWindow {
                     })),
             );
         }
-        control
+        div().relative().flex_shrink_0().rounded_full().bg(t.col(d.field)).child(pill).child(control.bg(gpui::transparent_black()))
     }
 
     /// The status line, what the chosen method would do, and its button.
@@ -510,7 +512,7 @@ impl MainWindow {
                         .id("start-merge")
                         .pl(px(14.))
                         .pr(px(9.))
-                        .cursor_pointer()
+                        .cursor_pointer().filled_wash()
                         .on_click(cx.listener(move |this, _, _, cx| this.start_merge_method(&reference, name.clone(), cx)))
                         .child(method.label()),
                 )
@@ -519,7 +521,7 @@ impl MainWindow {
                     div()
                         .id("merge-options")
                         .px(px(9.))
-                        .cursor_pointer()
+                        .cursor_pointer().filled_wash()
                         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), options(this), cx)))
                         .child(icon(Icon::ChevronDown, 11., text)),
                 )

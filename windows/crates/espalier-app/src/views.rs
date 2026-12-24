@@ -3,6 +3,7 @@
 // floating on it, 10 apart, 4 after the sidebar and 12 from the window's
 // edges (Shell/FloatingPanes.swift).
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -128,6 +129,11 @@ pub struct MainWindow {
     commit_graphs: std::collections::HashSet<std::path::PathBuf>,
     /// The toast showing: its message, once its timer is running.
     pub(crate) toast: crate::undo::ToastState,
+    pub(crate) layers: crate::motion::Layers,
+    /// How each list's rows move.
+    pub(crate) rows: std::cell::RefCell<std::collections::HashMap<&'static str, crate::motion::Rows>>,
+    /// The section closed last, and when.
+    pub(crate) closing: Option<(String, std::time::Instant)>,
     /// A stash whose changes conflicted when put back, and its repository.
     pub(crate) conflicted_restore: Option<(PathBuf, espalier_git::ConflictedRestore)>,
     pub(crate) pruned: Vec<crate::pruning::Pruned>,
@@ -298,6 +304,9 @@ impl MainWindow {
             code_width: 7.,
             commit_graphs: Default::default(),
             toast: Default::default(),
+            layers: Default::default(),
+            rows: Default::default(),
+            closing: None,
             conflicted_restore: None,
             pruned: Vec::new(),
             popover: None,
@@ -534,6 +543,7 @@ impl Render for MainWindow {
         if let Some(handle) = self.pending_focus.take() {
             window.focus(&handle, cx);
         }
+        self.follow_layers();
         self.open_next_request(window, cx);
         self.follow_prompts(cx);
         self.ask_next_waiting(cx);
@@ -598,7 +608,8 @@ impl Render for MainWindow {
         let root = sans(root, &t, text_style::BODY, 400);
 
         let root = root
-            .id("main")
+            // Another repository's screen is there at once.
+            .id(SharedString::from(format!("main:{}", self.repo.path.display())))
             .on_action(cx.listener(|this, _: &crate::text_field::Undo, _, cx| this.undo_last_operation(cx)))
             .on_action(cx.listener(|this, _: &crate::row_menus::OpenContextMenu, window, cx| this.open_keyboard_menu(window, cx)))
             .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, _, cx| {
@@ -609,8 +620,8 @@ impl Render for MainWindow {
             window.focus(&self.work_focus, cx);
         }
         if let Some(welcome) = &self.welcome {
-            let view = self.welcome_view(welcome, cx);
-            let (alert, sheet, menu) = (self.alert_layer(cx), self.sheet_layer(cx), self.menu_layer(window, cx));
+            let view = self.welcome_view(welcome, cx).into_any_element();
+            let (alert, sheet, menu) = (self.moving_alert(cx), self.moving_sheet(cx), self.moving_menu(window, cx));
             return root.relative().child(view).children(sheet).children(alert).children(menu);
         }
         let shown = if self.is_on_home() || self.shown_clone().is_some() { &Err(String::new()) } else { &self.repo.snapshot };
@@ -629,12 +640,12 @@ impl Render for MainWindow {
                 } else {
                     self.get_started(cx).into_any_element()
                 };
-                let toast = self.toast_layer(cx);
-                let alert = self.alert_layer(cx);
-                let popover = self.popover_layer(cx);
-                let palette = self.palette_layer(cx);
-                let sheet = self.sheet_layer(cx);
-                let menu = self.menu_layer(window, cx);
+                let toast = self.moving_toast(cx);
+                let alert = self.moving_alert(cx);
+                let popover = self.moving_popover(cx);
+                let palette = self.moving_palette(cx);
+                let sheet = self.moving_sheet(cx);
+                let menu = self.moving_menu(window, cx);
                 return root
                     .relative()
                     .child(self.toolbar(None, cx))
@@ -662,15 +673,18 @@ impl Render for MainWindow {
                 self.panes([history, detail].into_iter().chain(info).collect())
             }
         };
-        let toast = self.toast_layer(cx);
-        let alert = self.alert_layer(cx);
-        let popover = self.popover_layer(cx);
-        let palette = self.palette_layer(cx);
-        let rail_popover = self.rail_popover_layer(&snapshot, cx);
-        let whitespace_hint = self.whitespace_hint_layer(cx);
+        if self.rows_move() {
+            window.request_animation_frame();
+        }
+        let toast = self.moving_toast(cx);
+        let alert = self.moving_alert(cx);
+        let popover = self.moving_popover(cx);
+        let palette = self.moving_palette(cx);
+        let rail_popover = self.moving_rail_popover(&snapshot, cx);
+        let whitespace_hint = self.moving_hint(cx);
         let ai_conflicts = self.ai_conflicts_layer(cx);
-        let sheet = self.sheet_layer(cx);
-        let menu = self.menu_layer(window, cx);
+        let sheet = self.moving_sheet(cx);
+        let menu = self.moving_menu(window, cx);
         root.relative()
             .child(self.toolbar(Some(&snapshot), cx))
             // Without the sidebar the cards keep the window's edge.
@@ -935,7 +949,7 @@ impl MainWindow {
                             .justify_center()
                             .rounded_full()
                             .cursor_pointer()
-                            .hover(|s| s.bg(t.col(t.definition.hover)))
+                            .button_wash(t.col(t.definition.hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let entries = this.app_menu();
                                 this.open_menu(gpui::point(px(WINDOW_EDGE), px(metrics::toolbar::HEIGHT - 8.)), entries, cx);
@@ -954,7 +968,7 @@ impl MainWindow {
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .cursor_pointer()
+                                .cursor_pointer().button_wash(self.hover_color())
                                 .bg(t.col(t.definition.quiet_control))
                                 .when(!t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                                 .tooltip(crate::tooltip::tooltip(t, format!("{title} (Ctrl+S)")))
@@ -973,7 +987,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().button_wash(self.hover_color())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
             .child(icon(if self.is_on_home() { Icon::House } else { Icon::Folder }, 15., t2.col(if open { t2.definition.palette.accent } else { t2.definition.text2 })));
         let left = self.location_left.clone();
@@ -1024,7 +1038,7 @@ impl MainWindow {
                     .items_center()
                     .gap(px(8.))
                     .when(can_switch, |b| {
-                        b.cursor_pointer().on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::SwitchBranch, window, cx)))
+                        b.cursor_pointer().button_wash(self.hover_color()).on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::SwitchBranch, window, cx)))
                     })
                     .on_mouse_down(
                         gpui::MouseButton::Right,
@@ -1112,7 +1126,7 @@ impl MainWindow {
                 .when(is_prominent, |b| b.border_b(px(t.definition.control_lip)).border_color(lip))
                 .when(!is_prominent && !t.definition.is_frost(), |b| b.shadow(card_shadow(t)))
                 .text_color(t.col(text))
-                .when(enabled, |b| b.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
+                .when(enabled, |b| b.cursor_pointer().map(|b| if is_prominent { b.filled_wash() } else { b.button_wash(self.hover_color()) }).on_click(cx.listener(|this, _, _, cx| this.run_sync(cx))))
                 .when(!enabled && self.toolbar_operation().is_none(), |b| b.opacity(0.45))
                 .when(self.menu.is_none(), |b| b.tooltip(crate::tooltip::tooltip(t, SharedString::from(self.sync_detail()))))
                 .child(if self.toolbar_operation().is_some() {
@@ -1154,7 +1168,7 @@ impl MainWindow {
                     .items_center()
                     .rounded_full()
                     .bg(t.col(t.definition.quiet_control))
-                    .cursor_pointer()
+                    .cursor_pointer().button_wash(self.hover_color())
                     .tooltip(crate::tooltip::tooltip(t, SharedString::from(format!("Stop {lowered}"))))
                     .on_click(cx.listener(|this, _, _, cx| this.stop_sync(cx)))
                     .child(div().size(px(9.)).rounded(px(1.5)).bg(t.col(t.definition.text2)))
@@ -1199,7 +1213,7 @@ impl MainWindow {
                     div()
                         .id("commit-info-button")
                         .mr(px(12.))
-                        .cursor_pointer()
+                        .cursor_pointer().icon_wash(self.hover_color())
                         .tooltip(crate::tooltip::tooltip(t, title))
                         .on_click(cx.listener(|this, _, window, cx| this.run_command(crate::commands::Command::ToggleInspector, window, cx)))
                         .child(icon(Icon::Info, 17., t.col(t.definition.text2)))
@@ -1224,7 +1238,7 @@ impl MainWindow {
                 .items_center()
                 .justify_center()
                 .text_color(t.col(t.definition.text2))
-                .hover(|s| s.bg(t.col(t.definition.hover)))
+                .button_wash(t.col(t.definition.hover))
                 .window_control_area(area)
                 .child(icon(glyph, if glyph == Icon::Maximize { 12. } else { 15. }, t.col(t.definition.text2)))
         };
@@ -1298,8 +1312,8 @@ impl MainWindow {
             .flex_shrink(1.)
             .min_w(px(column.min))
             .child(header)
-            .children(self.search_status(cx))
-            .children(self.unreached_banner(cx));
+            .child(crate::motion::bar("search-status", self.search_status(cx)))
+            .child(crate::motion::bar("unreached-banner", self.unreached_banner(cx)));
         if let Some(message) = self.empty_comparison(s) {
             return card.child(message);
         }
@@ -1310,17 +1324,26 @@ impl MainWindow {
                 let note = sans(div().flex_1().flex().items_center().justify_center(), &t, 12., 400).text_color(t.col(t.definition.text3));
                 return card.child(note.child("No commits yet"));
             }
+            let listed = format!("{:?} {:?}", self.repo.place, self.repo.simple.line.as_ref().map(|l| &l.branch));
+            self.follow_rows("simple-history", &listed, self.repo.simple.commits.iter().map(|c| c.sha.as_str()));
+            let height = crate::simple::row_height();
             let list = uniform_list(
                 "simple-history",
                 rows,
                 cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                     this.load_more_near_end(range.end, cx);
-                    range.map(|ix| div().w_full().px(px(8.)).children(this.simple_row(ix, cx)).into_any_element()).collect()
+                    range
+                        .map(|ix| {
+                            let row = div().w_full().px(px(8.)).children(this.simple_row(ix, cx)).into_any_element();
+                            let sha = this.repo.simple.commits.get(ix).map_or("", |c| c.sha.as_str());
+                            this.moving_row("simple-history", sha, ix, height, row)
+                        })
+                        .collect()
                 }),
             )
             .track_scroll(&self.history_scroll)
             .flex_1();
-            return card.children(self.base_banner(s, cx)).child(self.commit_list(cx).child(list).children(self.reorder_hint()));
+            return card.child(crate::motion::bar("base-banner", self.base_banner(s, cx))).child(self.commit_list(cx).child(list).children(self.reorder_hint()));
         }
 
         let commits = self.listed_commits(s).to_vec();
@@ -1328,6 +1351,8 @@ impl MainWindow {
         // A comparison lists only its commits, without the working copy.
         let first = usize::from(self.listed_comparison().is_none());
         let graph = Rc::new(self.graph_context(s));
+        let listed = format!("{:?} {} {:?}", self.repo.place, first, self.store.history_scope.title());
+        self.follow_rows("history", &listed, commits.iter().map(|c| c.sha.as_str()));
         // The uncommitted-work row, then a row per commit, as the graph lays
         // them out.
         let list = uniform_list(
@@ -1343,7 +1368,9 @@ impl MainWindow {
                             let commit_ix = ix - first;
                             this.commit_row(&commits[commit_ix], commit_ix, this.is_commit_chosen(commit_ix, &commits[commit_ix].sha), &graph, cx)
                         };
-                        div().w_full().px(px(8.)).child(row).into_any_element()
+                        let row = div().w_full().px(px(8.)).child(row).into_any_element();
+                        let Some(commit_ix) = ix.checked_sub(first) else { return row };
+                        this.moving_row("history", &commits[commit_ix].sha, commit_ix, history_row_height(&this.theme), row)
                     })
                     .collect()
             }),
@@ -1440,7 +1467,7 @@ impl MainWindow {
                     .text_color(t.col(if changed > 0 { t.definition.text } else { t.definition.text3 }))
                     .child(title),
             );
-        let row = if is_selected { row.bg(t.col(t.definition.selection)) } else { row.hover(|s| s.bg(t.col(t.definition.hover))) };
+        let row = if is_selected { row.bg(t.col(t.definition.selection)) } else { row.row_wash(t.col(t.definition.hover)) };
         if changed == 0 {
             return row.into_any_element();
         }
@@ -1488,7 +1515,7 @@ impl MainWindow {
         if selected {
             row = row.bg(t.col(t.definition.selection));
         } else {
-            row = row.hover(|s| s.bg(t.col(t.definition.hover)));
+            row = row.row_wash(t.col(t.definition.hover));
         }
         // Branch pills, then tags, in at most 60% of the title's line; "+2"
         // counts the ones without room, and shows them.

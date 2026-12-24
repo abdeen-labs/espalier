@@ -3,6 +3,7 @@
 // secrets kept in Windows' Credential Manager, and the sheets for what only
 // the user can answer. Each question holds its git until it's answered.
 
+use crate::motion::Washed;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
@@ -447,7 +448,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(|this, _, _, cx| this.change_prompt(|p| p.remembers = !p.remembers, cx)))
             .child(checkbox(t, if is_on { Check::On } else { Check::Off }, true))
             .child(sans(div(), t, text_style::BODY, 400).child(title.to_string()))
@@ -466,7 +467,7 @@ impl MainWindow {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .tooltip(crate::tooltip::tooltip(t, if shows { "Hide Password" } else { "Show Password" }))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.change_prompt(|p| p.shows_secret = !p.shows_secret, cx);
@@ -510,7 +511,7 @@ impl MainWindow {
         }
         let another = sans(div(), &t, text_style::BODY, 500)
             .id("prompt-sign-in")
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .text_color(t.col(d.link))
             .on_click(cx.listener(|this, _, _, cx| this.sign_in_for_prompt(cx)))
             .child("Sign In to Another Account…");

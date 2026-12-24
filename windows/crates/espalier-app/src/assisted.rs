@@ -412,8 +412,9 @@ impl MainWindow {
         let assisted = self.is_assisted();
         let enabled = !self.is_assisted_pending() && !self.repo.changes.committing && !self.ai.is_generating();
         let help = if assisted { "Commit with AI: the selected changes become focused commits" } else { "Commit with the message you write" };
+        let pill = crate::motion::Pill::new("mode-pill", t.col(d.segment_selection), card_shadow(&t));
         let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().flex_shrink_0().rounded_full().bg(t.col(d.field)).when(!enabled, |c| c.opacity(0.45));
-        for (id, label, glyph, mode) in [("manual-mode", "Manual", Icon::Pencil, false), ("assisted-mode", "Assisted", Icon::Sparkles, true)] {
+        for (ix, (id, label, glyph, mode)) in [("manual-mode", "Manual", Icon::Pencil, false), ("assisted-mode", "Assisted", Icon::Sparkles, true)].into_iter().enumerate() {
             let selected = assisted == mode;
             let color = t.col(if selected { d.text } else { d.text2 });
             control = control.child(
@@ -426,14 +427,14 @@ impl MainWindow {
                     .gap(px(6.))
                     .rounded_full()
                     .text_color(color)
-                    .when(selected, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
+                    .when(selected, |s| s.child(pill.mark(ix)))
                     .tooltip(crate::tooltip::tooltip(&t, help))
                     .when(enabled, |s| s.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.set_commits_with_ai(mode, cx))))
                     .child(icon(glyph, 13., color))
                     .child(label),
             );
         }
-        Some(control)
+        Some(div().relative().flex_shrink_0().rounded_full().bg(t.col(d.field)).child(pill).child(control.bg(gpui::transparent_black())))
     }
 
     /// The message fields, with room for what Assisted would show in their

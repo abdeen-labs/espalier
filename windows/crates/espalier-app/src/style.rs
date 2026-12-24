@@ -95,6 +95,5 @@ pub fn reduces_motion() -> bool {
 
 /// How a sheet, an alert or a toast comes in; at once with reduced motion.
 pub fn entrance() -> gpui::Animation {
-    let lasts = std::time::Duration::from_millis(if reduces_motion() { 1 } else { 220 });
-    gpui::Animation::new(lasts).with_easing(gpui::ease_out_quint())
+    crate::motion::animation(crate::motion::ARRIVE)
 }

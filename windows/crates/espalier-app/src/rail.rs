@@ -5,6 +5,7 @@
 // filter. Also Changes | History in the toolbar (PlaceSwitcher.swift),
 // which shows while the sidebar is hidden.
 
+use crate::motion::Washed;
 use espalier_theme::{metrics, text_style, Theme};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseButton, SharedString, Stateful, Window};
 use serde::{Deserialize, Serialize};
@@ -207,7 +208,7 @@ impl MainWindow {
             .when(selected, |b| b.bg(t.col(d.sidebar_selection)))
             .when(!selected && is_open, |b| b.bg(t.col(d.hover)))
             .when(is_enabled, |b| {
-                b.cursor_pointer().when(!selected, |b| b.hover(|s| s.bg(t.col(d.hover)))).when(self.rail_popover.is_none(), |b| b.tooltip(tooltip(t, tip)))
+                b.cursor_pointer().when(!selected, |b| b.button_wash(t.col(d.hover))).when(self.rail_popover.is_none(), |b| b.tooltip(tooltip(t, tip)))
             })
             .child(icon(glyph, sizes.symbol, t.col(if selected { d.sidebar_selection_icon } else { d.text2 })))
     }
@@ -346,7 +347,7 @@ impl MainWindow {
                 .map(|b| match (is_segmented, selected) {
                     (true, true) => b.bg(t.col(d.segment_selection)).shadow(card_shadow(t)),
                     (false, true) => b.bg(t.col(d.sidebar_selection)),
-                    _ => b.hover(|s| s.bg(t.col(d.hover))),
+                    _ => b.button_wash(t.col(d.hover)),
                 })
                 .tooltip(tooltip(t, format!("{title} ({keys})")))
                 .on_click(cx.listener(move |this, _, _: &mut Window, cx| this.show_place(place.clone(), cx)))

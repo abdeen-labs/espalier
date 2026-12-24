@@ -39,6 +39,7 @@ pub struct Notifying {
 }
 
 /// A review or comment, as its sheet shows it.
+#[derive(Clone)]
 pub struct EventSheet {
     number: u64,
     title: String,
@@ -288,7 +289,7 @@ impl MainWindow {
             .child(div().h(px(1.)).bg(t.col(d.line)))
             .child(div().id("event-body").max_h(px(320.)).overflow_y_scroll().child(body))
             .child(buttons);
-        self.over_scrim("Pull Request Event", card, cx)
+        self.over_scrim(card, cx)
     }
 }
 

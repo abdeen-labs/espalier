@@ -3,6 +3,7 @@
 // other, one faded over the other, or their difference; an added or deleted
 // one shows alone. Images sit on a checkerboard so transparency shows.
 
+use crate::motion::Washed;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -334,7 +335,8 @@ impl MainWindow {
     fn image_modes(&self, mode: ImageDiffType, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
-        div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).rounded_full().bg(t.col(d.field)).children(ImageDiffType::ALL.map(|(value, title)| {
+        let pill = crate::motion::Pill::new("image-pill", t.col(d.segment_selection), card_shadow(&t));
+        let segments = ImageDiffType::ALL.into_iter().enumerate().map(|(ix, (value, title))| {
             let is_selected = value == mode;
             sans(div(), &t, 12.0, d.quiet_button_weight)
                 .id(title)
@@ -345,10 +347,13 @@ impl MainWindow {
                 .rounded_full()
                 .cursor_pointer()
                 .text_color(t.col(if is_selected { d.text } else { d.text2 }))
-                .when(is_selected, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
+                .when(is_selected, |s| s.child(pill.mark(ix)))
                 .on_click(cx.listener(move |this, _, _, cx| this.change_diff_preferences(|p| p.image_type = value, cx)))
                 .child(title)
-        }))
+                .into_any_element()
+        });
+        let segments: Vec<AnyElement> = segments.collect();
+        div().relative().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).rounded_full().bg(t.col(d.field)).child(pill).children(segments)
     }
 
     fn size_summary(&self, previous: usize, current: usize) -> Div {
@@ -434,7 +439,7 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(d.field))
                 .text_color(t.col(d.text2))
-                .cursor_pointer()
+                .cursor_pointer().dims()
                 .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check(id, &full, cx)))
                 .child(short(sha))
                 .child(icon(self.copy_glyph(id), 10., t.col(d.text3)))
@@ -454,7 +459,7 @@ impl MainWindow {
             let url = format!("https://{host}/{}/{}", id.owner, id.name);
             let link = div()
                 .id("submodule-link")
-                .cursor_pointer()
+                .cursor_pointer().dims()
                 .text_color(t.col(d.palette.accent))
                 .on_click(cx.listener(move |this, _, window, cx| this.run_menu_action(MenuAction::OpenUrl(url.clone()), window, cx)))
                 .child(name);

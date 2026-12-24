@@ -2,6 +2,7 @@
 // one of its organizations, and pushes to it (PublishRepositorySheet.swift,
 // PublishOperations.swift).
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 
 use espalier_git::{sanitized_repository_name, ExecOptions, GitRuntime};
@@ -18,6 +19,7 @@ use crate::style::{sans, ThemeExt};
 use crate::text_field::TextField;
 use crate::views::MainWindow;
 
+#[derive(Clone)]
 pub struct PublishSheet {
     path: PathBuf,
     name: Entity<TextField>,
@@ -240,7 +242,7 @@ impl MainWindow {
             .child(
                 sans(div(), &t, text_style::BODY, 500)
                     .id("sheet-sign-in-enterprise")
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .text_color(t.col(t.definition.palette.accent))
                     .on_click(cx.listener(|this, _, _, cx| this.sign_in_from_sheet(true, cx)))
                     .child("Sign In to GitHub Enterprise…"),
@@ -277,7 +279,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(Sheet::Publish(sheet)) = &mut this.repo.sheet {
                     sheet.is_private = !sheet.is_private;

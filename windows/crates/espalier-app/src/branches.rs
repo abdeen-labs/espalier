@@ -3,11 +3,12 @@
 // and the sheets they ask with (DecisionSheet, the New Branch sheet, and
 // SheetScaffold's frame), drawn as a card over a scrim.
 
+use crate::motion::Washed;
 use espalier_git::{
     create_branch, describe_error, switch_to, ChangesStrategy, CheckoutTarget, GitError,
     SwitchOutcome,
 };
-use gpui::{div, prelude::*, px, AnimationExt, Context, Div, Entity, Focusable, MouseButton, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, Window};
 
 use crate::branch_place::validate_branch_name;
 use crate::preferences::Confirmations;
@@ -41,6 +42,7 @@ const BANNER_TINT: (f32, f32) = (0.12, 0.2);
 const BANNER_HOVER_TINT: (f32, f32) = (0.18, 0.28);
 
 /// A sheet over the window.
+#[derive(Clone)]
 pub enum Sheet {
     /// "Switch Branch": what to do with uncommitted changes.
     SwitchBranch { target: CheckoutTarget, current: String, choice: ChangesStrategy },
@@ -583,7 +585,7 @@ impl MainWindow {
                 .gap(px(crate::changes::row_spacing(&t)))
                 .border_t_1()
                 .border_color(t.col(d.line))
-                .cursor_pointer()
+                .cursor_pointer().button_wash(self.hover_color())
                 .on_click(cx.listener(move |this, _, _, cx| this.show_place(crate::views::Place::Stash(newest.clone()), cx)))
                 .child(crate::icons::icon(crate::icons::Icon::Stashes, 15., t.col(d.text2)))
                 .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 500).child("Stashed Changes"))
@@ -865,7 +867,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.repo.sheet {
                             *include_upstream = !*include_upstream;
@@ -982,11 +984,11 @@ impl MainWindow {
             .child(header)
             .children(content)
             .child(buttons);
-        Some(self.over_scrim(&title, card, cx))
+        Some(self.over_scrim(card, cx))
     }
 
     /// A sheet's card, over the window it dims.
-    pub(crate) fn over_scrim(&self, title: &str, card: gpui::Stateful<Div>, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(crate) fn over_scrim(&self, card: gpui::Stateful<Div>, cx: &mut Context<Self>) -> gpui::AnyElement {
         let t = self.theme;
         let d = &t.definition;
         div()
@@ -1002,11 +1004,7 @@ impl MainWindow {
                 .p(px(20.))
                 .bg(t.col(d.scrim))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(card.with_animation(
-                    SharedString::from(format!("modal-{title}")),
-                    crate::style::entrance(),
-                    |el, delta| el.opacity(delta),
-                ))
+                .child(card)
                 .into_any_element()
     }
 
@@ -1046,7 +1044,7 @@ impl MainWindow {
             .border_1()
             .when(selected, |row| row.bg(t.col(d.selection)).border_color(accent_border))
             .when(!selected, |row| row.border_color(t.col(d.line)))
-            .cursor_pointer()
+            .cursor_pointer().button_wash(self.hover_color())
             .on_click(on_click)
             .child(mark)
             .child(
@@ -1101,20 +1099,33 @@ impl MainWindow {
     ) -> gpui::Stateful<Div> {
         let t = self.theme;
         let d = &t.definition;
-        let button = div().id(id).h(px(28.)).px(px(14.)).flex().items_center().rounded_full().cursor_pointer().on_click(on_click);
-        let filled = |button: gpui::Stateful<Div>, fill: espalier_theme::Dynamic, weight: u16| {
-            sans(button, &t, espalier_theme::text_style::BODY, weight).bg(t.col(fill)).border_b(px(d.control_lip)).border_color(crate::style::lip(&t, t.c(fill)))
+        let lipped = d.control_lip > 0. && kind != CapsuleKind::Quiet;
+        let depth = if lipped { d.control_lip } else { 0. };
+        let is_filled = matches!(kind, CapsuleKind::Prominent | CapsuleKind::Destructive);
+        let (fill, weight, color) = match kind {
+            CapsuleKind::Prominent => (d.palette.prominent, d.prominent_button_weight, t.col(d.palette.prominent_text)),
+            CapsuleKind::Destructive => (d.destructive[0], d.prominent_button_weight, gpui::white()),
+            CapsuleKind::Secondary => (d.soft, 500, t.col(d.text)),
+            CapsuleKind::Quiet => (d.quiet_control, 500, t.col(d.text)),
         };
-        match kind {
-            CapsuleKind::Prominent => filled(button, d.palette.prominent, d.prominent_button_weight).text_color(t.col(d.palette.prominent_text)).child(label),
-            CapsuleKind::Destructive => filled(button, d.destructive[0], d.prominent_button_weight).text_color(gpui::white()).child(label),
-            CapsuleKind::Secondary => filled(button, d.soft, 500).text_color(t.col(d.text)).child(label),
-            CapsuleKind::Quiet => sans(button, &t, espalier_theme::text_style::BODY, 500)
-                .bg(t.col(d.quiet_control))
-                .shadow(crate::style::card_shadow(&t))
-                .text_color(t.col(d.text))
-                .child(label),
-        }
+        // On a filled button the wash lightens under the pointer and darkens pressed.
+        let hover = if is_filled { gpui::white().opacity(0.08) } else { t.col(d.hover) };
+        let press = if is_filled { gpui::black().opacity(0.14) } else { hover.alpha((hover.a * 2.).min(1.)) };
+        let face = sans(div(), &t, espalier_theme::text_style::BODY, weight)
+            .id("capsule")
+            .h(px(28. - depth))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(t.col(fill))
+            .when(kind == CapsuleKind::Quiet, |b| b.shadow(crate::style::card_shadow(&t)))
+            .washes(hover, press)
+            .text_color(color)
+            .child(label);
+        let under = lipped.then(|| div().absolute().left_0().right_0().bottom_0().top(px(depth)).rounded_full().bg(crate::style::lip(&t, t.c(fill))));
+        div().id(id).h(px(28.)).flex_shrink_0().cursor_pointer().on_click(on_click).children(under).child(crate::motion::face(face, depth))
     }
 }
 

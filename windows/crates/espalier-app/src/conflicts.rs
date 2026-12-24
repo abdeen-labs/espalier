@@ -5,6 +5,7 @@
 // <branch>'s Version button on each side. Ported in part from the Mac's
 // OperationPanel, OperationSlot, ConflictFileRow and ConflictBlocks.
 
+use crate::motion::Washed;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -695,7 +696,7 @@ impl MainWindow {
                                         .items_center()
                                         .rounded_full()
                                         .bg(t.col(color))
-                                        .cursor_pointer()
+                                        .cursor_pointer().filled_wash()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             let choice = if side == Side::Ours { BlockChoice::Ours } else { BlockChoice::Theirs };
                                             this.resolve_block(path.clone(), index, choice, cx);
@@ -775,7 +776,7 @@ impl MainWindow {
                         .rounded_full()
                         .bg(t.col(d.quiet_control))
                         .shadow(crate::style::card_shadow(&t))
-                        .cursor_pointer()
+                        .cursor_pointer().button_wash(self.hover_color())
                         .on_mouse_down(gpui::MouseButton::Left, {
                             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                                 cx.stop_propagation();

@@ -2,6 +2,7 @@
 // exposing one allows, each secret and where it is, and Bypass…, which asks
 // why and tells GitHub (PushProtectionSheet.swift, BypassReasonSheet.swift).
 
+use crate::motion::Washed;
 use std::collections::HashSet;
 
 use espalier_git::{blocked_secrets, DetectedSecret, GitError, SecretLocation};
@@ -38,6 +39,7 @@ const REASONS: [(BypassReason, &str, &str); 3] = [
     ),
 ];
 
+#[derive(Clone)]
 pub struct PushProtection {
     secrets: Vec<DetectedSecret>,
     /// The IDs GitHub lets through now.
@@ -223,7 +225,7 @@ impl MainWindow {
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
+                    .button_wash(t.col(d.hover))
                     .tooltip(crate::tooltip::tooltip(&t, "Show More Locations"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(sheet) = this.push_protection() {
@@ -258,7 +260,7 @@ impl MainWindow {
                     .id(button.clone())
                     .flex_shrink_0()
                     .p(px(2.))
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .tooltip(crate::tooltip::tooltip(&t, "Copy the full SHA"))
                     .on_click(cx.listener(move |this, _, _, cx| this.copy_and_check(button.clone(), &sha, cx)))
                     .child(icon(glyph, 11., t.col(d.text3))),

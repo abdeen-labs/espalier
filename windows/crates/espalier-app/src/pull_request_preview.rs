@@ -3,6 +3,7 @@
 // commits, files and diffs since the two parted, and whether it merges
 // cleanly.
 
+use crate::motion::Washed;
 use std::rc::Rc;
 
 use espalier_git::{ahead_behind, mergeability, DiffSource, pull_request_changes, ExecOptions, Mergeability, RangeChanges};
@@ -29,12 +30,14 @@ enum Merge {
     Known(Mergeability),
 }
 
+#[derive(Clone)]
 pub struct Preview {
     commits: u32,
     /// None when the branches have no history in common.
     changes: Option<Rc<RangeChanges>>,
 }
 
+#[derive(Clone)]
 pub struct PreviewSheet {
     pub(crate) pick: BasePick,
     head: String,
@@ -176,7 +179,7 @@ impl MainWindow {
             .child(self.preview_changes(sheet, cx))
             .child(hairline())
             .child(self.preview_footer(sheet, cx));
-        self.over_scrim("Preview Pull Request", card, cx)
+        self.over_scrim(card, cx)
     }
 
     fn preview_header(&self, sheet: &PreviewSheet, cx: &mut Context<Self>) -> Div {
@@ -263,7 +266,7 @@ impl MainWindow {
                             .gap(px(8.))
                             .rounded(px(d.radii.row))
                             .when(is_selected, |r| r.bg(t.col(d.selection)))
-                            .when(!is_selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+                            .when(!is_selected, |r| r.row_wash(t.col(d.hover)))
                             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
                     return this.open_committed_file(&opened);

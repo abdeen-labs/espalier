@@ -2,6 +2,7 @@
 // the branches, found by typing (CommandPalette.swift,
 // CommandPaletteContent.swift).
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 
 use espalier_core::palette::{search, Query, SearchText, Source};
@@ -28,6 +29,7 @@ enum Target {
     Branch(String),
 }
 
+#[derive(Clone)]
 struct Item {
     icon: Icon,
     title: SearchText,
@@ -47,6 +49,7 @@ struct Row {
     positions: Vec<usize>,
 }
 
+#[derive(Clone)]
 pub struct Palette {
     field: Entity<TextField>,
     query: String,
@@ -279,7 +282,7 @@ impl MainWindow {
                 .items_center()
                 .gap(px(if is_frost { 8. } else { 10. }))
                 .rounded(px(d.radii.row))
-                .cursor_pointer()
+                .cursor_pointer().row_wash(self.hover_color())
                 .when(ix == palette.highlighted, |r| r.bg(t.col(d.selection)))
                 // Only a pointer that moves takes the highlight.
                 .on_mouse_move(cx.listener(move |this, _, _, cx| {

@@ -80,6 +80,7 @@ fn find_commit(runtime: &espalier_git::GitRuntime, path: &std::path::Path, typed
 
 /// The sheet's commit SHA, and what came of the last one: whether that's an
 /// error, and what it says.
+#[derive(Clone)]
 pub struct GoToCommitSheet {
     field: Entity<TextField>,
     problem: Option<(bool, String)>,

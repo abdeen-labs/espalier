@@ -1,6 +1,7 @@
 // The working copy in History (WorkingCopyDetail): its row above the
 // commits, and the uncommitted changes shown read-only with Review Changes.
 
+use crate::motion::Washed;
 use espalier_theme::{metrics, text_style};
 use gpui::{div, prelude::*, px, uniform_list, Context, Div, Stateful};
 
@@ -153,7 +154,7 @@ impl MainWindow {
         let d = &t.definition;
         let is_selected = self.repo.changes.selected.as_deref() == Some(path);
         let chosen = path.to_string();
-        let row = div()
+        let row = div().id("row")
             .h(px(if d.is_frost() { 30. } else { crate::detail::FILE_ROW_HEIGHT }))
             .w_full()
             .px(px(8.))
@@ -163,7 +164,7 @@ impl MainWindow {
             .rounded(px(d.radii.row))
             .child(self.status_tile(kind, crate::detail::TILE_SIZE))
             .child(sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, 500).child(split_path(path).0.to_string()));
-        let row = if is_selected { row.bg(t.col(d.selection)) } else { row.hover(|s| s.bg(t.col(d.hover))) };
+        let row = if is_selected { row.bg(t.col(d.selection)) } else { row.row_wash(t.col(d.hover)) };
         div()
             .id(gpui::SharedString::from(format!("working-copy:{path}")))
             .w_full()

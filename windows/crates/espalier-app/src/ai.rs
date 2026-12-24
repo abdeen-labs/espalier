@@ -2,6 +2,7 @@
 // composer's footer, what it asks first, and the line that says why it
 // failed (SparkleButton, AISetupPopover, ConsentSheet, RepositoryAIModel).
 
+use crate::motion::Washed;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -338,7 +339,7 @@ impl MainWindow {
         let button = if state == Sparkle::Disabled {
             button.opacity(0.4)
         } else {
-            button.cursor_pointer().hover(|s| s.bg(t.col(d.hover))).on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
+            button.cursor_pointer().button_wash(t.col(d.hover)).on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
                 this.ai.clicked = Some(event.position());
                 this.generate_message(cx);
             }))
@@ -419,7 +420,7 @@ impl MainWindow {
                             .gap(px(8.))
                             .rounded(px(d.radii.small))
                             .cursor_pointer()
-                            .hover(|s| s.bg(t.col(d.hover)))
+                            .button_wash(t.col(d.hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.ai.popover = None;
                                 match this.ai.settings.choose_model(feature, ix) {

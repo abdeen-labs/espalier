@@ -3,6 +3,7 @@
 // branch's (PullRequestsSection, PullRequestScreen, ChecksList,
 // PullRequestChip).
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -188,9 +189,11 @@ impl MainWindow {
                 }),
             )
             .children((self.github.is_loading && pulls.is_none()).then(|| self.spinner(12.)));
-        let mut rows = vec![header.into_any_element()];
-        if !open {
-            return rows;
+        let mut section = vec![header.into_any_element()];
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if !self.draws_section("pull-requests", open) {
+            section.push(crate::motion::bar("pull-request-rows", None::<Div>).into_any_element());
+            return section;
         }
         if pulls.is_some_and(|p| p.is_empty()) {
             rows.push(
@@ -204,7 +207,8 @@ impl MainWindow {
         }
         let current = self.current_pull_request().map(|p| p.number);
         rows.extend(shown.into_iter().map(|p| self.pull_request_row(p, current == Some(p.number), cx)));
-        rows
+        section.push(crate::motion::section("pull-request-rows", open, crate::sidebar::stack(rows)).into_any_element());
+        section
     }
 
     pub(crate) fn spinner(&self, size: f32) -> AnyElement {
@@ -253,7 +257,7 @@ impl MainWindow {
             .rounded(px(d.radii.row))
             .cursor_pointer()
             .when(selected, |r| r.bg(t.col(d.sidebar_selection)).text_color(t.col(d.sidebar_selection_text)))
-            .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+            .when(!selected, |r| r.row_wash(t.col(d.hover)))
             .when(self.menu.is_none(), |r| r.tooltip(tooltip(&t, tip)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| match event.click_count() {
                 2 => this.check_out_pull_request(number, false, cx),
@@ -325,7 +329,7 @@ impl MainWindow {
                 .rounded_full()
                 .bg(t.col(d.quiet_control))
                 .when(!d.is_frost(), |b| b.shadow(card_shadow(&t)))
-                .cursor_pointer()
+                .cursor_pointer().button_wash(self.hover_color())
                 .when(self.repo.pull.popover.is_none(), |b| b.tooltip(tooltip(&t, tip)))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     this.repo.pull.popover = Some((event.position().x, number));
@@ -599,7 +603,7 @@ impl MainWindow {
                     .gap(px(8.))
                     .rounded(px(d.radii.row))
                     .cursor_pointer()
-                    .hover(|s| s.bg(t.col(d.hover)))
+                    .button_wash(t.col(d.hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.repo.pull.expanded.insert(id, !open);
                         cx.notify();
@@ -617,7 +621,7 @@ impl MainWindow {
                             .rounded_full()
                             .invisible()
                             .group_hover("check", |s| s.visible())
-                            .hover(|s| s.bg(t.col(d.field)))
+                            .button_wash(t.col(d.field))
                             .tooltip(tooltip(&t, format!("Re-run {}", check.name)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -626,7 +630,7 @@ impl MainWindow {
                             }))
                             .child(icon(Icon::Fetch, 12., t.col(d.text2)))
                     }))
-                    .child(icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }, 12., t.col(d.text3)));
+                    .child(crate::motion::chevron("chevron", open, 12., t.col(d.text3)));
                 div().flex().flex_col().child(row).children(open.then(|| self.check_steps(check, is_loading, cx)))
             })
             .collect()
@@ -671,7 +675,7 @@ impl MainWindow {
                 .child(div().invisible().group_hover("step", |s| s.visible()).child(icon(Icon::OpenLink, 11., t.col(d.text3))))
                 .when_some(url, |row, url| {
                     row.cursor_pointer()
-                        .hover(|s| s.bg(t.col(d.hover)))
+                        .button_wash(t.col(d.hover))
                         .tooltip(tooltip(&t, format!("View {} on GitHub", step.name)))
                         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
                 })
@@ -750,7 +754,7 @@ impl MainWindow {
             .gap(px(10.))
             .rounded(px(d.radii.row))
             .when(selected, |r| r.bg(t.col(d.selection)))
-            .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+            .when(!selected, |r| r.row_wash(t.col(d.hover)))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                 if event.click_count() == 2 {
                     return this.open_committed_file(&opened);

@@ -193,6 +193,7 @@ impl MenuEntry {
     }
 }
 
+#[derive(Clone)]
 pub struct ContextMenu {
     pub position: Point<Pixels>,
     pub entries: Vec<MenuEntry>,

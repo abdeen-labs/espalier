@@ -3,6 +3,7 @@
 // popover (CommitWarnings.swift, AuthorIdentityPopover.swift), and forking a
 // repository that can't be pushed to (CreateForkSheet.swift).
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -605,7 +606,7 @@ impl MainWindow {
             div()
                 .id("message-rules")
                 .flex_shrink_0()
-                .cursor_pointer()
+                .cursor_pointer().icon_wash(self.hover_color())
                 .child(icon(glyph, 14., t.col(tint)))
                 .when(self.repo.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, help)))
                 .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
@@ -675,7 +676,7 @@ impl MainWindow {
         div()
             .id("author")
             .flex_shrink_0()
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .child(self.author_avatar(&author, AVATAR))
             .when(self.repo.protection.popover.is_none(), |b| b.tooltip(tooltip(&t, author.title())))
             .on_click(cx.listener(|this, event: &gpui::ClickEvent, _, cx| {
@@ -755,7 +756,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .rounded_full()
-                    .cursor_pointer()
+                    .cursor_pointer().dims()
                     .bg(t.col(d.palette.prominent))
                     .text_color(t.col(d.palette.prominent_text))
                     .tooltip(tooltip(&t, help))

@@ -2,6 +2,7 @@
 // the window the first time Espalier opens: signing in, or skipping it, then
 // the name and email git commits with. It ends with Finish.
 
+use crate::motion::Washed;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -274,7 +275,7 @@ impl MainWindow {
             .child(wide(
                 self.capsule_button("welcome-enterprise", "Sign In to GitHub Enterprise…".into(), CapsuleKind::Quiet, cx.listener(|this, _, _, cx| this.sign_in_from_welcome(true, cx))),
             ));
-        let link = |id: &'static str, label: &'static str| sans(div(), &t, 12., 500).id(id).cursor_pointer().text_color(t.col(d.link)).child(label);
+        let link = |id: &'static str, label: &'static str| sans(div(), &t, 12., 500).id(id).cursor_pointer().dims().text_color(t.col(d.link)).child(label);
         let links = div()
             .flex()
             .flex_col()

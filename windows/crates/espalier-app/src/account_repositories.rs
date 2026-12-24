@@ -3,6 +3,7 @@
 // submenu of a repository's menu, and signing out of an account that
 // repositories are assigned to.
 
+use crate::motion::Washed;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ const LIST_HEIGHT: f32 = 240.;
 const KEY_SEPARATOR: &str = "/users/";
 
 /// "Repositories for @login".
+#[derive(Clone)]
 pub struct AccountRepositories {
     account: Account,
     choices: Vec<Choice>,
@@ -252,7 +254,7 @@ impl MainWindow {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .cursor_pointer()
+                .cursor_pointer().row_wash(self.hover_color())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(Sheet::AccountRepositories(sheet)) = &mut this.repo.sheet {
                         if !sheet.selected.remove(&path) {

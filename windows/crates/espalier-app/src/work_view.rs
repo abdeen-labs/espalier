@@ -2,6 +2,7 @@
 // HomeCards), and the shelf of it above an open repository (WorkShelf).
 // Cards in Default; Frost lists them as rows between hairlines.
 
+use crate::motion::Washed;
 use espalier_core::work::{self, Arrangement, Board, Head, Headline, Operation, Phase, Piece};
 use espalier_theme::{metrics, text_style, BranchColors, Dynamic};
 use gpui::{div, prelude::*, px, AnyElement, Context, Div, MouseButton, SharedString, Stateful};
@@ -255,7 +256,7 @@ impl MainWindow {
             .cursor_pointer()
             .bg(t.col(d.quiet_control))
             .when(!d.is_frost(), |b| b.shadow(card_shadow(t)))
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .when(self.repo.sheet.is_none(), |b| b.tooltip(tooltip(t, help.to_string())))
             .children(glyph.map(|g| icon(g, 14., t.col(d.text2))))
             .child(label.to_string())
@@ -334,7 +335,7 @@ impl MainWindow {
             .justify_center()
             .rounded_full()
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(t.definition.hover)))
+            .button_wash(t.col(t.definition.hover))
             .tooltip(tooltip(t, "Dismiss until it changes"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -375,7 +376,7 @@ impl MainWindow {
                     let lip = crate::style::lip(&t, t.c(d.palette.prominent));
                     b.bg(t.col(d.palette.prominent)).border_b(px(d.control_lip)).border_color(lip).text_color(t.col(d.palette.prominent_text))
                 } else {
-                    b.bg(t.col(d.field)).hover(|s| s.bg(t.col(d.hover)))
+                    b.bg(t.col(d.field)).button_wash(t.col(d.hover))
                 }
             })
             .child(label);
@@ -587,7 +588,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(9.))
-            .map(|r| if is_focused { r.bg(t.col(d.selection)) } else { r.hover(|s| s.bg(t.col(d.hover))) })
+            .map(|r| if is_focused { r.bg(t.col(d.selection)) } else { r.row_wash(t.col(d.hover)) })
             .child(text)
             .children(self.pending_counts(piece))
             .children(self.step_button(piece, is_focused, true, cx))
@@ -617,7 +618,7 @@ impl MainWindow {
             .child(sans(div().min_w_0().truncate(), &t, text_style::BODY, 700).child(piece.title.clone()))
             .children(self.owner_label(piece))
             .children(self.work_branch(piece));
-        let card = div().id(SharedString::from(format!("progress:{}", piece.worktree))).hover(|s| s.bg(t.col(d.hover))).map(|c| {
+        let card = div().id(SharedString::from(format!("progress:{}", piece.worktree))).button_wash(t.col(d.hover)).map(|c| {
             if is_row {
                 c.h(px(PROGRESS_ROW)).px(px(10.)).flex().items_center().gap(px(12.)).child(name).children(words)
             } else {
@@ -664,9 +665,9 @@ impl MainWindow {
             .gap(px(8.))
             .rounded(px(d.radii.row))
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_quiet(cx)))
-            .child(icon(if is_open { Icon::ChevronDown } else { Icon::ChevronRight }, 11., t.col(d.text3)))
+            .child(crate::motion::chevron("chevron", is_open, 11., t.col(d.text3)))
             .child(sans(div().flex_shrink_0(), &t, text_style::BODY, 700).child("Quiet"))
             .child(sans(div().flex_shrink_0(), &t, text_style::BODY, 400).text_color(t.col(d.text2)).child(summary));
         // The owner groups the rows, and tells two of a name apart.
@@ -729,7 +730,7 @@ impl MainWindow {
             .gap(px(8.))
             .rounded(px(d.radii.row))
             .cursor_pointer()
-            .hover(|s| s.bg(t.col(d.hover)))
+            .button_wash(t.col(d.hover))
             .on_click(cx.listener(move |this, _, _, cx| this.open_work(&opened, &opened, Route::Open, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -770,7 +771,7 @@ impl MainWindow {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .cursor_pointer()
+                .cursor_pointer().button_wash(self.hover_color())
                 .bg(t.col(d.quiet_control))
                 .when(!d.is_frost(), |b| b.shadow(card_shadow(t)))
                 .tooltip(tooltip(t, "Home (Ctrl+Alt+H)"))
@@ -794,7 +795,7 @@ impl MainWindow {
             .items_center()
             .gap(px(8.))
             .rounded_full()
-            .cursor_pointer()
+            .cursor_pointer().button_wash(self.hover_color())
             .bg(t.col(d.quiet_control))
             .when(!d.is_frost(), |b| b.shadow(card_shadow(t)))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
@@ -845,7 +846,7 @@ impl MainWindow {
                 .rounded(px(if is_frost { d.radii.row } else { 14. }))
                 .text_color(t.col(d.text2))
                 .cursor_pointer()
-                .hover(|s| s.bg(t.col(d.hover)))
+                .button_wash(t.col(d.hover))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_repository_popover(window, cx)))
                 .child(format!("{} quiet", formatting::count(quiet)))
         });
@@ -895,8 +896,8 @@ impl MainWindow {
             .map(|tab| match (piece.is_open, is_frost) {
                 (true, true) => tab.bg(t.col(d.segment_selection)),
                 (true, false) => tab.bg(t.col(d.segment_selection)).shadow([vec![lifted], card_shadow(&t)].concat()),
-                (false, true) => tab.hover(|s| s.bg(t.col(d.hover))),
-                (false, false) => tab.bg(t.col(d.background).opacity(0.62)).hover(|s| s.bg(t.col(d.hover))),
+                (false, true) => tab.button_wash(t.col(d.hover)),
+                (false, false) => tab.bg(t.col(d.background).opacity(0.62)).button_wash(t.col(d.hover)),
             });
         if is_compact {
             return self.opens(tab.w(px(40.)).flex().items_center().justify_center().children(mark), piece, cx);

@@ -2,6 +2,7 @@
 // DiffFindBar.swift): every match is washed, the current one in the accent,
 // and closing find selects it.
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -314,7 +315,7 @@ impl MainWindow {
             if has_matches {
                 button
                     .cursor_pointer()
-                    .hover(move |s| s.bg(t.col(t.definition.hover)))
+                    .button_wash(t.col(t.definition.hover))
                     .on_click(cx.listener(move |this, _, _, cx| this.step_diff_find(place, forward, cx)))
             } else {
                 button.opacity(0.4)

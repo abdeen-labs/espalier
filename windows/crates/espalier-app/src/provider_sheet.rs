@@ -2,6 +2,7 @@
 // (ProviderSheet.swift, ModelSheet.swift). A model goes back to the
 // provider; nothing is saved until the provider is.
 
+use crate::motion::Washed;
 use espalier_ai::{
     make_model, make_provider, model_problem, provider_problem, requires_new_secret, AuthKind, Effort, Model, Provider, ProviderForm, ProviderKind, WireApi,
 };
@@ -15,6 +16,7 @@ use crate::style::{sans, ThemeExt};
 use crate::text_field::{FieldEvent, FieldLook, TextField};
 use crate::views::MainWindow;
 
+#[derive(Clone)]
 pub struct ProviderSheet {
     existing: Option<Provider>,
     name: Entity<TextField>,
@@ -32,6 +34,7 @@ pub struct ProviderSheet {
     model: Option<ModelSheet>,
 }
 
+#[derive(Clone)]
 struct ModelSheet {
     index: Option<usize>,
     name: Entity<TextField>,
@@ -302,7 +305,7 @@ impl MainWindow {
                 .rounded_full()
                 .cursor_pointer()
                 .bg(t.col(d.field))
-                .hover(|s| s.bg(t.col(d.hover)))
+                .button_wash(t.col(d.hover))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     let entries = choices.iter().map(|(title, is_chosen, choice)| MenuEntry::choice(title, "", *is_chosen, MenuAction::Provider(*choice))).collect();
                     this.open_menu(event.position(), entries, cx);
@@ -370,7 +373,7 @@ impl MainWindow {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|s| s.bg(t.col(d.hover)))
+                .button_wash(t.col(d.hover))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| this.open_menu(event.position(), entries(), cx)))
                 .child(icon(Icon::Ellipsis, 14., t.col(d.text2)));
             models = models.child(line()).child(

@@ -3,6 +3,7 @@
 // (RepositoryPopover), and Add's folder picker, with switching between
 // repositories.
 
+use crate::motion::Washed;
 use std::path::{Path, PathBuf};
 
 use espalier_git::{ExecOptions, RepositoryType};
@@ -25,6 +26,7 @@ const ACTION_SYMBOL: f32 = 18.;
 const ACTION_SYMBOL_WIDTH: f32 = 24.;
 
 /// The location control's popovers.
+#[derive(Clone)]
 pub enum Popover {
     Repositories(crate::repository_popover::RepositoryList),
     Branches(crate::branch_popover::BranchPick),
@@ -255,7 +257,7 @@ impl MainWindow {
                 .gap(px(12.))
                 .rounded(px(d.radii.row))
                 .cursor_pointer()
-                .hover(|s| s.bg(t.col(d.hover)))
+                .button_wash(t.col(d.hover))
                 .child(div().w(px(ACTION_SYMBOL_WIDTH)).flex().justify_center().child(icon(glyph, ACTION_SYMBOL, t.col(d.palette.accent))))
                 .child(text);
             if let Some(keys) = keys {

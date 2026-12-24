@@ -3,6 +3,7 @@
 // row. A merge expands to the commits it brought in. The line has the
 // branch's color down to where the branch started, then its base's.
 
+use crate::motion::Washed;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -669,7 +670,7 @@ impl MainWindow {
                 .mx(px(-7.))
                 .h_full()
                 .items_center()
-                .cursor_pointer()
+                .cursor_pointer().dims()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.toggle_merge(ix, cx);
@@ -691,7 +692,7 @@ impl MainWindow {
                 .gap(px(metrics::graph::SPACING))
                 .rounded(px(d.radii.row))
                 .when(selected, |r| r.bg(t.col(d.selection)))
-                .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+                .when(!selected, |r| r.row_wash(t.col(d.hover)))
                 .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                     this.click_commit(ix, crate::selecting::held(event.modifiers()));
                     if is_merge && event.click_count() == 2 {
@@ -722,11 +723,12 @@ impl MainWindow {
     pub(crate) fn style_segments(&self, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
         let d = &t.definition;
+        let pill = crate::motion::Pill::new("style-pill", t.col(d.segment_selection), card_shadow(&t));
         let mut control = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().flex_shrink_0().rounded_full().bg(t.col(d.field));
-        for (id, label, glyph, style) in [
+        for (ix, (id, label, glyph, style)) in [
             ("simple-style", "Simple", Icon::SimpleList, HistoryStyle::Simple),
             ("graph-style", "Graph", Icon::Graph, HistoryStyle::Graph),
-        ] {
+        ].into_iter().enumerate() {
             let selected = self.store.history_style == style;
             let color = t.col(if selected { d.text } else { d.text2 });
             control = control.child(
@@ -739,14 +741,14 @@ impl MainWindow {
                     .rounded_full()
                     .cursor_pointer()
                     .text_color(color)
-                    .when(selected, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
+                    .when(selected, |s| s.child(pill.mark(ix)))
                     .tooltip(crate::tooltip::tooltip(&t, "Show the current branch simply, or every branch as a graph"))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_history_style(style, cx)))
                     .child(icon(glyph, 13., color))
                     .child(label),
             );
         }
-        control
+        div().relative().flex_shrink_0().rounded_full().bg(t.col(d.field)).child(pill).child(control.bg(gpui::transparent_black()))
     }
 
     pub(crate) fn branch_name_label(&self, name: &str) -> Div {

@@ -3,6 +3,7 @@
 // (CloneCoordinator.swift), and what the window shows meanwhile
 // (CloningRepositoryView.swift).
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -101,6 +102,7 @@ pub enum CloneSource {
 }
 
 /// A filtered list of an account's repositories, and the one picked.
+#[derive(Clone)]
 struct RepositoryPick {
     filter: Entity<TextField>,
     /// By its URL.
@@ -109,6 +111,7 @@ struct RepositoryPick {
 }
 
 /// What one of the sheet's sources has.
+#[derive(Clone)]
 struct Tab {
     url: Entity<TextField>,
     path: Entity<TextField>,
@@ -119,6 +122,7 @@ struct Tab {
     problem: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct CloneSheet {
     pub(crate) source: CloneSource,
     tabs: [Tab; 2],
@@ -761,7 +765,7 @@ impl MainWindow {
         } else {
             button
                 .cursor_pointer()
-                .hover(|s| s.bg(t.col(d.hover)))
+                .button_wash(t.col(d.hover))
                 .tooltip(crate::tooltip::tooltip(&t, "Refresh the list of repositories"))
                 .on_click(cx.listener(refresh.clone()))
                 .child(icon(Icon::Reload, 14., t.col(d.text2)))
@@ -838,7 +842,7 @@ impl MainWindow {
                     .gap(px(8.))
                     .rounded(px(d.radii.row))
                     .when(is_selected, |r| r.bg(t.col(d.selection)))
-                    .cursor_pointer()
+                    .cursor_pointer().row_wash(self.hover_color())
                     .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                         this.select_cloneable(shown, url.clone(), cx);
                         if event.click_count() == 2 {
@@ -868,7 +872,7 @@ impl MainWindow {
         let d = &t.definition;
         let text = |s: String| sans(div().text_center(), &t, 12., 400).text_color(t.col(d.text2)).child(s);
         let link = |label: &'static str, cx: &mut Context<Self>| {
-            sans(div(), &t, 12., 500).id("reload-cloneable").cursor_pointer().text_color(t.col(d.link)).on_click(cx.listener(refresh)).child(label)
+            sans(div(), &t, 12., 500).id("reload-cloneable").cursor_pointer().dims().text_color(t.col(d.link)).on_click(cx.listener(refresh)).child(label)
         };
         let server = server_name(account);
         let list = self.cloning.lists.get(&account.key());
@@ -887,8 +891,9 @@ impl MainWindow {
     pub(crate) fn clone_layer(&self, sheet: &CloneSheet, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.theme;
         let d = &t.definition;
+        let pill = crate::motion::Pill::new("source-pill", t.col(d.segment_selection), card_shadow(&t));
         let mut sources = div().h(px(metrics::control::REGULAR)).p(px(2.)).flex().gap(px(2.)).rounded_full().bg(t.col(d.field));
-        for (source, title) in [(CloneSource::GitHub, "GitHub"), (CloneSource::Url, "URL")] {
+        for (ix, (source, title)) in [(CloneSource::GitHub, "GitHub"), (CloneSource::Url, "URL")].into_iter().enumerate() {
             let is_chosen = sheet.source == source;
             sources = sources.child(
                 sans(div(), &t, text_style::BODY, 600)
@@ -899,11 +904,12 @@ impl MainWindow {
                     .rounded_full()
                     .cursor_pointer()
                     .text_color(t.col(if is_chosen { d.text } else { d.text2 }))
-                    .when(is_chosen, |s| s.bg(t.col(d.segment_selection)).shadow(card_shadow(&t)))
+                    .when(is_chosen, |s| s.child(pill.mark(ix)))
                     .when(!sheet.is_resolving, |s| s.on_click(cx.listener(move |this, _, _, cx| this.choose_clone_source(source, cx))))
                     .child(title),
             );
         }
+        let sources = div().relative().rounded_full().bg(t.col(d.field)).child(pill).child(sources.bg(gpui::transparent_black()));
         let tab = sheet.tab();
         let mut pane = div().h(px(LIST_HEIGHT + SPACING + metrics::control::REGULAR)).flex().flex_col().gap(px(SPACING));
         let is_signed_out = sheet.source == CloneSource::GitHub && sheet.account.is_none();

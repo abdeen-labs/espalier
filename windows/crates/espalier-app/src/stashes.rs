@@ -3,6 +3,7 @@
 // Discard…, and the selected file's diff beside them; and the stash
 // intents (StashActions).
 
+use crate::motion::Washed;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -343,7 +344,7 @@ impl MainWindow {
             .gap(px(10.))
             .rounded(px(d.radii.row))
             .when(selected, |r| r.bg(t.col(d.selection)))
-            .when(!selected, |r| r.hover(|s| s.bg(t.col(d.hover))))
+            .when(!selected, |r| r.row_wash(t.col(d.hover)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.select_stash_file(ix);
                 cx.notify();

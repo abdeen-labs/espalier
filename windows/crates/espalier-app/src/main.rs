@@ -53,6 +53,7 @@ mod logs;
 mod markdown;
 mod menu;
 mod messages;
+mod motion;
 mod navigation;
 mod new_pull_request;
 mod notifying;

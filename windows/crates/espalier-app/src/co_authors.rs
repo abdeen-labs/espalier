@@ -4,6 +4,7 @@
 // co-author, and Backspace in the empty field removes the last one. A login
 // is looked up on GitHub; one that isn't found says so.
 
+use crate::motion::Washed;
 use std::time::{Duration, Instant};
 
 use espalier_git::parse_author;
@@ -346,7 +347,7 @@ impl MainWindow {
                     div()
                         .id("remove")
                         .flex_shrink_0()
-                        .cursor_pointer()
+                        .cursor_pointer().icon_wash(self.hover_color())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if ix < this.repo.changes.co_authors.authors.len() {
                                 this.repo.changes.co_authors.authors.remove(ix);

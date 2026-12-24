@@ -3,6 +3,7 @@
 // draft". GitHub's refusals show in the sheet, so the pull request can be
 // changed and created again (CreatePullRequestSheet).
 
+use crate::motion::Washed;
 use espalier_git::{branches_on_remote, GitRuntime, pull_request_seed, urls_match, ExecOptions, PullRequestSeed};
 use espalier_github::{Api, NewPullRequest};
 use espalier_theme::{metrics, text_style};
@@ -21,6 +22,7 @@ const PICKER_WIDTH: f32 = 320.;
 const PICKER_HEIGHT: f32 = 360.;
 
 /// The branch to merge into, and the ones to choose from.
+#[derive(Clone)]
 pub struct BasePick {
     /// The branches it can merge into, and their commits.
     pub bases: Vec<(String, String)>,
@@ -41,6 +43,7 @@ impl BasePick {
     }
 }
 
+#[derive(Clone)]
 pub struct PullRequestSheet {
     title: Entity<TextField>,
     body: Entity<TextField>,
@@ -308,7 +311,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .cursor_pointer()
+            .cursor_pointer().dims()
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(Sheet::PullRequest(sheet)) = &mut this.repo.sheet {
                     sheet.is_draft ^= !sheet.is_creating;
@@ -422,7 +425,7 @@ impl MainWindow {
                     .rounded(px(d.radii.row))
                     .cursor_pointer()
                     .when(is_chosen, |r| r.bg(t.col(d.selection)))
-                    .when(!is_chosen, |r| r.hover(|s| s.bg(t.col(t.definition.hover))));
+                    .when(!is_chosen, |r| r.row_wash(t.col(t.definition.hover)));
                 let label = sans(div().flex_1().min_w_0().truncate(), &t, text_style::BODY, 500).text_color(t.col(d.text)).child(name.clone());
                 let choose = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| this.choose_base(name.clone(), cx));
                 list = list.child(row.on_click(choose).child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(t.col(color))).child(label));
