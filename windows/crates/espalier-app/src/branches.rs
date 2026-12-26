@@ -1,0 +1,1169 @@
+// Switching and creating branches, restoring stashed changes, and the
+// toolbar's sync button: the intents, which run git off the main thread,
+// and the sheets they ask with (DecisionSheet, the New Branch sheet, and
+// SheetScaffold's frame), drawn as a card over a scrim.
+
+use crate::motion::Washed;
+use espalier_git::{
+    create_branch, describe_error, switch_to, ChangesStrategy, CheckoutTarget, GitError,
+    SwitchOutcome,
+};
+use gpui::{div, prelude::*, px, Context, Div, Entity, Focusable, MouseButton, Window};
+
+use crate::branch_place::validate_branch_name;
+use crate::preferences::Confirmations;
+use crate::style::{hsla, sans, ThemeExt};
+use crate::text_field::{FieldEvent, FieldLook, TextField};
+use crate::views::MainWindow;
+
+/// SheetScaffold's padding, and between its header, content and buttons.
+const SHEET_PADDING: f32 = 24.;
+const SHEET_SPACING: f32 = 20.;
+/// Between a sheet's title and message.
+const SHEET_TITLE_SPACING: f32 = 4.;
+/// Metrics.Sheet's widths.
+pub(crate) const SHEET_COMPACT_WIDTH: f32 = 420.;
+pub(crate) const SHEET_TERMINAL_WIDTH: f32 = 620.;
+pub(crate) const SHEET_STANDARD_WIDTH: f32 = 520.;
+/// ChoiceList's rows.
+const CHOICE_SPACING: f32 = 6.;
+const CHOICE_H_PADDING: f32 = 12.;
+const CHOICE_V_PADDING: f32 = 9.;
+const CHOICE_MARK_SPACING: f32 = 10.;
+const CHOICE_DOT: f32 = 7.;
+const RADIO_SIZE: f32 = 18.;
+/// SoftBanner, which the Stashed Changes row is drawn as.
+const BANNER_MARK: f32 = 18.;
+const BANNER_SYMBOL: f32 = 14.;
+const BANNER_SPACING: f32 = 10.;
+const BANNER_LEADING: f32 = 9.;
+const BANNER_HEIGHT: f32 = 40.;
+const BANNER_TINT: (f32, f32) = (0.12, 0.2);
+const BANNER_HOVER_TINT: (f32, f32) = (0.18, 0.28);
+
+/// A sheet over the window.
+#[derive(Clone)]
+pub enum Sheet {
+    /// "Switch Branch": what to do with uncommitted changes.
+    SwitchBranch { target: CheckoutTarget, current: String, choice: ChangesStrategy },
+    /// "Create a Branch": its name, and the commit it starts from (its SHA,
+    /// short SHA and title) or whether it starts from the default branch.
+    /// `picks` are commits to copy to it.
+    NewBranch { name: Entity<TextField>, start: Option<(String, String, Option<String>)>, from_default: bool, picks: Vec<String> },
+    /// "Rename Branch": the new name, the old one, and its upstream.
+    RenameBranch { name: Entity<TextField>, old: String, upstream: Option<String> },
+    /// "Add Worktree".
+    AddWorktree(crate::worktrees::AddWorktreeSheet),
+    /// "Rename Worktree": its new name, and its folder.
+    RenameWorktree { name: Entity<TextField>, path: std::path::PathBuf },
+    /// "New Tag": its name on a commit (its SHA, and the short SHA shown).
+    NewTag { name: Entity<TextField>, sha: String },
+    /// "Cherry-pick": the commits, and the branch picked to put them on.
+    CherryPick { shas: Vec<String>, pick: crate::branch_popover::BranchPick, is_on_current: bool },
+    Squash(Box<crate::rewriting::SquashSheet>),
+    /// "Go to Commit".
+    GoToCommit(crate::navigation::GoToCommitSheet),
+    /// "Compare to Branch".
+    CompareBranch(crate::branch_popover::BranchPick),
+    RepositorySettings(Box<crate::repository_settings::RepositorySettingsSheet>),
+    /// "Create Repository Alias": the alias, and the repository.
+    Alias { name: Entity<TextField>, path: std::path::PathBuf },
+    /// "Preview Pull Request".
+    PreviewPullRequest(Box<crate::pull_request_preview::PreviewSheet>),
+    /// A review or comment a notification told of.
+    PullRequestEvent(Box<crate::notifying::EventSheet>),
+    CustomTool(Box<crate::custom_tools::CustomToolSheet>),
+    OpenWith(Box<crate::custom_tools::OpenWithSheet>),
+    /// "Publish Repository".
+    Publish(Box<crate::publishing::PublishSheet>),
+    /// "Clone a Repository".
+    CloneRepository(Box<crate::cloning::CloneSheet>),
+    /// "Create a New Repository".
+    CreateRepository(Box<crate::create_repository::CreateSheet>),
+    /// "How are you planning to use this fork?", with its parent and own
+    /// names.
+    CreateFork(crate::protection::ForkStep),
+    /// Secrets GitHub refused a push for.
+    PushProtection(Box<crate::push_protection::PushProtection>),
+    AccountRepositories(Box<crate::account_repositories::AccountRepositories>),
+    ForkUse { path: std::path::PathBuf, parent: String, fork: String, is_for_fork: bool },
+    KeyboardShortcuts,
+    /// What became of something, closed with OK.
+    Report { title: String, message: String },
+    /// "Sign In to GitHub.com" or an Enterprise server.
+    SignIn(crate::sign_in::SignInSheet),
+    /// "Add Provider" or "Edit Provider".
+    Provider(Box<crate::provider_sheet::ProviderSheet>),
+    /// "Send Changes to X?" or "Send Conflicts to X?", before the first
+    /// request to a provider.
+    AiConsent(espalier_ai::Disclosure, espalier_ai::Feature),
+    /// "Create Pull Request".
+    PullRequest(Box<crate::new_pull_request::PullRequestSheet>),
+    /// A question before something that can't be taken back, and another
+    /// answer to it, where it has one.
+    Confirm {
+        title: String,
+        message: String,
+        button: String,
+        action: crate::discarding::Confirmed,
+        alternative: Option<(String, crate::discarding::Confirmed)>,
+    },
+}
+
+/// A question before something that can't be taken back.
+pub struct Question {
+    pub title: String,
+    pub message: String,
+    pub button: String,
+    pub action: crate::discarding::Confirmed,
+}
+
+/// A message under the toolbar after something failed or needs a word.
+#[derive(Clone)]
+pub struct Notice {
+    pub message: String,
+    pub tone: Tone,
+    pub details: Box<crate::failures::Details>,
+}
+
+/// Errors are alerts; the others are toasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Done,
+    Note,
+    Error,
+}
+
+impl Notice {
+    pub fn done(message: String) -> Self {
+        Self { message, tone: Tone::Done, details: Default::default() }
+    }
+
+    pub fn note(message: String) -> Self {
+        Self { message, tone: Tone::Note, details: Default::default() }
+    }
+
+    pub fn error(message: String) -> Self {
+        Self { message, tone: Tone::Error, details: Default::default() }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.tone == Tone::Error
+    }
+}
+
+impl MainWindow {
+    // MARK: Intents
+
+    /// Checks out the branch `reference` names in full, asking first what
+    /// to do with uncommitted changes.
+    pub(crate) fn request_switch(&mut self, reference: &str, cx: &mut Context<Self>) {
+        self.switch_unless_leaving(reference, true, cx);
+    }
+
+    /// Switches, asking first about commits left behind if `asks`.
+    pub(crate) fn switch_unless_leaving(&mut self, reference: &str, asks: bool, cx: &mut Context<Self>) {
+        let Ok(snapshot) = &self.repo.snapshot else { return };
+        let Some(target) = snapshot.checkout_target(reference) else { return };
+        let is_current = matches!(&target, CheckoutTarget::Local(name) if snapshot.status.current_branch.as_ref() == Some(name));
+        if self.repo.busy.is_some() || is_current {
+            return;
+        }
+        if let Some(operation) = &snapshot.in_progress {
+            self.repo.notice = Some(Notice::error(format!("Finish or abort the {} first.", operation.name().to_lowercase())));
+            cx.notify();
+            return;
+        }
+        // A branch another worktree has checked out is worked on there.
+        if let CheckoutTarget::Local(name) = &target {
+            if let Some(holder) = espalier_git::worktree_holding(&snapshot.worktrees, name, &self.repo.path).cloned() {
+                if holder.is_missing() {
+                    self.request_remove_worktree(holder.path, Some(reference.to_string()), cx);
+                } else {
+                    self.switch_worktree(holder.path, cx);
+                }
+                return;
+            }
+        }
+        if asks && self.asks_to_leave(crate::undo::Leave::Branch(reference.to_string()), cx) {
+            return;
+        }
+        let Ok(snapshot) = &self.repo.snapshot else { return };
+        match (&snapshot.status.current_branch, snapshot.status.files.is_empty()) {
+            (Some(current), false) => {
+                use crate::preferences::ChangesStrategy as Preferred;
+                match self.store.preferences.changes_strategy {
+                    Preferred::Ask => {
+                        self.repo.sheet = Some(Sheet::SwitchBranch { target, current: current.clone(), choice: ChangesStrategy::LeaveOnCurrent });
+                        cx.notify();
+                    }
+                    Preferred::Bring => self.run_switch(target, ChangesStrategy::Bring, cx),
+                    Preferred::Stash => self.run_switch(target, ChangesStrategy::LeaveOnCurrent, cx),
+                }
+            }
+            _ => self.run_switch(target, ChangesStrategy::LeaveOnCurrent, cx),
+        }
+    }
+
+    fn run_switch(&mut self, target: CheckoutTarget, strategy: ChangesStrategy, cx: &mut Context<Self>) {
+        let label = format!("Switching to {}", target.local_name());
+        self.run(label, cx, move |rt, path, opts| Ok(match switch_to(rt, path, &target, strategy, opts)? {
+            SwitchOutcome::Switched => None,
+            // The switch is done, whatever reading its conflicts says.
+            SwitchOutcome::SwitchedWithConflicts(sha) => espalier_git::conflicted_restore(rt, path, &sha, true, opts).unwrap_or_default(),
+        }), move |this, result| match result {
+            Ok(None) => {
+                this.repo.changes.inclusion.clear();
+            }
+            Ok(Some(restore)) => this.note_conflicted_restore(restore),
+            Err(error) => this.fail(&error, None),
+        });
+    }
+
+    /// Opens the New Branch sheet.
+    pub(crate) fn open_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = self.name_field("Branch name", window, cx) {
+            self.repo.sheet = Some(Sheet::NewBranch { name, start: None, from_default: self.default_start().is_some(), picks: Vec::new() });
+            cx.notify();
+        }
+    }
+
+    /// The New Branch sheet for a branch to copy commits to.
+    pub(crate) fn open_branch_for_picks(&mut self, shas: Vec<String>, named: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_branch(window, cx);
+        if let Some(Sheet::NewBranch { name, picks, .. }) = &mut self.repo.sheet {
+            *picks = shas;
+            name.update(cx, |field, cx| field.set_text(named, cx));
+        }
+        cx.notify();
+    }
+
+    /// The default branch as a start for a new one, by its full ref and
+    /// name, when HEAD is on another branch.
+    fn default_start(&self) -> Option<(String, String)> {
+        let s = self.repo.snapshot.as_ref().ok()?;
+        let current = s.status.current_branch.as_deref()?;
+        s.status.current_tip.as_ref()?;
+        let reference = s.default_ref.clone()?;
+        let name = s.branch_at(&reference)?.0.to_string();
+        (name != current).then_some((reference, name))
+    }
+
+    /// A name field for a sheet, focused, that confirms the sheet on Return.
+    pub(crate) fn name_field(&mut self, placeholder: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TextField>> {
+        if self.repo.busy.is_some() || self.repo.snapshot.is_err() {
+            return None;
+        }
+        let t = self.theme;
+        let d = &t.definition;
+        let look = FieldLook {
+            font: gpui::Font { family: d.fonts.text_family.into(), weight: gpui::FontWeight(400.), ..gpui::font(d.fonts.text_family) },
+            size: px(13.0 * d.fonts.text_scale),
+            line_height: px(18.),
+            color: t.col(d.text),
+            placeholder: t.col(d.text3),
+            caret: t.col(d.palette.accent),
+            selection: t.col(d.palette.accent.at_alpha(d.text_selection_alpha.0, d.text_selection_alpha.1)),
+        };
+        let placeholder = placeholder.to_string();
+        let name = cx.new(|cx| TextField::new(cx, placeholder, false, look));
+        cx.subscribe(&name, |this, _, event, cx| match event {
+            FieldEvent::DeleteBeforeStart | FieldEvent::Key(_) => {}
+            FieldEvent::Submit | FieldEvent::Next => this.confirm_sheet(cx),
+            FieldEvent::Changed => cx.notify(),
+        })
+        .detach();
+        let handle = name.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+        Some(name)
+    }
+
+    /// Asks before `question`'s action, or does it at once where the
+    /// settings say it needn't ask.
+    pub(crate) fn ask(&mut self, question: Question, cx: &mut Context<Self>) {
+        let Question { title, message, button, action } = question;
+        if self.asks_before(&action) {
+            self.suppresses_question = false;
+            self.repo.sheet = Some(Sheet::Confirm { title, message, button, action, alternative: None });
+            cx.notify();
+        } else {
+            self.run_confirmed(action, cx);
+        }
+    }
+
+    pub(crate) fn asks_before(&self, action: &crate::discarding::Confirmed) -> bool {
+        self.asks_with(&self.store.preferences.confirm, action)
+    }
+
+    /// The setting a question's "Do not show this message again" turns off,
+    /// where turning it off stops the question.
+    fn suppression(&self, action: &crate::discarding::Confirmed) -> Option<fn(&mut Confirmations) -> &mut bool> {
+        const SETTINGS: [fn(&mut Confirmations) -> &mut bool; 10] = [
+            |c| &mut c.discard,
+            |c| &mut c.discard_permanently,
+            |c| &mut c.discard_stash,
+            |c| &mut c.checkout_commit,
+            |c| &mut c.force_push,
+            |c| &mut c.undo_commit,
+            |c| &mut c.commit_filtered,
+            |c| &mut c.override_message,
+            |c| &mut c.remove_worktree,
+            |c| &mut c.quit_with_message,
+        ];
+        SETTINGS.into_iter().find(|setting| {
+            let mut confirm = Confirmations::default();
+            *setting(&mut confirm) = false;
+            !self.asks_with(&confirm, action)
+        })
+    }
+
+    fn asks_with(&self, confirm: &Confirmations, action: &crate::discarding::Confirmed) -> bool {
+        use crate::discarding::Confirmed;
+        match action {
+            // Several files at once always ask.
+            Confirmed::DiscardFiles(files) => confirm.discard || files.len() > 1,
+            Confirmed::DiscardLines { .. } => confirm.discard,
+            Confirmed::DiscardPermanently(_) => confirm.discard_permanently,
+            Confirmed::Quit => confirm.quit_with_message || self.repo.busy.is_some() || self.is_cloning(),
+            Confirmed::DiscardStash { .. } => confirm.discard_stash,
+            // Undoing a merge always asks.
+            Confirmed::UndoCommit { sha } => {
+                confirm.undo_commit
+                    || self.repo.snapshot.as_ref().is_ok_and(|s| s.commits.iter().any(|c| c.sha == *sha && c.parent_shas.len() > 1))
+            }
+            // Removing a missing one to check out its branch always asks.
+            Confirmed::RemoveWorktree { for_branch, .. } => confirm.remove_worktree || for_branch.is_some(),
+            Confirmed::RemoveRepository(_) => confirm.remove_repository,
+            Confirmed::ForcePush { .. } | Confirmed::Rewrite { .. } | Confirmed::Amend => confirm.force_push,
+            Confirmed::CheckOutCommit { .. } => confirm.checkout_commit,
+            Confirmed::CommitFiltered => confirm.commit_filtered,
+            Confirmed::ReplaceMessage => confirm.override_message,
+            _ => true,
+        }
+    }
+
+    /// The sheet's default button.
+    pub(crate) fn confirm_sheet(&mut self, cx: &mut Context<Self>) {
+        if self.shows_prompt() {
+            return self.confirm_prompt(cx);
+        }
+        // Return presses an error's button.
+        if self.repo.sheet.is_none() && self.welcome.is_some() && self.repo.notice.is_none() {
+            return self.confirm_welcome(cx);
+        }
+        if self.repo.sheet.is_none() && self.repo.notice.as_ref().is_some_and(|n| n.is_error()) {
+            return self.confirm_error(cx);
+        }
+        if !self.can_confirm_sheet(cx) {
+            return;
+        }
+        if matches!(self.repo.sheet, Some(Sheet::SignIn(_))) {
+            return self.confirm_sign_in(cx);
+        }
+        if matches!(self.repo.sheet, Some(Sheet::Provider(_))) {
+            return self.confirm_provider(cx);
+        }
+        match self.repo.sheet.take() {
+            Some(Sheet::SwitchBranch { target, choice, .. }) => self.run_switch(target, choice, cx),
+            Some(Sheet::CloneRepository(sheet)) => self.resolve_and_clone(sheet, cx),
+            Some(Sheet::CreateRepository(sheet)) => self.create_repository_now(sheet, cx),
+            Some(Sheet::Confirm { action, .. }) => {
+                if std::mem::take(&mut self.suppresses_question) {
+                    if let Some(setting) = self.suppression(&action) {
+                        self.change_preferences(|p| *setting(&mut p.confirm) = false, cx);
+                    }
+                }
+                self.run_confirmed(action, cx)
+            }
+            Some(Sheet::PullRequest(sheet)) => self.create_pull_request_now(sheet, cx),
+            Some(Sheet::PreviewPullRequest(sheet)) => self.create_from_preview(sheet, cx),
+            Some(Sheet::CustomTool(sheet)) => self.save_custom_tool(sheet, cx),
+            Some(Sheet::PullRequestEvent(sheet)) => self.finish_event_sheet(sheet, cx),
+            Some(Sheet::OpenWith(sheet)) => self.open_with_now(sheet, cx),
+            Some(Sheet::AiConsent(disclosure, feature)) => self.agree_to_send(disclosure, feature, cx),
+            Some(Sheet::PushProtection(sheet)) => self.dismiss_push_protection(sheet),
+            Some(Sheet::AccountRepositories(sheet)) => self.save_account_repositories(sheet, cx),
+            Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::SignIn(_) | Sheet::Provider(_)) => {}
+            Some(Sheet::NewTag { name, sha }) => {
+                let (text, _) = self.tag_name(name.read(cx).text());
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| espalier_git::create_tag(rt, path, &text, &sha, opts).map(|_| text), |this, result| match result {
+                    Ok(name) => this.queue_tag(name),
+                    Err(error) => this.fail(&error, None),
+                });
+            }
+            Some(Sheet::CherryPick { shas, pick, is_on_current }) => match &pick.selected {
+                Some(reference) if self.can_cherry_pick(Some(reference), is_on_current) => self.cherry_pick_to(shas, reference, cx),
+                None if self.pick_matches_nothing(&pick) => self.repo.branch_for_picks = Some((pick.query().trim().to_string(), shas)),
+                _ => self.repo.sheet = Some(Sheet::CherryPick { shas, pick, is_on_current }),
+            },
+            Some(Sheet::Squash(sheet)) => self.squash_with(&sheet, cx),
+            Some(Sheet::GoToCommit(sheet)) => self.go_to_typed_commit(sheet, cx),
+            Some(Sheet::RepositorySettings(sheet)) => self.save_repository_settings(sheet, cx),
+            Some(Sheet::CreateFork(crate::protection::ForkStep::Question)) => self.fork_now(cx),
+            Some(Sheet::CreateFork(_)) => {}
+            Some(Sheet::ForkUse { path, is_for_fork, .. }) => self.save_fork_use(path, is_for_fork, cx),
+            Some(Sheet::Alias { name, path }) => {
+                let alias = name.read(cx).text().to_string();
+                self.store.set_alias(&path, Some(&alias));
+            }
+            Some(Sheet::Publish(sheet)) => self.publish_repository_now(sheet, cx),
+            Some(Sheet::CompareBranch(pick)) => {
+                if let Some(reference) = pick.selected {
+                    self.compare_branch(reference, Default::default(), cx);
+                }
+            }
+            Some(Sheet::AddWorktree(sheet)) => self.add_worktree_now(sheet, cx),
+            Some(Sheet::RenameWorktree { name, path }) => {
+                let name = name.read(cx).text().to_string();
+                self.rename_worktree_now(path, name, cx);
+            }
+            Some(Sheet::RenameBranch { name, old, .. }) => {
+                let new = espalier_git::sanitized_ref_name(name.read(cx).text());
+                self.rename_branch_now(old, new, cx);
+            }
+            Some(Sheet::NewBranch { name, start, from_default, picks }) => {
+                let text = espalier_git::sanitized_ref_name(name.read(cx).text());
+                if !picks.is_empty() {
+                    let start = self.default_start().filter(|_| from_default).map(|(reference, _)| reference);
+                    return self.request_cherry_pick(picks, espalier_git::CherryPickTarget::NewBranch { name: text, start }, false, cx);
+                }
+                if let Some((reference, _)) = self.default_start().filter(|_| from_default && start.is_none()) {
+                    self.create_from_default(text, &reference, cx);
+                    return;
+                }
+                let start = start.map(|(sha, ..)| sha);
+                self.run(format!("Creating {text}"), cx, move |rt, path, opts| match &start {
+                    Some(sha) => espalier_git::create_branch_at(rt, path, &text, sha, opts),
+                    None => create_branch(rt, path, &text, opts),
+                }, |this, result| {
+                    if let Err(error) = result {
+                        this.fail(&error, None);
+                    }
+                });
+            }
+            None => {}
+        }
+        cx.notify();
+    }
+
+    /// Makes a branch from the default one, then checks it out as any other,
+    /// so uncommitted changes are asked about.
+    fn create_from_default(&mut self, name: String, start: &str, cx: &mut Context<Self>) {
+        let (start, reference) = (start.to_string(), format!("refs/heads/{name}"));
+        self.run(format!("Creating {name}"), cx, move |rt, path, opts| espalier_git::create_branch_only(rt, path, &name, &start, opts), move |this, result| match result {
+            Ok(()) => this.repo.next_checkout = Some(reference),
+            Err(error) => this.fail(&error, None),
+        });
+    }
+
+    /// Whether the open sheet's default button does anything yet.
+    fn can_confirm_sheet(&self, cx: &gpui::App) -> bool {
+        match &self.repo.sheet {
+            Some(Sheet::CloneRepository(sheet)) => return sheet.can_clone(cx),
+            Some(Sheet::CreateRepository(sheet)) => return sheet.can_create(cx),
+            _ => {}
+        }
+        let Ok(s) = &self.repo.snapshot else { return true };
+        let valid = |name: &Entity<TextField>, renaming: Option<&str>| {
+            let (sanitized, messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+            let is_allowed = self.branch_name_rule(&sanitized).is_none_or(|(_, is_warning)| is_warning);
+            !sanitized.is_empty() && Some(sanitized.as_str()) != renaming && is_allowed && !messages.iter().any(|(is_error, _)| *is_error)
+        };
+        match &self.repo.sheet {
+            Some(Sheet::NewBranch { name, .. }) => valid(name, None),
+            Some(Sheet::RenameBranch { name, old, .. }) => valid(name, Some(old)),
+            Some(Sheet::NewTag { name, .. }) => matches!(self.tag_name(name.read(cx).text()), (name, None) if !name.is_empty()),
+            Some(Sheet::CreateFork(step)) => *step != crate::protection::ForkStep::Forking,
+            Some(Sheet::AddWorktree(sheet)) => self.can_add_worktree(sheet, cx),
+            Some(Sheet::CompareBranch(pick)) => pick.selected.is_some(),
+            Some(Sheet::CherryPick { pick, is_on_current, .. }) => self.pick_matches_nothing(pick) || self.can_cherry_pick(pick.selected.as_deref(), *is_on_current),
+            Some(Sheet::Squash(sheet)) => sheet.can_squash(cx),
+            Some(Sheet::GoToCommit(sheet)) => sheet.can_go(cx),
+            Some(Sheet::RepositorySettings(sheet)) => sheet.can_save(cx),
+            Some(Sheet::Alias { name, .. }) => !name.read(cx).text().trim().is_empty(),
+            Some(Sheet::Publish(sheet)) => sheet.can_publish(cx),
+            Some(Sheet::AccountRepositories(sheet)) => sheet.can_save(),
+            Some(Sheet::RenameWorktree { name, path }) => {
+                let name = name.read(cx).text();
+                let is_same = path.file_name().is_some_and(|n| n.to_string_lossy() == name);
+                !name.trim().is_empty() && !is_same && Self::worktree_name_problem(path, name).is_none()
+            }
+            _ => true,
+        }
+    }
+
+    /// Keeps the keys with a sheet that has no field of its own, and gives
+    /// them back to what had them once it closes.
+    pub(crate) fn hold_sheet_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_prompt() {
+            return self.hold_prompt_focus(window, cx);
+        }
+        if let Some((name, picks)) = self.repo.branch_for_picks.take() {
+            self.open_branch_for_picks(picks, &name, window, cx);
+        }
+        match &self.repo.sheet {
+            Some(Sheet::PreviewPullRequest(sheet)) if !sheet.pick.is_picking => self.focus_sheet(window, cx),
+            Some(Sheet::Confirm { .. } | Sheet::PushProtection(_) | Sheet::AccountRepositories(_) | Sheet::CreateFork(_) | Sheet::ForkUse { .. } | Sheet::SwitchBranch { .. } | Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::AiConsent(..) | Sheet::OpenWith(_) | Sheet::PullRequestEvent(_)) => {
+                self.focus_sheet(window, cx);
+            }
+            Some(_) => {}
+            None if self.repo.sheet_behind.is_some() => {
+                self.repo.sheet = self.repo.sheet_behind.take();
+                self.settle_publish_account(cx);
+                cx.notify();
+            }
+            None if self.repo.ai_conflicts.is_shown() || self.repo.notice.as_ref().is_some_and(|n| n.is_error()) => self.focus_sheet(window, cx),
+            None => {
+                if let Some(Some(handle)) = self.focus_before_sheet.take() {
+                    window.focus(&handle, cx);
+                }
+            }
+        }
+    }
+
+    fn focus_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.focus_before_sheet.is_none() {
+            self.focus_before_sheet = Some(window.focused(cx));
+            window.focus(&self.sheet_focus, cx);
+        }
+    }
+
+    pub(crate) fn cancel_sheet(&mut self, cx: &mut Context<Self>) {
+        use crate::discarding::Confirmed;
+        if self.shows_prompt() {
+            return self.cancel_prompt(cx);
+        }
+        if let Some(Sheet::CreateFork(crate::protection::ForkStep::Forking)) = &self.repo.sheet {
+            return;
+        }
+        if let Some(Sheet::Confirm { action: Confirmed::UpdateUpstream(path, _), .. }) = &self.repo.sheet {
+            let path = path.clone();
+            self.ignore_upstream(&path);
+        }
+        // Hooks that stay don't keep Git LFS from the other repositories.
+        if let Some(Sheet::Confirm { action: Confirmed::InitializeLfs { paths, answer: Some(answer) }, .. }) = &self.repo.sheet {
+            let (paths, answer) = (paths.clone(), espalier_git::LfsAnswer { replaces: false, ..answer.clone() });
+            self.repo.sheet = None;
+            return self.initialize_lfs_now(paths, Some(answer), cx);
+        }
+        let stays = match &mut self.repo.sheet {
+            Some(Sheet::Provider(sheet)) => sheet.close_model(),
+            // GitHub may have created it already.
+            Some(Sheet::PullRequest(sheet)) => sheet.pick.close() || sheet.is_creating(),
+            Some(Sheet::PreviewPullRequest(sheet)) => sheet.pick.close(),
+            // What it writes is under way.
+            Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
+            Some(Sheet::Publish(sheet)) => sheet.is_publishing,
+            Some(Sheet::CreateRepository(sheet)) => sheet.is_creating,
+            _ => false,
+        };
+        if !stays {
+            self.repo.sheet = None;
+        }
+        cx.notify();
+    }
+
+    // MARK: Drawing
+
+    /// The Stashed Changes row under the files (StashedChangesRow's card).
+    pub(crate) fn stashed_changes_row(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let snapshot = self.repo.snapshot.as_ref().ok()?;
+        let newest = snapshot.current_stashes().next()?.sha.clone();
+        let count = snapshot.current_stashes().count();
+        let t = self.theme;
+        let d = &t.definition;
+        let color = crate::sidebar::STASHES;
+        let tint = |(l, dk): (f32, f32)| hsla(t.c(color.at_alpha(l, dk)));
+        if d.is_frost() {
+            let row = div()
+                .id("stashed-changes")
+                .h(px(crate::changes::row_height(&t) + 8.))
+                .flex_shrink_0()
+                .px(px(crate::changes::row_inset(&t) + crate::changes::ROW_PADDING))
+                .flex()
+                .items_center()
+                .gap(px(crate::changes::row_spacing(&t)))
+                .border_t_1()
+                .border_color(t.col(d.line))
+                .cursor_pointer().button_wash(self.hover_color())
+                .on_click(cx.listener(move |this, _, _, cx| this.show_place(crate::views::Place::Stash(newest.clone()), cx)))
+                .child(crate::icons::icon(crate::icons::Icon::Stashes, 15., t.col(d.text2)))
+                .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 500).child("Stashed Changes"))
+                .children((count > 1).then(|| crate::style::mono(div(), &t, 11., 500).text_color(t.col(d.text3)).child(count.to_string())))
+                .child(crate::icons::icon(crate::icons::Icon::ChevronRight, 10., t.col(d.text3)));
+            return Some(row.into_any_element());
+        }
+        let mut row = div()
+            .id("stashed-changes")
+            .mx(px(8.))
+            .mb(px(8.))
+            .h(px(BANNER_HEIGHT))
+            .pl(px(BANNER_LEADING))
+            .pr(px(12.))
+            .flex()
+            .items_center()
+            .gap(px(BANNER_SPACING))
+            .rounded(px(d.radii.card))
+            .bg(tint(BANNER_TINT))
+            .hover(move |s| s.bg(tint(BANNER_HOVER_TINT)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| this.show_place(crate::views::Place::Stash(newest.clone()), cx)))
+            .child(
+                div()
+                    .w(px(BANNER_MARK))
+                    .flex()
+                    .justify_center()
+                    .child(crate::icons::icon(crate::icons::Icon::Stashes, BANNER_SYMBOL, t.col(d.text2))),
+            )
+            .child(sans(div().flex_1(), &t, espalier_theme::text_style::BODY, 600).child("Stashed Changes"))
+            .children((count > 1).then(|| crate::changes::tinted_pill(&t, &count.to_string(), color)));
+        row = row.child(crate::icons::icon(crate::icons::Icon::ChevronRight, 10., t.col(d.text3)));
+        Some(row.into_any_element())
+    }
+
+    /// The notice under the toolbar, or the running operation's label.
+    /// An error as Espalier's alert: a card titled "Error" with git's
+    /// message and Close (AlertCard.swift).
+    /// The open sheet, over a scrim that covers the window.
+    pub(crate) fn sheet_layer(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.shows_prompt() {
+            return self.prompt_layer(cx);
+        }
+        let sheet = self.repo.sheet.as_ref()?;
+        let (title, message, width, confirm, content): (String, Option<String>, f32, String, Option<Div>) = match sheet {
+            Sheet::CloneRepository(sheet) => return self.clone_layer(sheet, cx),
+            Sheet::CreateRepository(sheet) => return self.create_layer(sheet, cx),
+            Sheet::SignIn(sheet) => return self.sign_in_layer(sheet, cx),
+            Sheet::Provider(sheet) => return self.provider_layer(sheet, cx),
+            Sheet::PullRequest(sheet) => return self.pull_request_sheet(sheet, cx),
+            Sheet::PreviewPullRequest(sheet) => return Some(self.preview_layer(sheet, cx)),
+            Sheet::PullRequestEvent(sheet) => return Some(self.event_layer(sheet, cx)),
+            Sheet::CustomTool(sheet) => return self.custom_tool_layer(sheet, cx),
+            Sheet::OpenWith(sheet) => return self.open_with_layer(sheet, cx),
+            Sheet::RepositorySettings(sheet) => return self.repository_settings_layer(sheet, cx),
+            Sheet::Publish(sheet) => return self.publish_layer(sheet, cx),
+            Sheet::CreateFork(step) => return self.fork_sheet(step, cx),
+            Sheet::PushProtection(sheet) => return self.push_protection_layer(sheet, cx),
+            Sheet::AccountRepositories(sheet) => return self.account_repositories_layer(sheet, cx),
+            Sheet::ForkUse { parent, fork, is_for_fork, .. } => (
+                "How are you planning to use this fork?".into(),
+                Some("This repository is a fork. How do you plan to use it?".into()),
+                SHEET_STANDARD_WIDTH,
+                "Continue".into(),
+                Some(self.fork_use_content(parent, fork, *is_for_fork, cx)),
+            ),
+            Sheet::Alias { name, path } => {
+                let (title, message, button, content) = self.alias_parts(name, path);
+                (title, Some(message), SHEET_COMPACT_WIDTH, button, Some(content))
+            }
+            Sheet::AiConsent(disclosure, feature) => return self.consent_layer(disclosure, *feature, cx),
+            Sheet::Report { title, message } => (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, "OK".into(), None),
+            Sheet::KeyboardShortcuts => ("Keyboard Shortcuts".into(), None, SHEET_STANDARD_WIDTH, "Done".into(), Some(self.shortcuts_list())),
+            Sheet::Confirm { title, message, button, action, .. } => {
+                (title.clone(), Some(message.clone()), SHEET_COMPACT_WIDTH, button.clone(), self.confirm_option(action, cx))
+            }
+            Sheet::SwitchBranch { target, current, choice } => {
+                let choices = [
+                    (ChangesStrategy::LeaveOnCurrent, format!("Leave my changes on {current}"), "Your changes are stashed on this branch, ready for when you come back."),
+                    (ChangesStrategy::Bring, format!("Bring my changes to {}", target.local_name()), "Your changes come with you to the other branch."),
+                ];
+                let mut list = div().flex().flex_col().gap(px(CHOICE_SPACING));
+                for (strategy, title, description) in choices {
+                    let id = if strategy == ChangesStrategy::Bring { "choice-bring" } else { "choice-leave" };
+                    let choose = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+                        if let Some(Sheet::SwitchBranch { choice, .. }) = &mut this.repo.sheet {
+                            *choice = strategy;
+                        }
+                        cx.notify();
+                    });
+                    list = list.child(self.choice_row(id, title, description, *choice == strategy, choose));
+                }
+                (
+                    "Switch Branch".into(),
+                    Some("You have changes on this branch. What would you like to do with them?".into()),
+                    SHEET_STANDARD_WIDTH,
+                    "Switch Branch".into(),
+                    Some(list),
+                )
+            }
+            Sheet::NewTag { name, .. } => ("Create Tag".into(), None, SHEET_COMPACT_WIDTH, "Create Tag".into(), Some(self.new_tag_content(name, cx))),
+            Sheet::CherryPick { shas, pick, .. } => {
+                let button = self.cherry_pick_button(shas, pick.selected.as_deref(), self.pick_matches_nothing(pick));
+                (Self::cherry_pick_title(shas), None, SHEET_STANDARD_WIDTH, button, Some(self.compare_branch_content(pick, cx)))
+            }
+            Sheet::Squash(sheet) => (sheet.title(), None, SHEET_STANDARD_WIDTH, sheet.title(), Some(self.squash_content(sheet, cx))),
+            Sheet::GoToCommit(sheet) => ("Go to Commit".into(), None, SHEET_COMPACT_WIDTH, "Go".into(), Some(self.go_to_commit_content(sheet))),
+            Sheet::CompareBranch(pick) => {
+                ("Compare to Branch".into(), None, SHEET_STANDARD_WIDTH, "Compare".into(), Some(self.compare_branch_content(pick, cx)))
+            }
+            Sheet::AddWorktree(sheet) => {
+                ("Add Worktree".into(), None, SHEET_STANDARD_WIDTH, "Create Worktree".into(), Some(self.add_worktree_content(sheet, cx)))
+            }
+            Sheet::RenameWorktree { name, path } => {
+                let problem = Self::worktree_name_problem(path, name.read(cx).text());
+                let delete = self.theme.definition.delete;
+                let content = self
+                    .name_sheet_content(name)
+                    .children(problem.map(|p| self.icon_line(crate::icons::Icon::StatusInvalid, delete, delete, p)));
+                let button = format!("Rename {}", path.file_name().unwrap_or_default().to_string_lossy());
+                ("Rename Worktree".into(), None, SHEET_COMPACT_WIDTH, button, Some(content))
+            }
+            Sheet::RenameBranch { name, old, upstream } => {
+                let warning = upstream.as_ref().map(|u| {
+                    let text = format!("This branch tracks {u}. Renaming it won't change the branch's name on the remote.");
+                    self.icon_line(crate::icons::Icon::StatusWarning, self.theme.definition.modified, self.theme.definition.text2, text)
+                });
+                let content = div().flex().flex_col().gap(px(SHEET_SPACING)).children(warning).child(self.branch_name_content(name, Some(old), cx));
+                ("Rename Branch".into(), None, SHEET_STANDARD_WIDTH, "Rename".into(), Some(content))
+            }
+            Sheet::NewBranch { name, start, from_default, picks } => {
+                let content = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SHEET_SPACING))
+                    .child(self.branch_name_content(name, None, cx))
+                    .child(self.new_branch_base(start.as_ref(), *from_default, cx));
+                let (title, button) = if picks.is_empty() { ("Create a Branch", "Create Branch") } else { ("Cherry-pick to New Branch", "Create Branch and Cherry-pick") };
+                (title.into(), None, SHEET_STANDARD_WIDTH, button.into(), Some(content))
+            }
+        };
+        self.sheet_card(title, message, width, confirm, content, cx)
+    }
+
+    /// A sheet's name field, and why the last name was refused.
+    pub(crate) fn name_sheet_content(&self, name: &Entity<TextField>) -> Div {
+        div().flex().flex_col().gap(px(8.)).child(self.capsule_field(name))
+    }
+
+    /// The tag a typed name makes, and why it can't.
+    fn tag_name(&self, text: &str) -> (String, Option<String>) {
+        let Ok(s) = &self.repo.snapshot else { return (String::new(), None) };
+        let branches: Vec<&str> = s.branches.iter().map(|b| b.name.as_str()).chain(s.remote_branches.iter().map(|(name, _)| name.as_str())).collect();
+        let tags: Vec<&str> = s.tags.iter().map(|(name, _)| name.as_str()).collect();
+        crate::branch_place::validate_tag_name(text, &branches, &tags)
+    }
+
+    /// Create Tag: the name, what it becomes or what's wrong with it, and
+    /// the newest tags like it (CreateTagForm).
+    fn new_tag_content(&self, field: &Entity<TextField>, cx: &gpui::App) -> Div {
+        let t = &self.theme;
+        let d = &t.definition;
+        let text = field.read(cx).text();
+        let (name, problem) = self.tag_name(text);
+        let message = match problem {
+            Some(problem) => Some(self.icon_line(crate::icons::Icon::StatusInvalid, d.delete, d.delete, problem)),
+            None if !text.is_empty() && name != text => Some(self.icon_line(crate::icons::Icon::Info, d.text3, d.text2, format!("Will be created as {name}"))),
+            None => None,
+        };
+        let mut tags: Vec<&String> = self.repo.snapshot.iter().flat_map(|s| &s.tags).map(|(name, _)| name).filter(|name| name.contains(text)).collect();
+        tags.sort_by(|a, b| crate::sidebar::natural_cmp(b, a));
+        tags.truncate(3);
+        let previous = if tags.is_empty() {
+            let none = if text.is_empty() { "No tags yet".to_string() } else { format!("No tags contain \u{201C}{text}\u{201D}") };
+            sans(div(), t, 12., 400).text_color(t.col(d.text3)).child(none)
+        } else {
+            let pill = |tag: &String| self.capsule(&crate::views::Capsule::Tag(tag.clone())).min_w_0();
+            div().flex().gap(px(6.)).overflow_hidden().children(tags.into_iter().map(pill))
+        };
+        let label = sans(div(), t, d.section_label_size, d.section_label_weight).text_color(t.col(d.text2)).child("Previous Tags");
+        self.name_sheet_content(field).children(message).child(div().pt(px(12.)).flex().flex_col().gap(px(8.)).child(label).child(previous))
+    }
+
+    /// A branch's name field, and what the typed name becomes or why it
+    /// can't be used.
+    fn branch_name_content(&self, name: &Entity<TextField>, renaming: Option<&str>, cx: &gpui::App) -> Div {
+        let content = self.name_sheet_content(name);
+        let Ok(s) = &self.repo.snapshot else { return content };
+        let (sanitized, mut messages) = validate_branch_name(name.read(cx).text(), s, renaming);
+        messages.extend(self.branch_name_rule(&sanitized).map(|(text, is_warning)| (!is_warning, text)));
+        content.children(messages.into_iter().map(|(is_error, text)| {
+            let (glyph, color) = if is_error {
+                (crate::icons::Icon::StatusInvalid, self.theme.definition.delete)
+            } else {
+                (crate::icons::Icon::StatusWarning, self.theme.definition.modified)
+            };
+            self.icon_line(glyph, color, color, text)
+        }))
+    }
+
+    pub(crate) fn icon_line(&self, glyph: crate::icons::Icon, tint: espalier_theme::Dynamic, color: espalier_theme::Dynamic, text: String) -> Div {
+        let t = &self.theme;
+        div()
+            .flex()
+            .gap(px(6.))
+            .child(div().pt(px(2.)).child(crate::icons::icon(glyph, 12., t.col(tint))))
+            .child(sans(div().flex_1().min_w_0(), t, 12., 400).text_color(t.col(color)).child(text))
+    }
+
+    fn set_new_branch_base(&mut self, value: bool, cx: &mut Context<Self>) {
+        if let Some(Sheet::NewBranch { from_default, .. }) = &mut self.repo.sheet {
+            *from_default = value;
+        }
+        cx.notify();
+    }
+
+    /// What a new branch starts from: a choice between the default branch
+    /// and the current one, or a sentence saying it.
+    fn new_branch_base(&self, start: Option<&(String, String, Option<String>)>, from_default: bool, cx: &mut Context<Self>) -> Div {
+        let t = self.theme;
+        let d = &t.definition;
+        let status = self.repo.snapshot.as_ref().ok().map(|s| &s.status);
+        let current = status.and_then(|s| s.current_branch.clone());
+        if let (None, Some((_, default)), Some(current)) = (start, self.default_start(), &current) {
+            let on_default = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_new_branch_base(true, cx));
+            let on_current = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.set_new_branch_base(false, cx));
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(CHOICE_SPACING))
+                .child(sans(div(), &t, 12., 600).text_color(t.col(d.text2)).child("Create branch based on…"))
+                .child(self.choice_row(
+                    "base-default",
+                    default,
+                    "The default branch in your repository. Pick this to start on something new that's not dependent on your current branch.",
+                    from_default,
+                    on_default,
+                ))
+                .child(self.choice_row(
+                    "base-current",
+                    current.clone(),
+                    "The currently checked out branch. Pick this if you need to build on work done on this branch.",
+                    !from_default,
+                    on_current,
+                ));
+        }
+        let explanation = match (start, &current, status.and_then(|s| s.current_tip.as_ref())) {
+            (Some((_, short, Some(title))), ..) => format!("Your new branch will be based on the commit '{title}' ({short}) from your repository."),
+            (Some((_, short, None)), ..) => format!("Your new branch will be based on the commit {short}."),
+            (_, _, None) => "Your current branch has no commits yet, so creating a new branch renames it.".into(),
+            (_, None, Some(tip)) => {
+                format!("You're on a detached HEAD, not a branch, so your new branch will be based on the checked-out commit ({}).", &tip[..tip.len().min(7)])
+            }
+            (_, Some(name), _) => {
+                let base = format!("Your new branch will be based on your currently checked out branch ({name}).");
+                let has_default = self.repo.snapshot.as_ref().is_ok_and(|s| s.default_ref.is_some());
+                if has_default { format!("{base} {name} is the default branch for your repository.") } else { base }
+            }
+        };
+        sans(div(), &t, 12., 400).text_color(t.col(d.text2)).child(explanation)
+    }
+
+    /// A confirmation's checkbox: deleting a branch's upstream with it, or
+    /// not asking again.
+    fn confirm_option(&self, action: &crate::discarding::Confirmed, cx: &mut Context<Self>) -> Option<Div> {
+        use crate::discarding::Confirmed;
+        let (is_on, label) = match action {
+            Confirmed::DeleteBranch { upstream: Some(_), include_upstream, .. } => (*include_upstream, "Delete this branch on the remote"),
+            Confirmed::SignOut { clears_assignments, .. } => (*clears_assignments, "Clear the repositories' account assignments"),
+            _ if self.suppression(action).is_some() => (self.suppresses_question, "Do not show this message again"),
+            _ => return None,
+        };
+        let t = &self.theme;
+        let state = if is_on { crate::changes::Check::On } else { crate::changes::Check::Off };
+        Some(
+            div().flex().child(
+                div()
+                    .id("confirm-option")
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer().dims()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(Sheet::Confirm { action: Confirmed::DeleteBranch { include_upstream, .. }, .. }) = &mut this.repo.sheet {
+                            *include_upstream = !*include_upstream;
+                        } else if let Some(Sheet::Confirm { action: Confirmed::SignOut { clears_assignments, .. }, .. }) = &mut this.repo.sheet {
+                            *clears_assignments = !*clears_assignments;
+                        } else {
+                            this.suppresses_question = !this.suppresses_question;
+                        }
+                        cx.notify();
+                    }))
+                    .child(crate::changes::checkbox(t, state, true))
+                    .child(sans(div(), t, espalier_theme::text_style::BODY, 400).child(label)),
+            ),
+        )
+    }
+
+    fn sheet_card(&self, title: String, message: Option<String>, width: f32, confirm: String, content: Option<Div>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::discarding::Confirmed;
+        // A sheet that only shows something has nothing to cancel.
+        let cancel = (!matches!(self.repo.sheet, Some(Sheet::KeyboardShortcuts | Sheet::Report { .. } | Sheet::ForkUse { .. }))).then(|| match &self.repo.sheet {
+            Some(Sheet::Confirm { action, .. }) => match action {
+                Confirmed::SignIn(_) | Confirmed::InitializeLfs { answer: None, .. } | Confirmed::UpdateLfsFilters(_) => "Not Now".into(),
+                Confirmed::InitializeLfs { .. } => "Don't Replace".into(),
+                Confirmed::UpdateUpstream(..) => "Ignore".into(),
+                _ => "Cancel".into(),
+            },
+            _ => "Cancel".into(),
+        });
+        self.modal_card(title, message, width, content, cancel, Some(confirm), self.can_confirm_sheet(cx), cx.listener(|this, _, _, cx| this.confirm_sheet(cx)), cx)
+    }
+
+    /// A modal card centred over a scrim: the title, the message, what's
+    /// in it, and its buttons at the bottom right, the default last. It
+    /// fades in as it settles (ModalLayerView.swift).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn modal_card(
+        &self,
+        title: String,
+        message: Option<String>,
+        width: f32,
+        content: Option<Div>,
+        cancel: Option<String>,
+        confirm: Option<String>,
+        can_confirm: bool,
+        on_confirm: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let t = self.theme;
+        let d = &t.definition;
+        let mut header = div().flex().flex_col().gap(px(SHEET_TITLE_SPACING)).child(self.sheet_title(&title));
+        if let Some(message) = message {
+            for (ix, paragraph) in message.split("\n\n").enumerate() {
+                header = header.child(sans(div().pt(px(2.)), &t, espalier_theme::text_style::BODY, 400).text_color(t.col(d.text2)).child(crate::selectable::selectable(&t, ("sheet-message", ix), paragraph.to_string())));
+            }
+        }
+        let sheet = self.repo.sheet.as_ref().filter(|_| !self.shows_prompt());
+        let alternative = match sheet {
+            None if self.offers_another_account() => {
+                let choose = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.choose_another_account(cx));
+                Some(self.sheet_button("alternative-sheet", "Choose Another Account".into(), false, choose).into_any_element())
+            }
+            Some(Sheet::Confirm { alternative: Some((label, _)), .. }) => {
+                let answer = cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
+                    if let Some(Sheet::Confirm { alternative: Some((_, action)), .. }) = this.repo.sheet.take() {
+                        this.run_confirmed(action, cx);
+                    }
+                    cx.notify();
+                });
+                Some(self.sheet_button("alternative-sheet", label.clone(), false, answer).into_any_element())
+            }
+            _ => None,
+        };
+        let question = match sheet {
+            Some(Sheet::Confirm { action, .. }) => Some(action),
+            _ => None,
+        };
+        let kind = if question.is_some_and(|q| q.is_destructive()) { CapsuleKind::Destructive } else { CapsuleKind::Prominent };
+        let is_working = match sheet {
+            Some(Sheet::PullRequest(sheet)) => sheet.is_creating(),
+            Some(Sheet::RepositorySettings(sheet)) => sheet.is_saving,
+            Some(Sheet::Publish(sheet)) => sheet.is_publishing,
+            Some(Sheet::CloneRepository(sheet)) => sheet.is_resolving,
+            Some(Sheet::CreateRepository(sheet)) => sheet.is_creating,
+            _ => self.is_bypassing_secret(),
+        };
+        let buttons = div()
+            .pt(px(4.))
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(8.))
+            .children(self.copy_output(cx))
+            .children(is_working.then(|| div().mr_auto().child(self.spinner(14.))))
+            .children(self.asks_about_hook().then(|| {
+                let ignore = cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.ignore_hook_failure(cx));
+                self.sheet_button("ignore-hook", "Ignore and Continue".into(), false, ignore)
+            }))
+            .children(cancel.map(|label| self.capsule_button("cancel-sheet", label, CapsuleKind::Secondary, cx.listener(|this, _, _, cx| this.cancel_sheet(cx)))))
+            .children(alternative)
+            .children(self.expose_button(cx).filter(|_| sheet.is_some()))
+            .children(confirm.map(|label| div().when(!can_confirm, |b| b.opacity(0.45)).child(self.capsule_button("confirm-sheet", label, kind, on_confirm))));
+        let card = div()
+            .id("sheet")
+            .w(px(width))
+            .p(px(SHEET_PADDING))
+            .flex()
+            .flex_col()
+            .gap(px(SHEET_SPACING))
+            .rounded(px(22.))
+            .bg(t.col(d.background))
+            .shadow(crate::style::card_shadow(&t))
+            // Clicks on the card stay on it.
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(header)
+            .children(content)
+            .child(buttons);
+        Some(self.over_scrim(card, cx))
+    }
+
+    /// A sheet's card, over the window it dims.
+    pub(crate) fn over_scrim(&self, card: gpui::Stateful<Div>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let t = self.theme;
+        let d = &t.definition;
+        div()
+                .id("scrim")
+                .key_context("Sheet")
+                .track_focus(&self.sheet_focus)
+                .on_action(cx.listener(|this, _: &crate::commands::ConfirmFront, _, cx| this.confirm_sheet(cx)))
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_center()
+                .p(px(20.))
+                .bg(t.col(d.scrim))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(card)
+                .into_any_element()
+    }
+
+    /// A ChoiceList row: the radio mark, the title, and its description.
+    pub(crate) fn choice_row(
+        &self,
+        id: &'static str,
+        title: String,
+        description: impl IntoElement,
+        selected: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let t = self.theme;
+        let d = &t.definition;
+        let (accent, dot, ground, line) = (t.col(d.palette.accent), t.col(d.palette.prominent_text), t.col(d.background), t.col(d.line2));
+        let is_flat = d.is_frost();
+        let mark = crate::motion::changing("radio", selected, crate::motion::POP, move |selected, before| {
+            let at = before.map_or(1., |(_, at)| at);
+            let on = if *selected { crate::motion::curve(at) } else { 1. - crate::motion::curve(at) };
+            let scale = if is_flat { 1. } else { crate::motion::pop(at) };
+            let ring = div().absolute().inset(px(RADIO_SIZE * (1. - scale) / 2.)).rounded_full();
+            div()
+                .relative()
+                .size(px(RADIO_SIZE))
+                .flex_shrink_0()
+                .child(ring.bg(crate::motion::mix(ground, accent, on)).border(px(1.5)).border_color(crate::motion::mix(line, accent, on)))
+                .child(div().absolute().inset(px((RADIO_SIZE - CHOICE_DOT) / 2.)).rounded_full().bg(dot).opacity(on))
+        });
+        let accent_border = hsla(t.c(d.palette.accent).with_alpha(0.35));
+        div()
+            .id(id)
+            .px(px(CHOICE_H_PADDING))
+            .py(px(CHOICE_V_PADDING))
+            .flex()
+            .items_start()
+            .gap(px(CHOICE_MARK_SPACING))
+            .rounded(px(d.radii.row))
+            .border_1()
+            .when(selected, |row| row.bg(t.col(d.selection)).border_color(accent_border))
+            .when(!selected, |row| row.border_color(t.col(d.line)))
+            .cursor_pointer().button_wash(self.hover_color())
+            .on_click(on_click)
+            .child(mark)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(sans(div(), &t, espalier_theme::text_style::BODY, 500).text_color(t.col(d.text)).child(title))
+                    .child(sans(div(), &t, 12.0, 400).text_color(t.col(d.text2)).child(description)),
+            )
+    }
+
+    /// A sheet's button: the default one in the prominent fill on its lip.
+    pub(crate) fn sheet_button(
+        &self,
+        id: &'static str,
+        label: String,
+        default: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement {
+        self.capsule_button(id, label, if default { CapsuleKind::Prominent } else { CapsuleKind::Quiet }, on_click)
+    }
+
+    /// A sheet's title, after a symbol where what it asks can't be undone
+    /// or a push was blocked.
+    fn sheet_title(&self, title: &str) -> Div {
+        use crate::icons::{icon, Icon};
+        let t = self.theme;
+        let d = &t.definition;
+        let size = if d.is_frost() { 15. } else { 17. };
+        let symbol = match self.repo.sheet.as_ref().filter(|_| !self.shows_prompt()) {
+            Some(Sheet::Confirm { action, .. }) if action.is_critical() => Some((Icon::StatusWarning, d.modified)),
+            Some(Sheet::PushProtection(sheet)) if !sheet.is_asking() => Some((Icon::Untrusted, d.destructive[1])),
+            _ => None,
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap(px(espalier_theme::metrics::INSET_SMALL))
+            .children(symbol.map(|(glyph, tint)| div().flex_shrink_0().pt(px(2.)).child(icon(glyph, size, t.col(tint)))))
+            .child(sans(div().min_w_0(), &t, size, 600).text_color(t.col(d.text)).child(title.to_string()))
+    }
+
+    pub(crate) fn capsule_button(
+        &self,
+        id: &'static str,
+        label: String,
+        kind: CapsuleKind,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    ) -> gpui::Stateful<Div> {
+        let t = self.theme;
+        let d = &t.definition;
+        let lipped = d.control_lip > 0. && kind != CapsuleKind::Quiet;
+        let depth = if lipped { d.control_lip } else { 0. };
+        let is_filled = matches!(kind, CapsuleKind::Prominent | CapsuleKind::Destructive);
+        let (fill, weight, color) = match kind {
+            CapsuleKind::Prominent => (d.palette.prominent, d.prominent_button_weight, t.col(d.palette.prominent_text)),
+            CapsuleKind::Destructive => (d.destructive[0], d.prominent_button_weight, gpui::white()),
+            CapsuleKind::Secondary => (d.soft, 500, t.col(d.text)),
+            CapsuleKind::Quiet => (d.quiet_control, 500, t.col(d.text)),
+        };
+        // On a filled button the wash lightens under the pointer and darkens pressed.
+        let hover = if is_filled { gpui::white().opacity(0.08) } else { t.col(d.hover) };
+        let press = if is_filled { gpui::black().opacity(0.14) } else { hover.alpha((hover.a * 2.).min(1.)) };
+        let face = sans(div(), &t, espalier_theme::text_style::BODY, weight)
+            .id("capsule")
+            .h(px(28. - depth))
+            .px(px(14.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(t.col(fill))
+            .when(kind == CapsuleKind::Quiet, |b| b.shadow(crate::style::card_shadow(&t)))
+            .washes(hover, press)
+            .text_color(color)
+            .child(label);
+        let under = lipped.then(|| div().absolute().left_0().right_0().bottom_0().top(px(depth)).rounded_full().bg(crate::style::lip(&t, t.c(fill))));
+        div().id(id).h(px(28.)).flex_shrink_0().cursor_pointer().on_click(on_click).children(under).child(crate::motion::face(face, depth))
+    }
+}
+
+/// How a capsule button is filled (CapsuleButtonStyle).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CapsuleKind {
+    /// The default button.
+    Prominent,
+    /// A default button that throws something away.
+    Destructive,
+    /// Cancel, and its like.
+    Secondary,
+    Quiet,
+}
+
+/// What the user is told when switching or creating a branch fails.
+pub(crate) fn describe_branch_error(error: &GitError) -> String {
+    match error {
+        GitError::Failed { stderr, name, .. } if stderr.contains("would be overwritten") => {
+            let action = match name.as_str() {
+                "popStashEntry" => "restore stashed changes",
+                "applyStashEntry" => "apply stashed changes",
+                n if n.starts_with("checkout") => "check out",
+                n if n.starts_with("merge") => "merge",
+                n if n.starts_with("rebase") => "rebase",
+                n if n.starts_with("cherryPick") => "cherry-pick",
+                n if n.starts_with("pull") => "pull",
+                _ => "continue",
+            };
+            // Git lists the files, each after a tab.
+            let files: Vec<String> = stderr.lines().filter_map(|l| l.strip_prefix('\t')).map(|f| f.trim_end().to_string()).collect();
+            let mut message = format!("Can't {action} while your branch has uncommitted changes.");
+            if !files.is_empty() {
+                message += &format!(" These files would be overwritten:\n\n{}", crate::failures::listed_files(&files));
+            }
+            message
+        }
+        _ => describe_error(error),
+    }
+}
