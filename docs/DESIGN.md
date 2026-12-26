@@ -2,9 +2,8 @@
 
 Playful, creamy, and intuitive: cream cards on oat, warm espresso ink,
 round type, and soft controls you want to press. New UI follows it. The
-values are `DesignSystem`'s tokens. This describes Default, the theme a new
-install opens in, in Blueberry; Frost changes what its tokens say
-(Themes, below).
+values are `DesignSystem`'s tokens. This describes them in Blueberry, the
+palette a new install opens in.
 
 ## Identity
 
@@ -85,45 +84,32 @@ install opens in, in Blueberry; Frost changes what its tokens say
 - **SF Symbols** for every icon; the theme's text font for text and its
   code font for what's monospaced. Pane titles are 15 and bold, commit titles 20 and bold.
 
-## Themes, colors, and fonts
+## Colors and fonts
 
-Settings ▸ Appearance picks a theme (Default or Frost), a palette, a
-background tint, and the appearance, each apart from the others. The
-theme is how the app looks, its fonts included; the
-palette and the background are its colors, and every theme takes every
-palette and background. Views use the tokens, which read the current look.
+Espalier is playful and creamy: cream cards floating on oat (cocoa on dark
+roast in dark), espresso text, the butter highlight for every selection, the
+palette's accent for the prominent action, focus, and links, raised pillow
+controls with bold titles, a thick graph with round dots, status colors from
+an orchard (leaf, tomato, honey, grape), and lists that fade out at an edge
+with more beyond it. Its text is Allo, at its roundest, and its code Maple
+Mono, with Arabic in SF Arabic Rounded.
+
+Settings ▸ Appearance picks a palette, a background tint, and the
+appearance, each apart from the others. Views use the tokens, which read the
+current look.
 
 - **A palette** is an accent color and the colors made from it: links,
   the prominent fill, and selected items' tints. Each is a hue of its own:
-  System (the Mac's accent color), Blueberry (the default) and Slate (made
-  for Default), Iris (made for Frost), Lagoon, Plum, Tangerine, Magenta,
-  and Volt, and White (white prominent fills under ink text; what's drawn in
-  the accent is ink in light and white in dark). A theme's default branch and renamed colors give way to others
+  System (the Mac's accent color), Blueberry (the default), Slate, Iris,
+  Lagoon, Plum, Tangerine, Magenta, and Volt, and White (white prominent
+  fills under ink text; what's drawn in the accent is ink in light and
+  white in dark). The default branch and renamed colors give way to others
   beside an accent near their hue.
-
-- **Default** is playful and creamy: cream cards floating on oat (cocoa
-  on dark roast in dark), espresso text, the butter highlight for every
-  selection, the palette's accent for the prominent action, focus, and
-  links, raised pillow controls with bold titles, a thick graph with round
-  dots, status colors from an orchard (leaf, tomato,
-  honey, grape), and lists that fade out at an edge with more beyond it.
-  Its text is Allo, at its roundest, and its code Maple Mono, with Arabic
-  in SF Arabic Rounded.
-- **Frost** is quiet and precise: a glass window around one inset card,
-  its panes clear and divided by hairlines; near-white and near-black
-  surfaces; washes for lines, hover, selection, and fields; one neutral
-  selection; ink for the prominent action; flat controls, small radii,
-  and a fine graph. Its text is Geist, and its code Geist Mono. Where
-  Default draws cards, pills, and tiles, Frost draws plainly
-  (`Theme.current.style`): rows and headers split by hairlines, counts as
-  text, small square status badges, monospaced branch and tag labels,
-  compact rows, system-size semibold titles, and plain symbols in
-  Settings' sidebar.
 - **A background tint** (Neutral, Warm, Cool, Sage, Rose, Lavender) gives
-  a theme's surfaces its hue in place of the theme's own, faint on white
-  and stronger toward gray, each surface as light as before. Default's
-  highlight is a highlighter in the tint's color on Cool (blue), Sage
-  (green), Rose (pink), and Lavender (purple).
+  the surfaces its hue in place of the cream's, faint on white and stronger
+  toward gray, each surface as light as before. The highlight is a
+  highlighter in the tint's color on Cool (blue), Sage (green), Rose
+  (pink), and Lavender (purple).
 
 ## Motion
 

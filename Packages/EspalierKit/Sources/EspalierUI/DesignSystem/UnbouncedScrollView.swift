@@ -28,19 +28,17 @@ final class UnbouncedScrollView: NSScrollView {
         false
     }
 
-    /// Its content's fade at the edges with more beyond them, in a look
-    /// that fades them; nil for a scroll view that doesn't fade.
+    /// Its content's fade at the edges with more beyond them; nil for a
+    /// scroll view that doesn't fade.
     private var edgeFade: ScrollEdgeFade?
 
-    /// Whether its content fades out at the edges with more beyond them,
-    /// in a look that fades them.
+    /// Whether its content fades out at the edges with more beyond them.
     var fadesEdges: Bool {
         edgeFade != nil
     }
 
     /// - Parameter fadesEdges: Whether its content fades out at the edges
-    ///   with more beyond them, in a look that fades them
-    ///   (`ScrollEdgeFade`).
+    ///   with more beyond them (`ScrollEdgeFade`).
     init(frame: NSRect, fadesEdges: Bool) {
         super.init(frame: frame)
         contentView = EdgeClampingClipView(frame: contentView.frame)
@@ -122,7 +120,7 @@ extension View {
     /// Keeps the SwiftUI `ScrollView` whose content this is from moving
     /// past the content's ends, or across `axis`, the one it scrolls along;
     /// with `fadesEdges`, a vertical one's content fades out at the edges
-    /// with more beyond them, in a look that fades them (`ScrollEdgeFade`).
+    /// with more beyond them (`ScrollEdgeFade`).
     func unbouncedScrollContent(fadesEdges: Bool = false, axis: Axis = .vertical) -> some View {
         background {
             UnbouncedScrollPin(finds: .enclosing, fadesEdges: fadesEdges, axis: axis)
@@ -132,7 +130,7 @@ extension View {
 
     /// Keeps this `List` from scrolling past its rows' ends, or sideways;
     /// with `fadesEdges`, its rows fade out at the edges with more beyond
-    /// them, in a look that fades them (`ScrollEdgeFade`).
+    /// them (`ScrollEdgeFade`).
     func unbouncedList(fadesEdges: Bool = false) -> some View {
         background {
             UnbouncedScrollPin(finds: .besideList, fadesEdges: fadesEdges, axis: .vertical)

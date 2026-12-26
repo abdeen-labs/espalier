@@ -69,31 +69,21 @@ nonisolated struct StashRowContent: Sendable, Equatable, Identifiable {
     }
 }
 
-/// One stash: its symbol (filled in the stashes' grape, or plain gray:
-/// `SidebarThemeStyle.rowSymbols`), its name, and its file count (in a
-/// pill, or as text: `SidebarThemeStyle.counts`).
+/// One stash: its symbol, filled in the stashes' grape, its name, and its
+/// file count in a pill.
 struct StashRow: View {
     let content: StashRowContent
-    @Environment(\.isSidebarRowSelected) private var isSelected
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
-        let style = Theme.current.style.sidebar
         SidebarRowLabel(
             content.title,
-            systemImage: style.rowSymbols == .colored ? "tray.full.fill" : "tray.full",
+            systemImage: "tray.full.fill",
             tint: PlaceIdentity.stashes.color,
             truncationMode: content.truncationMode
         ) {
             if let badge = content.badge(numberFormat) {
-                switch style.counts {
-                case .pills:
-                    CountPill(badge)
-                case .text:
-                    Text(badge)
-                        .font(Typography.count)
-                        .foregroundStyle(.sidebarRowCount(isSelected: isSelected))
-                }
+                CountPill(badge)
             }
         }
         .tooltip(content.tooltip)

@@ -45,9 +45,8 @@ extension LastCommitContent {
     }
 }
 
-/// "Committed 2 minutes ago", the summary, and Undo, on a soft card or as
-/// a plain row. Another commit's row crossfades in (Changes' column sets
-/// the motion).
+/// "Committed 2 minutes ago", the summary, and Undo, on a soft card. Another
+/// commit's row crossfades in (Changes' column sets the motion).
 public struct LastCommitRow: View {
     private let content: LastCommitContent
     private let onUndo: () -> Void
@@ -73,45 +72,36 @@ public struct LastCommitRow: View {
         }
     }
 
-    /// When and what was committed, and Undo: on a soft card after the
-    /// commit symbol, or as a plain row, as the theme has it.
-    @ViewBuilder
+    /// When and what was committed, and Undo, on a soft card after the
+    /// commit symbol.
     private var row: some View {
-        if ComposerView.isSplit {
-            HStack(spacing: Metrics.insetSmall) {
-                details(summaryWeight: .medium)
-                Spacer(minLength: Metrics.insetSmall)
-                undoButton
-            }
-        } else {
-            HStack(spacing: Metrics.SoftBanner.spacing) {
-                Image(systemName: "clock.arrow.circlepath")
-                    .font(.system(size: Metrics.SoftBanner.symbolSize, weight: .semibold))
-                    .foregroundStyle(.text2)
-                    .frame(width: Metrics.SoftBanner.mark)
-                    .accessibilityHidden(true)
-                details(summaryWeight: .semibold)
-                Spacer(minLength: Metrics.insetSmall)
-                undoButton
-            }
-            .padding(.leading, Metrics.SoftBanner.leadingPadding)
-            .padding(.trailing, Metrics.SoftBanner.trailingPadding)
-            .padding(.vertical, Metrics.insetSmall)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous)
-                    .fill(Color(espalier: Palette.field))
-            )
+        HStack(spacing: Metrics.SoftBanner.spacing) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: Metrics.SoftBanner.symbolSize, weight: .semibold))
+                .foregroundStyle(.text2)
+                .frame(width: Metrics.SoftBanner.mark)
+                .accessibilityHidden(true)
+            details
+            Spacer(minLength: Metrics.insetSmall)
+            undoButton
         }
+        .padding(.leading, Metrics.SoftBanner.leadingPadding)
+        .padding(.trailing, Metrics.SoftBanner.trailingPadding)
+        .padding(.vertical, Metrics.insetSmall)
+        .background(
+            RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous)
+                .fill(Color(espalier: Palette.field))
+        )
     }
 
     /// "Committed 2 minutes ago" over the summary.
-    private func details(summaryWeight: Font.Weight) -> some View {
+    private var details: some View {
         VStack(alignment: .leading, spacing: Metrics.grid / 2) {
             CommittedDateText(date: content.date)
                 .font(Typography.meta)
                 .foregroundStyle(.text3)
             Text(content.summary)
-                .font(Typography.row.weight(summaryWeight))
+                .font(Typography.row.weight(.semibold))
                 .foregroundStyle(.text)
                 .lineLimit(1)
                 .truncationMode(.tail)

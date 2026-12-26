@@ -1,8 +1,8 @@
 // Which edges of a scrolling list fade, and how deep, at a scroll position:
 // none at an end, a band that grows with the content past an edge up to the
-// look's, measured inside the content insets; a scroll view's mask, there
-// while an edge fades in Default, following the scroll, and gone in a look
-// without the fade; and a row scrolled into view, clear of the fade.
+// full one, measured inside the content insets; a scroll view's mask, there
+// while an edge fades, following the scroll; and a row scrolled into view,
+// clear of the fade.
 
 import AppKit
 import EspalierCore
@@ -19,7 +19,6 @@ struct ScrollEdgeFadeTests {
         var documentHeight: CGFloat = 1_000
         var insets = NSEdgeInsets()
         var isFlipped = true
-        var band: CGFloat = 24
         var bands: ScrollEdgeFadeBands
     }
 
@@ -46,7 +45,6 @@ struct ScrollEdgeFadeTests {
         NamedCase("an unflipped document at its top", Position(visible: CGRect(x: 0, y: 700, width: 300, height: 300), isFlipped: false, bands: .init(top: 0, bottom: 24))),
         NamedCase("an unflipped document at its end", Position(visible: CGRect(x: 0, y: 0, width: 300, height: 300), isFlipped: false, bands: .init(top: 24, bottom: 0))),
         NamedCase("a short list: no deeper than half its height", Position(visible: CGRect(x: 0, y: 400, width: 300, height: 30), bands: .init(top: 15, bottom: 15))),
-        NamedCase("a look without the fade: none", Position(visible: CGRect(x: 0, y: 400, width: 300, height: 300), band: 0, bands: .none)),
     ])
     func bands(_ testCase: NamedCase<Position>) {
         let position = testCase.value
@@ -54,8 +52,7 @@ struct ScrollEdgeFadeTests {
             visible: position.visible,
             content: CGRect(x: 0, y: 0, width: 300, height: position.documentHeight),
             insets: position.insets,
-            isFlipped: position.isFlipped,
-            band: position.band
+            isFlipped: position.isFlipped
         )
         #expect(bands == position.bands)
     }
@@ -65,24 +62,18 @@ struct ScrollEdgeFadeTests {
         let scrollView = NSScrollView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
         scrollView.documentView = FlippedDocument(frame: CGRect(x: 0, y: 0, width: 300, height: 1_000))
         let clipView = scrollView.contentView
-        let fade = Look.with(.default) {
-            ScrollEdgeFade(scrollView)
-        }
+        let fade = ScrollEdgeFade(scrollView)
         #expect(fade.bands == ScrollEdgeFadeBands(top: 0, bottom: 24))
         let layer = try #require(clipView.layer)
         let mask = try #require(layer.mask)
 
-        Look.with(.default) {
-            clipView.scroll(to: CGPoint(x: 0, y: 400))
-        }
+        clipView.scroll(to: CGPoint(x: 0, y: 400))
         #expect(fade.bands == ScrollEdgeFadeBands(top: 24, bottom: 24))
         #expect(layer.mask === mask)
         #expect(mask.frame == layer.bounds)
         #expect(mask.frame.minY == 400)
 
-        Look.with(.default) {
-            clipView.scroll(to: CGPoint(x: 0, y: 0))
-        }
+        clipView.scroll(to: CGPoint(x: 0, y: 0))
         #expect(fade.bands == ScrollEdgeFadeBands(top: 0, bottom: 24))
         #expect(mask.frame == layer.bounds)
     }
@@ -102,16 +93,12 @@ struct ScrollEdgeFadeTests {
         scrollView.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 30, right: 0)
         scrollView.documentView = table
         table.frame = CGRect(x: 0, y: 0, width: 300, height: 150)
-        let fade = Look.with(.default) {
-            ScrollEdgeFade(scrollView)
-        }
+        let fade = ScrollEdgeFade(scrollView)
         #expect(fade.bands == .none)
 
         rows.count = 8
-        Look.with(.default) {
-            table.reloadData()
-            fade.update()
-        }
+        table.reloadData()
+        fade.update()
         #expect(fade.bands == ScrollEdgeFadeBands(top: 0, bottom: 24))
     }
 
@@ -122,9 +109,7 @@ struct ScrollEdgeFadeTests {
         let files = (0..<40).map { index in
             HistoryFileContent(file: CommittedFileRowContent(id: "\(index)", path: "File\(index).swift", status: .modified), numberFormat: defaultNumberFormat)
         }
-        Look.with(.default) {
-            controller.update(files: files, selection: "30", actions: HistoryFilesActions(), focusRequest: 0)
-        }
+        controller.update(files: files, selection: "30", actions: HistoryFilesActions(), focusRequest: 0)
         let clipView = controller.scrollView.contentView
         let row = controller.tableView.rect(ofRow: 30)
         #expect(clipView.bounds.maxY - clipView.contentInsets.bottom - row.maxY == 24)

@@ -1,9 +1,8 @@
-// Commit Info, the inspector: what the commit's header doesn't show, as
-// soft cards or as label and value rows. When it was authored and committed in full (and by whom,
-// when the committer isn't the author), its parents (which select them),
-// the branches pointing at it (its tags are in the header), its
-// co-authors, and its other trailers. The message, the
-// author, and the ID are the header's.
+// Commit Info, the inspector: what the commit's header doesn't show, as soft
+// cards. When it was authored and committed in full (and by whom, when the
+// committer isn't the author), its parents (which select them), the branches
+// pointing at it (its tags are in the header), its co-authors, and its other
+// trailers. The message, the author, and the ID are the header's.
 
 import EspalierCore
 import EspalierSupport
@@ -79,21 +78,17 @@ extension CommitInfoContent {
 }
 
 extension Metrics {
-    /// Commit Info's cards and rows.
+    /// Commit Info's cards.
     enum CommitInfo {
         /// Between the cards.
         static let cardSpacing: CGFloat = 10
-        /// The rows' labels' column.
-        static let labelWidth: CGFloat = 88
     }
 }
 
-/// Commit Info for one commit (`HistoryThemeStyle.commitInfo`): a card per
-/// kind of fact (dates, parents, branches, co-authors, trailers), each
-/// under its heading, or a row per fact, hairlines between. A branch made
-/// or deleted at the commit fades in or out of its card or row, what's
-/// below moving with it (`CommitInspector` keeps another commit's info
-/// from animating).
+/// Commit Info for one commit: a card per kind of fact (dates, parents,
+/// branches, co-authors, trailers), each under its heading. A branch made or
+/// deleted at the commit fades in or out of its card, what's below moving
+/// with it (`CommitInspector` keeps another commit's info from animating).
 struct CommitInfoView: View {
     let content: CommitInfoContent
     /// The colors of the branches' tags.
@@ -105,107 +100,12 @@ struct CommitInfoView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            Group {
-                switch Theme.current.style.history.commitInfo {
-                case .card: cards
-                case .plain: rows
-                }
-            }
-            .motion(Motion.arrive, value: content.branches)
-            .unbouncedScrollContent()
+            cards
+                .motion(Motion.arrive, value: content.branches)
+                .unbouncedScrollContent()
         }
         .scrollBounceBehavior(.basedOnSize)
     }
-
-    // MARK: Rows
-
-    /// A row per fact, hairlines between.
-    private var rows: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            row("Authored") {
-                Text(fullDate(content.authoredDate))
-                    .textSelection(.enabled)
-                if !content.authorEmail.isEmpty {
-                    address(content.authorEmail)
-                        .foregroundStyle(.text2)
-                }
-            }
-            Hairline()
-            row("Committed") {
-                Text(fullDate(content.committedDate))
-                    .textSelection(.enabled)
-                if let committer = content.committer {
-                    address("by \(committer.name)")
-                        .foregroundStyle(.text2)
-                    if !committer.email.isEmpty {
-                        address(committer.email)
-                            .foregroundStyle(.text2)
-                    }
-                }
-            }
-            if !content.parents.isEmpty {
-                Hairline()
-                row(content.parents.count == 1 ? "Parent" : "Parents") {
-                    ForEach(content.parents) { parent in
-                        parentLink(parent)
-                    }
-                }
-            }
-            if !content.branches.isEmpty {
-                Group {
-                    Hairline()
-                    row(content.branches.count == 1 ? "Branch" : "Branches") {
-                        ForEach(content.branches) { ref in
-                            RefCapsule(ref, palette: palette)
-                                .transition(motion.animates ? .opacity : .identity)
-                        }
-                    }
-                }
-                .transition(motion.animates ? .opacity : .identity)
-            }
-            if !content.coAuthors.isEmpty {
-                Hairline()
-                row("Co-Authors") {
-                    ForEach(content.coAuthors, id: \.self) { coAuthor in
-                        person(coAuthor)
-                    }
-                }
-            }
-            ForEach(content.trailers) { trailer in
-                Hairline()
-                row(trailer.token) {
-                    if trailer.isAddress {
-                        person(trailer.value)
-                    } else {
-                        Text(trailer.value)
-                            .textSelection(.enabled)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, Metrics.insetLarge)
-        .padding(.vertical, Metrics.grid)
-    }
-
-    /// A row: the label in its column, the value beside it.
-    private func row<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: Metrics.insetMedium) {
-            Text(label)
-                .foregroundStyle(.text3)
-                .lineLimit(2)
-                .frame(width: Metrics.CommitInfo.labelWidth, alignment: .leading)
-            VStack(alignment: .leading, spacing: Metrics.grid) {
-                value()
-            }
-            .foregroundStyle(.text)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .font(Typography.secondary)
-        .padding(.vertical, Metrics.insetSmall)
-    }
-
-    // MARK: Cards
 
     /// A card per kind of fact.
     private var cards: some View {
@@ -312,26 +212,6 @@ struct CommitInfoView: View {
             .truncationMode(.middle)
             .textSelection(.enabled)
             .tooltip(text)
-    }
-
-    /// A person in a row's value column, which is too narrow for a name
-    /// and an address on one line: "Name <address>" as the name over the
-    /// address, anything else as it is.
-    @ViewBuilder
-    private func person(_ text: String) -> some View {
-        if let open = text.lastIndex(of: "<"), text.hasSuffix(">"), open > text.startIndex {
-            let name = text[..<open].trimmingCharacters(in: .whitespaces)
-            let email = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
-            if name.isEmpty || email.isEmpty {
-                address(text)
-            } else {
-                address(name)
-                address(email)
-                    .foregroundStyle(.text2)
-            }
-        } else {
-            address(text)
-        }
     }
 
     private func parentLink(_ parent: CommitInfoContent.Parent) -> some View {

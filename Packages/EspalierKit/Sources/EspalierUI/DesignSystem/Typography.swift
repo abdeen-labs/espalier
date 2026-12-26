@@ -1,4 +1,4 @@
-// Espalier's type roles, in the current theme's faces (`ThemeFonts`): its
+// Espalier's type roles, in the theme's faces (`ThemeFonts`): its
 // text face (the sans) for text, counts within it included, and its code
 // face (the mono) for commit IDs, counts set apart (a row's, a header's),
 // ahead and behind, ref tags, code, and terminal output. At the sizes of
@@ -26,8 +26,7 @@ public enum Typography {
     public static var subheadline: Font { sans(.subheadline) }
     /// Meta lines: "Maya Chen · 12 min ago · 4 files" (11).
     public static var meta: Font { sans(.subheadline) }
-    /// A commit's title in its details: the theme's (Default's is 20,
-    /// bold).
+    /// A commit's title in its details: the theme's (20, bold).
     public static var commitSummary: Font {
         let title = Theme.current.commitTitle
         return sans(size: title.size, weight: title.weight, relativeTo: .title3)
@@ -45,12 +44,9 @@ public enum Typography {
     /// A heading within a block of text, such as a section of the model's
     /// conflict summary (12, semibold).
     public static var textHeading: Font { sans(.callout, weight: .semibold) }
-    /// A Settings pane's name in its header band (13, bold: the headline).
-    public static var paneTitle: Font { sans(.headline) }
     /// A Settings row's title (13, medium).
     public static var rowTitle: Font { sans(.body, weight: .medium) }
-    /// Section labels, in the theme's size and weight (Default's 12,
-    /// bold): use `SectionLabel`, which adds the case and the tracking.
+    /// Section labels, in the theme's size and weight (12, bold).
     public static var sectionLabel: Font {
         let label = Theme.current.sectionLabel
         return sans(size: label.size, weight: label.weight, relativeTo: .caption)
@@ -64,12 +60,7 @@ public enum Typography {
         BundledFonts.register()
         return Font.custom(mono.face.name(for: 500), size: size * mono.scale, relativeTo: .caption)
     }
-    /// The tracking of section labels: the theme's, in ems of their size.
-    public static var sectionLabelTracking: CGFloat {
-        let label = Theme.current.sectionLabel
-        return label.size * label.tracking
-    }
-    /// Ref tags: the mono at 10, semibold.
+    /// A quiet capsule's text: the mono at 10, semibold.
     public static var refCapsule: Font { mono(size: 10, weight: .semibold) }
     /// "+N" and other tiny counts (the mono at 10).
     public static var tinyCount: Font { mono(size: 10, weight: .medium) }
@@ -77,8 +68,6 @@ public enum Typography {
     public static var count: Font { mono(size: 11, weight: .medium) }
     /// Secondary counts ("↑2 ↓3"), in the mono.
     public static var secondaryCount: Font { mono(size: 11, weight: .medium) }
-    /// The ahead count in the accent ("↑2"), semibold.
-    public static var aheadCount: Font { mono(size: 11, weight: .semibold) }
     /// SHAs in text (the mono at 11).
     public static var sha: Font { mono(size: 11) }
     /// A SHA in a control's title, in the title's weight (the location
@@ -89,11 +78,10 @@ public enum Typography {
     /// Key caps' text (10, medium): SF Pro whatever the theme's face, which
     /// has the keys' symbols.
     public static let keyCap: Font = .caption.weight(.medium)
-    /// Quiet and secondary buttons' titles (13, in the theme's weight:
-    /// Default's semibold; 12 when small).
+    /// Quiet and secondary buttons' titles (13, in the theme's weight,
+    /// semibold; 12 when small).
     public static var button: Font { sans(.body, weight: Theme.current.buttonWeights.quiet) }
-    /// Prominent buttons' titles (13, in the theme's weight: Default's
-    /// bold).
+    /// Prominent buttons' titles (13, in the theme's weight, bold).
     public static var prominentButton: Font { sans(.body, weight: Theme.current.buttonWeights.prominent) }
     /// Small buttons' titles (12, in the quiet weight).
     public static var smallButton: Font { sans(.callout, weight: Theme.current.buttonWeights.quiet) }
@@ -181,11 +169,6 @@ public enum AppKitTypography {
         sans(.callout, weight: .semibold)
     }
 
-    /// Ref tags: the mono at 10, semibold.
-    public static var refCapsule: NSFont {
-        mono(size: 10, weight: .semibold)
-    }
-
     /// "+N" counts (the mono at 10).
     public static var tinyCount: NSFont {
         mono(size: 10, weight: .medium)
@@ -249,8 +232,8 @@ extension NSFont {
     }
 }
 
-/// A section label in the theme's style (Default's: as written, 12
-/// bold), in secondary text, and its count in the mono ("Branches 5").
+/// A section label in the theme's style (as written, 12 bold), in secondary
+/// text, and its count in the mono ("Branches 5").
 public struct SectionLabel: View {
     private let title: String
     private let count: Int?
@@ -262,12 +245,9 @@ public struct SectionLabel: View {
     }
 
     public var body: some View {
-        let style = Theme.current.sectionLabel
         HStack(spacing: 6) {
             Text(title)
                 .font(Typography.sectionLabel)
-                .tracking(Typography.sectionLabelTracking)
-                .textCase(style.isUppercase ? .uppercase : nil)
             if let count {
                 Text(verbatim: formatCount(count, numberFormat))
                     .font(Typography.sectionCount)
@@ -290,8 +270,7 @@ extension View {
     }
 }
 
-/// Sets the default font from the current look, read in the body so a
-/// change of theme updates it, without changing the view's structure.
+/// Sets the default font without changing the view's structure.
 private struct LookFontModifier: ViewModifier {
     func body(content: Content) -> some View {
         let font = Typography.defaultFont

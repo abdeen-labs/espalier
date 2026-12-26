@@ -52,7 +52,7 @@ public struct PullRequestScreen: View {
             if let pullRequest {
                 PullRequestChangesView(repository: repository, pullRequest: pullRequest)
             } else {
-                Color(nsColor: Palette.pane)
+                Color(nsColor: Palette.background)
             }
         }
         .task(id: number) {
@@ -306,10 +306,8 @@ struct PullRequestOverview: View {
     }
 }
 
-/// The overview (`HistoryThemeStyle.pullRequestOverview`): the header (the
-/// title, who opened it when, the branches, and the actions), the checks,
-/// and the description, each on its card or in one column with hairlines
-/// between.
+/// The overview: the header (the title, who opened it when, the branches, and
+/// the actions), the checks, and the description, each on its card.
 struct PullRequestOverviewView: View {
     let content: PullRequestOverviewContent
     let checks: ChecksContent
@@ -317,72 +315,39 @@ struct PullRequestOverviewView: View {
     let description: MarkdownDocument?
     let actions: PullRequestOverviewActions
 
-    private var isCards: Bool {
-        Theme.current.style.history.pullRequestOverview == .card
-    }
-
     var body: some View {
         ScrollView {
-            Group {
-                if isCards {
-                    VStack(alignment: .leading, spacing: Metrics.PullRequestOverview.cardSpacing) {
-                        VStack(alignment: .leading, spacing: Metrics.insetMedium) {
-                            header
-                            buttons
-                        }
-                        .overviewCard()
-                        checksSection
-                            .overviewCard()
-                        descriptionSection
-                            .overviewCard()
-                    }
-                    .padding(Metrics.insetMedium)
-                } else {
-                    VStack(alignment: .leading, spacing: Metrics.insetMedium) {
-                        header
-                        buttons
-                        Hairline()
-                        checksSection
-                        Hairline()
-                        descriptionSection
-                    }
-                    .padding(Metrics.insetLarge)
+            VStack(alignment: .leading, spacing: Metrics.PullRequestOverview.cardSpacing) {
+                VStack(alignment: .leading, spacing: Metrics.insetMedium) {
+                    header
+                    buttons
                 }
+                .overviewCard()
+                checksSection
+                    .overviewCard()
+                descriptionSection
+                    .overviewCard()
             }
+            .padding(Metrics.insetMedium)
             .frame(maxWidth: .infinity, alignment: .leading)
             .unbouncedScrollContent()
         }
-        .background(Color(nsColor: Palette.pane))
+        .background(Color(nsColor: Palette.background))
     }
 
-    /// A branch's name: a candy pill of `color`, or a mono label.
-    @ViewBuilder
-    private func branchName(_ name: String, color: NSColor) -> some View {
-        if Theme.current.style.history.refTags == .pills {
-            NamePill(name, color: color)
-        } else {
-            QuietCapsule(name, isName: true)
-        }
-    }
-
-    /// A section's heading: the card's, or the column's section label.
-    @ViewBuilder
-    private func sectionHeading(_ title: String) -> some View {
-        if isCards {
-            Text(LocalizedStringKey(title))
-                .font(Typography.cardHeading)
-                .foregroundStyle(.text3)
-                .accessibilityAddTraits(.isHeader)
-        } else {
-            SectionLabel(title)
-        }
+    /// A card's heading.
+    private func sectionHeading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(Typography.cardHeading)
+            .foregroundStyle(.text3)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: Metrics.insetSmall) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall) {
                 Text(content.title)
-                    .font(isCards ? Typography.commitTitle : Typography.commitSummary)
+                    .font(Typography.commitTitle)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if content.isDraft {
@@ -390,31 +355,27 @@ struct PullRequestOverviewView: View {
                 }
             }
             HStack(spacing: Metrics.grid) {
-                if isCards {
-                    Text(verbatim: "#\(content.number)")
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.text)
-                    Text("opened")
-                } else {
-                    Text(verbatim: "#\(content.number) opened")
-                }
+                Text(verbatim: "#\(content.number)")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.text)
+                Text("opened")
                 RelativeTimeText(content.created)
                 Text("by")
                 Avatar(content.authorAvatar)
                 Text(content.author)
-                    .fontWeight(isCards ? .semibold : nil)
-                    .foregroundStyle(isCards ? .text : .text2)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.text)
             }
             .font(Typography.secondary)
             .foregroundStyle(.text2)
             .accessibilityElement(children: .combine)
             HStack(spacing: Metrics.grid) {
-                branchName(content.base, color: PlaceIdentity.branches.color)
+                NamePill(content.base, color: PlaceIdentity.branches.color)
                 Image(systemName: "arrow.left")
-                    .font(isCards ? Typography.subheadline.weight(.bold) : Typography.subheadline)
-                    .foregroundStyle(isCards ? .text3 : .text2)
+                    .font(Typography.subheadline.weight(.bold))
+                    .foregroundStyle(.text3)
                     .accessibilityLabel("from")
-                branchName(content.head, color: PlaceIdentity.pullRequests.color)
+                NamePill(content.head, color: PlaceIdentity.pullRequests.color)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(content.head) into \(content.base)")
@@ -572,7 +533,7 @@ struct PullRequestChangesView: View {
         }
         // The background fills the pane, whatever the state's size.
         .fillingSpace()
-        .background(Color(nsColor: Palette.pane))
+        .background(Color(nsColor: Palette.background))
         .task(id: pullRequest) {
             if changes.pullRequest != pullRequest || changes.status == .idle {
                 await changes.showChanges(of: pullRequest)

@@ -369,10 +369,7 @@ struct WorkShelfView: View {
 
     private var tabs: some View {
         HStack(spacing: Metrics.Shelf.tabSpacing) {
-            ForEach(Array(content.tabs.enumerated()), id: \.element.id) { index, tab in
-                if index > 0 {
-                    TabSeparator(isBesideSelection: tab.isOpen || content.tabs[index - 1].isOpen)
-                }
+            ForEach(content.tabs) { tab in
                 ShelfTab(content: tab, open: open, menu: menu)
                     .id(tab.id)
             }
@@ -391,20 +388,6 @@ struct WorkShelfView: View {
     }
 }
 
-/// Between two full tabs where the tabs are flat: a hairline, but beside
-/// the raised one, as a segmented control's separators.
-private struct TabSeparator: View {
-    let isBesideSelection: Bool
-
-    var body: some View {
-        if Theme.current.style.toolbar.shelfTabs == .flat {
-            Hairline(.vertical)
-                .frame(height: Metrics.Shelf.hairlineHeight)
-                .opacity(isBesideSelection ? 0 : 1)
-        }
-    }
-}
-
 /// A full tab: the title, the mark, the counts, and the unseen dot; under
 /// them, the branch.
 private struct ShelfTab: View {
@@ -413,8 +396,7 @@ private struct ShelfTab: View {
     let menu: (ShelfTabContent) -> MenuContent
 
     var body: some View {
-        let isFlat = Theme.current.style.toolbar.shelfTabs == .flat
-        let branchFont = isFlat || content.isDetached ? Metrics.Shelf.codeBranchFont : Metrics.Shelf.branchFont
+        let branchFont = content.isDetached ? Metrics.Shelf.codeBranchFont : Metrics.Shelf.branchFont
         ShelfTabButton(content: content, width: Metrics.Shelf.tabWidth...Metrics.Shelf.maximumTabWidth, open: open, menu: menu) {
             // The first line sets the tab's width; the branch fits in it.
             VStack(alignment: .leading, spacing: 1) {
@@ -483,7 +465,7 @@ private struct ShelfMark: View {
     }
 }
 
-/// A tab's button: its surface (soft, flat, or raised while it's open),
+/// A tab's button: its surface (soft, or raised while it's open),
 /// the hover wash, the tooltip, and the context menu.
 private struct ShelfTabButton<Label: View>: View {
     let content: ShelfTabContent
@@ -519,8 +501,7 @@ private struct ShelfTabButton<Label: View>: View {
 }
 
 /// A tab's surface: raised as a segmented control's selected segment while
-/// it's open; else a soft card (Default) or nothing (Frost), with the hover
-/// wash.
+/// it's open; else a soft card, with the hover wash.
 private struct ShelfTabSurface: View {
     let isSelected: Bool
     let isHovered: Bool
@@ -535,9 +516,7 @@ private struct ShelfTabSurface: View {
                 .overlay(shape.strokeBorder(Color(nsColor: theme.raisedRing), lineWidth: 1))
         } else {
             ZStack {
-                if theme.style.toolbar.shelfTabs == .cards {
-                    shape.fill(Color(nsColor: theme.background).opacity(Metrics.Shelf.cardOpacity))
-                }
+                shape.fill(Color(nsColor: theme.background).opacity(Metrics.Shelf.cardOpacity))
                 shape
                     .fill(isHovered ? Color(nsColor: theme.hover) : .clear)
                     .hoverMotion(isHovered)
@@ -578,57 +557,51 @@ private struct QuietRepositoriesButton: View {
 }
 
 extension Metrics {
-    /// The shelf, in the theme's tabs (`ToolbarThemeStyle.shelfTabs`).
+    /// The shelf.
     enum Shelf {
-        private static var isFlat: Bool {
-            Theme.current.style.toolbar.shelfTabs == .flat
-        }
-
         /// A full tab's narrowest width and its widest, past which its
         /// title truncates; a compact one's width.
-        static var tabWidth: CGFloat { isFlat ? 150 : 154 }
-        static var maximumTabWidth: CGFloat { isFlat ? 240 : 250 }
+        static let tabWidth: CGFloat = 154
+        static let maximumTabWidth: CGFloat = 250
         static let compactWidth: CGFloat = 40
-        static var tabHeight: CGFloat { isFlat ? 40 : 46 }
-        static var radius: CGFloat { isFlat ? Theme.current.radii.row : 14 }
-        /// Between tabs: room for the hairline where tabs are flat.
-        static var tabSpacing: CGFloat { isFlat ? 4 : 8 }
+        static let tabHeight: CGFloat = 46
+        static let radius: CGFloat = 14
+        /// Between tabs.
+        static let tabSpacing: CGFloat = 8
         /// Inside a tab's ends.
-        static var tabPadding: CGFloat { isFlat ? 10 : 12 }
+        static let tabPadding: CGFloat = 12
         /// Between the title, the mark, and the counts.
         static let markSpacing: CGFloat = 6
         /// The unseen dot.
         static let dot: CGFloat = 7
-        /// The hairline before the compact tabs, and the flat tabs'.
+        /// The hairline before the compact tabs.
         static let hairlineHeight: CGFloat = 22
         static let hairlineSpacing: CGFloat = 4
         /// An unselected card's opacity.
         static let cardOpacity: CGFloat = 0.62
         /// The raised tab's shadow.
-        static var shadowRadius: CGFloat { isFlat ? 1 : 3 }
+        static let shadowRadius: CGFloat = 3
         /// Room around the tabs for the raised one's shadow.
         static let shadowRoom: CGFloat = 4
         /// Between the scrolling tabs and "23 quiet".
         static let spacing: CGFloat = 8
         /// From the window's trailing edge, where the cards are.
         static var edgeInset: CGFloat {
-            PaneCards.detailMargins(minX: 0, beforeInspector: false).trailing + (PaneCards.floats ? PaneCards.inset : 0)
+            PaneCards.detailMargins(minX: 0, beforeInspector: false).trailing + PaneCards.inset
         }
 
         /// From the shelf's leading edge, `minX` from the window's, to where
         /// the cards below it start.
         static func leadingInset(minX: CGFloat) -> CGFloat {
-            PaneCards.detailMargins(minX: minX, beforeInspector: false).leading + (PaneCards.floats ? PaneCards.inset : 0)
+            PaneCards.detailMargins(minX: minX, beforeInspector: false).leading + PaneCards.inset
         }
         /// Below the tabs, before the cards.
-        static var bottomInset: CGFloat { isFlat ? 8 : 10 }
+        static let bottomInset: CGFloat = 10
         /// The shelf's height.
-        static var height: CGFloat { tabHeight + bottomInset }
+        static let height: CGFloat = tabHeight + bottomInset
 
         static var titleFont: Font {
-            isFlat
-                ? Typography.sans(size: 12, weight: .semibold, relativeTo: .body)
-                : Typography.sans(size: 12.5, weight: .bold, relativeTo: .body)
+            Typography.sans(size: 12.5, weight: .bold, relativeTo: .body)
         }
         static var branchFont: Font {
             Typography.sans(size: 11.5, weight: .medium, relativeTo: .subheadline)
@@ -637,7 +610,7 @@ extension Metrics {
             Typography.mono(size: 11, weight: .regular)
         }
         static var quietFont: Font {
-            isFlat ? Typography.button : Typography.sans(size: 12.5, weight: .semibold, relativeTo: .body)
+            Typography.sans(size: 12.5, weight: .semibold, relativeTo: .body)
         }
     }
 }

@@ -345,7 +345,7 @@ struct RepositoryPopoverView: View {
     }
 
     /// A row: a click activates it, the pointer highlights it, and it has
-    /// its context menu. Rows are roomy where the sidebar's are.
+    /// its context menu.
     private func row<RowLabel: View>(
         _ id: RepositoryPopoverRowID,
         @ViewBuilder label: () -> RowLabel,
@@ -356,7 +356,7 @@ struct RepositoryPopoverView: View {
             activate(id)
         } label: {
             label()
-                .frame(minHeight: Metrics.Pickers.rowMinHeight)
+                .frame(minHeight: Metrics.Pickers.rowHeight)
                 .selectableRow(isSelected: isHighlighted)
         }
         .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
@@ -389,24 +389,11 @@ struct RepositoryPopoverView: View {
 }
 
 /// The worktrees' label: their symbol, "Worktrees" in bold, and New
-/// Worktree…; or, where the sidebar's headers are the theme's section
-/// labels (`SidebarThemeStyle.sectionHeader`), a group label as the
-/// repositories' groups have, with the worktrees' mark.
+/// Worktree….
 struct WorktreesGroupLabel<Accessory: View>: View {
     @ViewBuilder let accessory: Accessory
 
     var body: some View {
-        switch Theme.current.style.sidebar.sectionHeader {
-        case .title:
-            title
-        case .label:
-            ListGroupLabel("Worktrees", mark: .symbol("rectangle.stack")) {
-                accessory
-            }
-        }
-    }
-
-    private var title: some View {
         HStack(spacing: Metrics.insetSmall) {
             Image(systemName: PlaceIdentity.worktrees.systemImage)
                 .font(Typography.secondary)

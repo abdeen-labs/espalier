@@ -1,11 +1,11 @@
-// The floating cards layout (`PaneLayout.floatingCards`, Default). The
-// window is the theme's backdrop: the toolbar and the sidebar sit on it with
-// no hairlines, and each pane is a card floating on it, the `background`
-// fill in a rounded rectangle (the card radius) with the raised ring and
-// soft shadow, everything inside clipped to it. Cards are 10 apart, with no
-// margin above them (the toolbar's band ends where they start), 4 after the
-// sidebar, and 12 at the window's edges; as the sidebar shows and hides,
-// they follow its edge and stop 12 from the window's.
+// The window's panes, floating as cards. The window is the theme's backdrop:
+// the toolbar and the sidebar sit on it with no hairlines, and each pane is a
+// card floating on it, the `background` fill in a rounded rectangle (the card
+// radius) with the raised ring and soft shadow, everything inside clipped to
+// it. Cards are 10 apart, with no margin above them (the toolbar's band ends
+// where they start), 4 after the sidebar, and 12 at the window's edges; as
+// the sidebar shows and hides, they follow its edge and stop 12 from the
+// window's.
 //
 // A card is drawn `inset` inside its frame, the room its ring and shadow
 // draw in, so frames are laid out with that much less space around them
@@ -14,20 +14,15 @@
 // still dragged as a divider (the whole gap), and each pane is hosted in a
 // `PaneCardView` that clips it. A place with one pane, the inspector, and
 // the operation panel are SwiftUI cards (`paneCard(margins:)`). Splits
-// inside a pane (a commit's files beside its diff) stay flat. Everything
-// follows a change of look at once, keeping its views: SwiftUI bodies read
-// the layout, and the splits and cards are told (`LookChangeObserving`).
+// inside a pane (a commit's files beside its diff) stay flat. The cards
+// follow a change of look at once, keeping their views: the AppKit ones are
+// told (`LookChangeObserving`).
 
 import AppKit
 import SwiftUI
 
-/// The floating cards layout's measures.
+/// The cards' measures.
 enum PaneCards {
-    /// Whether the current look floats the panes as cards.
-    static var floats: Bool {
-        Theme.current.paneLayout == .floatingCards
-    }
-
     /// The space between two cards.
     static let gap: CGFloat = 10
 
@@ -61,102 +56,61 @@ enum PaneCards {
 // MARK: - SwiftUI
 
 extension EnvironmentValues {
-    /// Whether the view is in a pane's card in the floating layout (or in a
-    /// pane that is one when the layout floats).
+    /// Whether the view is in a pane's card. A quiet capsule in one draws
+    /// flat on the `field` fill.
     @Entry var isInPaneCard = false
 }
 
-extension PaneCards {
-    /// Whether a quiet capsule in a card draws flat on the `field` fill:
-    /// the theme's choice, while the layout floats.
-    static func drawsQuietFlat(isInPaneCard: Bool) -> Bool {
-        isInPaneCard && floats && Theme.current.controls.flatInCards
-    }
-}
-
-/// A pane as a card on the backdrop, in the floating layout; flat, the pane
-/// as it is. The pane keeps its identity across a change of layout: every
-/// modifier stays, with values that draw nothing while flat.
+/// A pane as a card on the backdrop.
 struct PaneCardModifier: ViewModifier {
     /// The space around the card's frame.
     let margins: EdgeInsets
 
     func body(content: Content) -> some View {
-        let floats = PaneCards.floats
         let theme = Theme.current
         let shape = RoundedRectangle(cornerRadius: PaneCards.radius, style: .circular)
         content
             .environment(\.isInPaneCard, true)
-            .background(floats ? Color(nsColor: theme.background) : .clear)
-            // Flat, the clip is far outside the pane.
-            .clipShape(shape.inset(by: floats ? 0 : -100_000))
+            .background(Color(nsColor: theme.background))
+            .clipShape(shape)
             .background {
-                if floats {
-                    shape
-                        .fill(Color(nsColor: theme.background))
-                        .shadow(color: Color(nsColor: theme.raisedShadow), radius: PaneCards.shadowBlur / 2, y: PaneCards.shadowOffset)
-                }
+                shape
+                    .fill(Color(nsColor: theme.background))
+                    .shadow(color: Color(nsColor: theme.raisedShadow), radius: PaneCards.shadowBlur / 2, y: PaneCards.shadowOffset)
             }
             .overlay {
-                if floats {
-                    shape
-                        .inset(by: -0.5)
-                        .stroke(Color(nsColor: theme.raisedRing), lineWidth: 1)
-                        .allowsHitTesting(false)
-                }
+                shape
+                    .inset(by: -0.5)
+                    .stroke(Color(nsColor: theme.raisedRing), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
-            .padding(floats ? PaneCards.inset : 0)
-            .padding(floats ? margins : EdgeInsets())
+            .padding(PaneCards.inset)
+            .padding(margins)
     }
 }
 
 extension View {
-    /// Floats the view as a card on the backdrop in the floating layout,
-    /// its frame `margins` from what's around it.
+    /// Floats the view as a card on the backdrop, its frame `margins` from
+    /// what's around it.
     func paneCard(margins: EdgeInsets = EdgeInsets()) -> some View {
         modifier(PaneCardModifier(margins: margins))
     }
 
-    /// The detail area's margins around its cards' frames in the floating
-    /// layout; `leading` and `trailing` replace the leading and trailing
-    /// ones.
-    func paneMargins(
-        leading: CGFloat = PaneCards.frameMargins.leading,
-        trailing: CGFloat = PaneCards.frameMargins.trailing
-    ) -> some View {
-        modifier(PaneMarginsModifier(leading: leading, trailing: trailing))
-    }
-
-    /// The detail area's margins beside the sidebar in the floating layout
-    /// and the inset card layout: the leading one follows the sidebar's
-    /// edge as it shows and hides, so the cards move with the sidebar and
-    /// stop at the window's edge margin. Before Commit Info, the trailing
-    /// one is the inspector's to keep.
+    /// The detail area's margins beside the sidebar: the leading one follows
+    /// the sidebar's edge as it shows and hides, so the cards move with the
+    /// sidebar and stop at the window's edge margin. Before Commit Info, the
+    /// trailing one is the inspector's to keep.
     func paneMarginsBesideSidebar(beforeInspector: Bool) -> some View {
         modifier(SidebarPaneMarginsModifier(beforeInspector: beforeInspector))
     }
 
-    /// Nudges the detail's column as the sidebar shows or hides in the
-    /// floating layout: it leans against the sidebar's travel and springs
-    /// back.
+    /// Nudges the detail's column as the sidebar shows or hides: it leans
+    /// against the sidebar's travel and springs back.
     func sidebarNudge(isSidebarHidden: Bool) -> some View {
         background {
             SidebarNudge(isSidebarHidden: isSidebarHidden)
                 .accessibilityHidden(true)
         }
-    }
-}
-
-/// The detail area's margins in the floating layout.
-private struct PaneMarginsModifier: ViewModifier {
-    let leading: CGFloat
-    let trailing: CGFloat
-
-    func body(content: Content) -> some View {
-        var margins = PaneCards.frameMargins
-        margins.leading = leading
-        margins.trailing = trailing
-        return content.padding(PaneCards.floats ? margins : EdgeInsets())
     }
 }
 
@@ -173,7 +127,7 @@ private struct SidebarNudge: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NudgeView, context: Context) {
-        if let wasHidden = view.isSidebarHidden, wasHidden != isSidebarHidden, PaneCards.floats, Motion.animates(view) {
+        if let wasHidden = view.isSidebarHidden, wasHidden != isSidebarHidden, Motion.animates(view) {
             view.nudge(by: isSidebarHidden ? Motion.sidebarNudge : -Motion.sidebarNudge)
         }
         view.isSidebarHidden = isSidebarHidden
@@ -231,8 +185,8 @@ private struct SidebarNudge: NSViewRepresentable {
 /// The detail area's margins beside the sidebar, the leading one read from
 /// where the detail is in the window on every layout: the frame margin
 /// after the sidebar, growing to the window's edge margin as the sidebar's
-/// edge comes within it (the inset card's margins in that layout). It
-/// changes with the sidebar's own animation and has none of its own.
+/// edge comes within it. It changes with the sidebar's own animation and has
+/// none of its own.
 private struct SidebarPaneMarginsModifier: ViewModifier {
     let beforeInspector: Bool
 
@@ -248,23 +202,18 @@ extension PaneCards {
     /// leading edge `minX` from the window's
     /// (`paneMarginsBesideSidebar(beforeInspector:)`).
     static func detailMargins(minX: CGFloat, beforeInspector: Bool) -> EdgeInsets {
-        switch Theme.current.paneLayout {
-        case .floatingCards:
-            var margins = PaneCards.frameMargins
-            margins.leading = max(PaneCards.frameMargins.leading, PaneCards.windowEdgeMargin - minX)
-            margins.trailing = beforeInspector ? 0 : PaneCards.frameMargins.trailing
-            return margins
-        case .insetCard:
-            return InsetCard.detailMargins(minX: minX, beforeInspector: beforeInspector)
-        }
+        var margins = PaneCards.frameMargins
+        margins.leading = max(PaneCards.frameMargins.leading, PaneCards.windowEdgeMargin - minX)
+        margins.trailing = beforeInspector ? 0 : PaneCards.frameMargins.trailing
+        return margins
     }
 }
 
 // MARK: - AppKit
 
-/// A split pane's host in `SplitView`: flat, a plain container; floating,
-/// a card that clips the pane to its rounded shape on the `background`
-/// fill, with the raised ring and soft shadow around it.
+/// A split pane's host in `SplitView`: a card that clips the pane to its
+/// rounded shape on the `background` fill, with the raised ring and soft
+/// shadow around it; a plain container in a split inside a pane.
 final class PaneCardView: NSView, LookChangeObserving {
     /// The pane.
     let content: NSView
@@ -274,18 +223,14 @@ final class PaneCardView: NSView, LookChangeObserving {
     private let shade = PaneCardShade()
 
     /// Whether the pane is a card.
-    var floats = false {
-        didSet {
-            if floats != oldValue {
-                applyStyle()
-            }
-        }
-    }
+    private let isCard: Bool
 
-    init(content: NSView) {
+    init(content: NSView, isCard: Bool) {
         self.content = content
+        self.isCard = isCard
         super.init(frame: content.frame)
         wantsLayer = true
+        shade.isHidden = !isCard
         addSubview(shade)
         clip.wantsLayer = true
         addSubview(clip)
@@ -313,11 +258,11 @@ final class PaneCardView: NSView, LookChangeObserving {
         applyStyle()
     }
 
-    /// The shade fills the view; the card, and the pane in it, are inset
-    /// by the room for the ring and shadow while floating.
+    /// The shade fills the view; a card, and the pane in it, are inset by
+    /// the room for the ring and shadow.
     private func placeSubviews() {
         shade.frame = bounds
-        let inset = floats ? PaneCards.inset : 0
+        let inset = isCard ? PaneCards.inset : 0
         clip.frame = CGRect(
             x: inset,
             y: inset,
@@ -327,21 +272,12 @@ final class PaneCardView: NSView, LookChangeObserving {
         content.frame = clip.bounds
     }
 
-    /// The card's place, fill, and clip in the current look and appearance;
-    /// none while flat.
+    /// A card's fill and clip in the current look and appearance.
     private func applyStyle() {
-        shade.isHidden = !floats
+        guard isCard, let clipLayer = clip.layer else {
+            return
+        }
         shade.needsDisplay = true
-        placeSubviews()
-        guard let clipLayer = clip.layer else {
-            return
-        }
-        guard floats else {
-            clipLayer.cornerRadius = 0
-            clipLayer.masksToBounds = false
-            clipLayer.backgroundColor = nil
-            return
-        }
         var background: CGColor?
         effectiveAppearance.performAsCurrentDrawingAppearance {
             background = Theme.current.background.cgColor
@@ -376,82 +312,50 @@ private final class PaneCardShade: NSView {
     }
 }
 
-/// `SplitView`'s split. Holding a place's panes in the floating layout, its
-/// divider is the gap between the cards and draws nothing.
-final class PaneSplitView: NSSplitView, LookChangeObserving {
-    /// Whether the split holds a place's panes, which float as cards in the
-    /// floating layout (a split inside a pane stays flat).
-    var holdsPanes = false
+/// `SplitView`'s split. Holding a place's panes, its divider is the gap
+/// between the cards and draws nothing.
+final class PaneSplitView: NSSplitView {
+    /// Whether the split holds a place's panes, which float as cards (a
+    /// split inside a pane stays flat).
+    let holdsPanes: Bool
 
-    /// Whether the panes float as cards now.
-    private(set) var floats = false
-
-    override var dividerThickness: CGFloat {
-        floats ? PaneCards.frameGap : super.dividerThickness
+    init(holdsPanes: Bool) {
+        self.holdsPanes = holdsPanes
+        super.init(frame: .zero)
     }
 
-    /// Floating, the divider draws nothing: the gap between the cards is
-    /// the divider.
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var dividerThickness: CGFloat {
+        holdsPanes ? PaneCards.frameGap : super.dividerThickness
+    }
+
+    /// Between cards, the divider draws nothing: the gap is the divider.
     override var dividerColor: NSColor {
-        floats ? .clear : super.dividerColor
+        holdsPanes ? .clear : super.dividerColor
     }
 
     override func layout() {
         super.layout()
-        hideDividers()
+        if holdsPanes {
+            hideDividers()
+        }
     }
 
-    /// The divider views it hid, shown again once flat.
-    private var hiddenDividers: [NSView] = []
-
-    /// Floating, the divider's views (AppKit's own) are hidden: the gap
-    /// between the cards is the divider. Flat, the ones it hid show again.
+    /// Hides the divider's views (AppKit's own) between the cards.
     private func hideDividers() {
-        guard floats else {
-            for divider in hiddenDividers {
-                divider.isHidden = false
-            }
-            hiddenDividers = []
-            return
-        }
         for divider in subviews where !divider.isHidden && !arrangedSubviews.contains(divider) && NSStringFromClass(type(of: divider)) == "NSSplitDividerView" {
             divider.isHidden = true
-            hiddenDividers.append(divider)
         }
-    }
-
-    func lookDidChange() {
-        updateLayout()
-    }
-
-    /// Floats the panes as cards, or lays them flat, as the current look
-    /// does. The leading pane keeps its width.
-    func updateLayout() {
-        let floats = holdsPanes && PaneCards.floats
-        for case let card as PaneCardView in arrangedSubviews {
-            card.floats = floats
-        }
-        guard floats != self.floats else {
-            return
-        }
-        // The leading pane's content keeps its width: its card's frame
-        // takes the room for the ring and shadow, or gives it back.
-        let position = arrangedSubviews.first.map { $0.frame.maxX + (floats ? 2 : -2) * PaneCards.inset }
-        self.floats = floats
-        if let position, arrangedSubviews.count == 2, bounds.width > 0 {
-            setPosition(position, ofDividerAt: 0)
-        } else {
-            adjustSubviews()
-        }
-        hideDividers()
-        needsDisplay = true
     }
 }
 
 /// Hides the window's split view dividers (the sidebar's and the
-/// inspector's): in the floating layout the backdrop's gaps divide the
-/// columns, and in the inset card layout the card's ring does. It sits in
-/// the background of the window's content and looks after the splits in it.
+/// inspector's): the backdrop's gaps divide the columns. It sits in the
+/// background of the window's content and looks after the splits in it.
 struct WindowDividerStyler: NSViewRepresentable {
     func makeNSView(context: Context) -> StylerView {
         StylerView()

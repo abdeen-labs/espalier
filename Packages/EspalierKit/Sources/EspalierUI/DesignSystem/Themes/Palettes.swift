@@ -1,15 +1,12 @@
-// Palettes: the accent color and the colors made from it, on every design
-// theme, each a hue of its own: System, the Mac's accent color; Blueberry
-// and Slate, made for Default; Iris, made for Frost; Lagoon, Plum,
-// Tangerine, Magenta, and Volt; and White, which has no hue. A palette is the accent; its ink, for
-// links and counts in the accent's color (a little deeper in light,
-// lighter in dark); its deep ink, for a selected item's title on the
-// accent's wash; the prominent fill and its text; and the marks drawn on
-// the accent (a checkbox's check). What a palette doesn't set is made from
-// its accent in OKLCH, so the Mac's accent color (System) has all of it
-// whichever color it is. Each theme takes what it uses (Theme.swift):
-// Default takes the accent, the inks, and the prominent fill; Frost the
-// accent and its marks, its prominent fill being ink.
+// Palettes: the accent color and the colors made from it, each a hue of its
+// own: System, the Mac's accent color; Blueberry, Slate, Iris, Lagoon, Plum,
+// Tangerine, Magenta, and Volt; and White, which has no hue. A palette is
+// the accent; its ink, for links and counts in the accent's color (a little
+// deeper in light, lighter in dark); its deep ink, for a selected item's
+// title on the accent's wash; the prominent fill and its text; and the marks
+// drawn on the accent (a checkbox's check). What a palette doesn't set is
+// made from its accent in OKLCH, so the Mac's accent color (System) has all
+// of it whichever color it is.
 
 import AppKit
 import EspalierCore
@@ -69,7 +66,7 @@ nonisolated struct PaletteColors: Sendable {
             // white text.
             PaletteColors(palette, accent: .controlAccentColor, prominent: systemProminent, marks: .white)
         case .blueberry:
-            // Default's: a juicy blue, with cream text and marks on it.
+            // A juicy blue, with cream text and marks on it.
             PaletteColors(
                 palette,
                 accent: ThemeColor.fixed(0x3D5BD9, 0x8FA2FF),
@@ -80,11 +77,10 @@ nonisolated struct PaletteColors: Sendable {
                 marks: .color(ThemeColor.fixed(0xFFF9EE, 0x16130F))
             )
         case .slate:
-            // Default's: a steel blue-gray, nearly as quiet as Default's
-            // surfaces.
+            // A steel blue-gray, nearly as quiet as the theme's surfaces.
             PaletteColors(palette, accent: ThemeColor.fixed(0x4B5C74, 0x95A6BE))
         case .iris:
-            // Frost's: a cool blue-violet.
+            // A cool blue-violet.
             PaletteColors(palette, accent: ThemeColor.fixed(0x5B43E8, 0x8B7CF6))
         case .lagoon:
             // A deep sea blue-green.

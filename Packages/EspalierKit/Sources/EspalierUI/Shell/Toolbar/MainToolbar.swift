@@ -193,8 +193,7 @@ struct ToolbarSearchField: View {
         )
         .controlSize(.large)
         .frame(width: Metrics.Toolbar.searchWidth)
-        .environment(\.searchFieldIsRaised, PaneCards.floats)
-        .environment(\.searchFieldIsOnChrome, true)
+        .environment(\.searchFieldIsRaised, true)
         .announcesFilterResults(state.searchText) { [context] in
             Self.resultCount(in: context)
         }

@@ -1,9 +1,8 @@
 // Every Settings pane in the window's layout, the sidebar and the header
 // band included, as tall as its content: Prompts, Home (no watched
 // folders, three with two sharing a name, and a scan running), Appearance
-// (the run's look chosen, and themes of its own), Advanced (and with Show Logs in
-// Finder off after a click), Notifications with the
-// permission denied, Integrations with editors found and none, Git (an
+// (the run's look chosen, and Slate), Advanced (and with Show Logs in Finder
+// off after a click), Notifications with the permission denied, Integrations with editors found and none, Git (an
 // account's address, nothing configured with invalid input, each
 // account's identity, in other Git apps too and with the global
 // configuration locked, and a configuration git can't read), and AI with
@@ -47,7 +46,6 @@ struct SettingsCaptures {
 
     /// Chooses `look` in `preferences`, as Settings ▸ Appearance does.
     private func choose(_ look: Look, in preferences: Preferences) {
-        preferences.designTheme = look.theme
         preferences.designPalette = look.palette
         preferences.designBackground = look.background
     }
@@ -85,12 +83,9 @@ struct SettingsCaptures {
         capture(window(.appearance) { AppearanceForm(preferences: app.preferences) }, named: "appearance", area: area)
     }
 
-    @Test("Appearance in a look of its own: a theme in a palette", arguments: [
-        Look(palette: .slate),
-        Look(theme: .frost, palette: .iris),
-        Look(theme: .frost, palette: .lagoon),
-    ])
-    func appearanceTheme(_ look: Look) throws {
+    @Test("Appearance in Slate")
+    func appearanceInSlate() throws {
+        let look = Look(palette: .slate)
         let harness = try AppHarness()
         let app = app(harness)
         choose(look, in: app.preferences)

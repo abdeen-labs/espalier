@@ -1,10 +1,9 @@
-// Settings ▸ Appearance: the theme (Default or Frost), which sets the
-// fonts; colors (the palette, System's the Mac's accent color, on any
-// theme; the background tint; the appearance, System, Light, or Dark); code
-// (its text size, the diff's tab size), dates and numbers, accessibility,
-// and the sidebar (its style, hidden or icons, and the worktree list). The
-// code text size steps through the same sizes as View ▸ Bigger (⌘=) and
-// Smaller (⌘−).
+// Settings ▸ Appearance: colors (the palette, System's the Mac's accent
+// color; the background tint; the appearance, System, Light, or Dark), code
+// (its text size, the diff's tab size), dates and numbers, accessibility, and
+// the sidebar (its style, hidden or icons, and the worktree list). The code
+// text size steps through the same sizes as View ▸ Bigger (⌘=) and Smaller
+// (⌘−).
 
 import EspalierCore
 import GitKit
@@ -79,32 +78,19 @@ enum AppearanceSettings {
     }
 }
 
-/// The Appearance pane: the theme; the palette, the background tint, and
-/// the appearance; code (its text size and tab size), dates and numbers,
-/// accessibility, and the sidebar.
+/// The Appearance pane: the palette, the background tint, and the appearance;
+/// code (its text size and tab size), dates and numbers, accessibility, and
+/// the sidebar.
 struct AppearanceForm: View {
     @Bindable var preferences: Preferences
     @Environment(\.motion) private var motion
 
     var body: some View {
         SettingsPage {
-            SettingsSection("Look") {
-                SettingsRow("Theme") {
-                    EmptyView()
-                } footer: {
-                    ThemeCardPicker(
-                        selection: $preferences.designTheme,
-                        palette: preferences.designPalette,
-                        background: preferences.designBackground
-                    )
-                    .padding(.vertical, Metrics.FocusRing.outset)
-                }
-            }
-
             SettingsSection("Colors") {
                 SettingsRow("Palette", description: preferences.designPalette.summary) {
                     SwatchPicker("Palette", values: DesignPalette.allCases, selection: $preferences.designPalette, title: \.title) { palette in
-                        Theme.named(preferences.designTheme, palette: palette).paletteSwatch
+                        Theme.named(palette: palette).paletteSwatch
                     }
                 }
                 // The chosen palette's name, and the background's below,
@@ -112,7 +98,7 @@ struct AppearanceForm: View {
                 .contentTransition(motion.animates ? .opacity : .identity)
                 SettingsRow("Background", description: preferences.designBackground.title) {
                     SwatchPicker("Background", values: BackgroundTint.allCases, selection: $preferences.designBackground, title: \.title) { tint in
-                        Theme.named(preferences.designTheme, palette: preferences.designPalette, background: tint).backgroundSwatch
+                        Theme.named(palette: preferences.designPalette, background: tint).backgroundSwatch
                     }
                 }
                 .contentTransition(motion.animates ? .opacity : .identity)

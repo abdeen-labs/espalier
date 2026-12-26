@@ -305,10 +305,9 @@ struct RepositoryKindMark: View {
 }
 
 /// The changed files count, and the ahead and behind counts, with their
-/// tooltips, in the theme's way (`SidebarThemeStyle.counts`): in pills (the
-/// changed files and the ahead in the accent's tint), or as text (the
-/// changed files in secondary text, the ahead in the accent). A count that
-/// changes while the list shows rolls to its new value over 0.2 s.
+/// tooltips, in pills (the changed files and the ahead in the accent's tint).
+/// A count that changes while the list shows rolls to its new value over
+/// 0.2 s.
 struct RepositoryStatusIndicators: View {
     let content: RepositoryRowContent
     @Environment(\.numberFormat) private var numberFormat
@@ -320,7 +319,7 @@ struct RepositoryStatusIndicators: View {
         if content.showsStatus, content.changedFileCount > 0 || content.ahead > 0 || content.behind > 0 {
             HStack(spacing: Metrics.grid) {
                 if content.changedFileCount > 0 {
-                    changedFilesCount(content.changedFileCount > 999 ? "999+" : formatCount(content.changedFileCount, numberFormat))
+                    CountPill(content.changedFileCount > 999 ? "999+" : formatCount(content.changedFileCount, numberFormat), color: Palette.accent)
                         .contentTransition(motion.animates ? .numericText() : .identity)
                         .motion(Motion.kindChange, value: content.changedFileCount)
                         .tooltip(RepositoryRowContent.changesTooltip)
@@ -328,12 +327,12 @@ struct RepositoryStatusIndicators: View {
                 if let tooltip = content.aheadBehindTooltip(numberFormat) {
                     HStack(spacing: Metrics.grid) {
                         if content.ahead > 0 {
-                            AheadCount("↑\(formatCount(content.ahead, numberFormat))")
+                            CountPill("↑\(formatCount(content.ahead, numberFormat))", color: Palette.accent)
                                 .contentTransition(motion.animates ? .numericText() : .identity)
                                 .motion(Motion.kindChange, value: content.ahead)
                         }
                         if content.behind > 0 {
-                            BehindCount("↓\(formatCount(content.behind, numberFormat))", color: .text3)
+                            CountPill("↓\(formatCount(content.behind, numberFormat))")
                                 .contentTransition(motion.animates ? .numericText() : .identity)
                                 .motion(Motion.kindChange, value: content.behind)
                         }
@@ -343,18 +342,6 @@ struct RepositoryStatusIndicators: View {
             }
             // The counts keep one line; the owner beside them truncates.
             .fixedSize()
-        }
-    }
-
-    @ViewBuilder
-    private func changedFilesCount(_ text: String) -> some View {
-        switch Theme.current.style.sidebar.counts {
-        case .pills:
-            CountPill(text, color: Palette.accent)
-        case .text:
-            Text(verbatim: text)
-                .font(Typography.count)
-                .foregroundStyle(.text2)
         }
     }
 }

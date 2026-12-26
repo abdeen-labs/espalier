@@ -302,13 +302,13 @@ final class AcknowledgementCellView: NSView {
         switch row {
         case .group(let title):
             isGroup = true
-            let style = Theme.current.sectionLabel
             label.attributedStringValue = NSAttributedString(
-                string: style.isUppercase ? title.uppercased() : title,
+                string: title,
                 attributes: [
                     .font: Self.groupFont,
                     .foregroundColor: Palette.text2,
-                    .kern: style.size * style.tracking,
+                    // No pair kerning.
+                    .kern: 0,
                 ]
             )
             setAccessibilityRole(.staticText)

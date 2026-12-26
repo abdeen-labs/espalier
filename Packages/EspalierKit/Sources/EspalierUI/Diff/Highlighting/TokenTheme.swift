@@ -11,7 +11,7 @@ public enum TokenTheme {
         colors(in: Theme.current)[Int(style.rawValue)]
     }
 
-    /// Each theme's colors, by style, worked out once.
+    /// Each look's theme's colors, by style, worked out once.
     private static let cache = Mutex<[ObjectIdentifier: [NSColor]]>([:])
 
     private static func colors(in theme: Theme) -> [NSColor] {

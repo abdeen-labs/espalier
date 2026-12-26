@@ -74,9 +74,8 @@ struct PickerEmptyState<Actions: View>: View {
 }
 
 extension Typography {
-    /// An empty list's title in a popover: display type, 16 bold, or the
-    /// system's 15 semibold.
-    static var pickerEmptyTitle: Font { themedTitle(displaySize: 16, system: sans(.title3, weight: .semibold)) }
+    /// An empty list's title in a popover: display type, 16 bold.
+    static var pickerEmptyTitle: Font { display(size: 16) }
 }
 
 extension Metrics {

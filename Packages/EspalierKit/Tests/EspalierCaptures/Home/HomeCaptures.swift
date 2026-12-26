@@ -121,7 +121,7 @@ struct HomeCaptures {
     private func draw(_ content: HomeContent, named name: String, size: CGSize) {
         capture(
             HomeView(content: content, hasKeyboardFocus: true)
-                .background(Color(nsColor: InsetCard.isOn ? Theme.current.cardFill : Theme.current.backdrop)),
+                .background(Color(nsColor: Theme.current.backdrop)),
             named: name,
             area: area,
             size: size

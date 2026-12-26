@@ -1,15 +1,14 @@
-// Background tints: a design theme's opaque surfaces (the panes, sidebar,
-// fields, hunk headers, lines, cards, and controls' fills) in the tint's
-// hue, each at its own luminance, so text reads on them as it does on the
-// theme's own. A surface's chroma grows with its depth (away from white in
-// light, away from black in dark), as the themes' own tints do; a surface
-// too near white to carry the hue is as light as the hue allows. Neutral
-// takes the hue away. Translucent washes (hover, selection, the scrim) stay
-// as they are and take the tint from what's under them, but for a
-// selection the theme gives the tint a color of its own (Default's
-// highlighter, yellow on its own cream, is the tint's color on Cool, Sage,
-// Rose, and Lavender); text, status colors, and the palette's colors stay
-// as they are. Hue and chroma are
+// Background tints: the theme's opaque surfaces (the panes, sidebar, fields,
+// hunk headers, lines, cards, and controls' fills) in the tint's hue, each
+// at its own luminance, so text reads on them as it does on the theme's own.
+// A surface's chroma grows with its depth (away from white in light, away
+// from black in dark), as the theme's own does; a surface too near white to
+// carry the hue is as light as the hue allows. Neutral takes the hue away.
+// Translucent washes (hover, selection, the scrim) stay as they are and take
+// the tint from what's under them, but for a selection the theme gives the
+// tint a color of its own (the highlighter, yellow on the theme's own cream,
+// is the tint's color on Cool, Sage, Rose, and Lavender); text, status
+// colors, and the palette's colors stay as they are. Hue and chroma are
 // OKLCH's.
 
 import AppKit
@@ -59,7 +58,7 @@ nonisolated extension ThemeDefinition {
         definition.line2 = tinted(line2)
         definition.quiet = tinted(quiet)
         definition.soft = tinted(soft)
-        definition.quietControl = quietControl.map(tinted)
+        definition.quietControl = tinted(quietControl)
         definition.segmentSelection = tinted(segmentSelection)
         definition.backdrop = tinted(backdrop)
         definition.sidebarSelection = tinted(sidebarSelection)

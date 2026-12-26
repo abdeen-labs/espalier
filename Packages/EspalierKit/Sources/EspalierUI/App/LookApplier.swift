@@ -1,6 +1,6 @@
-// Settings ▸ Appearance's design theme, palette, and background tint,
-// applied to the app as the current look (`LookCenter`).
-// SwiftUI views that read a theme's color or font draw again by themselves;
+// Settings ▸ Appearance's palette and background tint, applied to the app as
+// the current look (`LookCenter`).
+// SwiftUI views that read one of the theme's colors draw again by themselves;
 // AppKit views and the controllers of AppKit tables are told
 // (`Look.didChange`), and every view of every window lays out and draws
 // again, crossfading into the new look over 0.15 s. Menus, popovers, and
@@ -15,7 +15,6 @@ extension Look {
     @MainActor
     init(preferences: Preferences) {
         self.init(
-            theme: preferences.designTheme,
             palette: preferences.designPalette,
             background: preferences.designBackground
         )
@@ -25,7 +24,6 @@ extension Look {
     /// model loads.
     static func stored(in store: PreferenceStore) -> Look {
         Look(
-            theme: Preferences.storedDesignTheme(in: store),
             palette: Preferences.storedDesignPalette(in: store),
             background: Preferences.storedDesignBackground(in: store)
         )
@@ -35,8 +33,8 @@ extension Look {
     static let didChange = Notification.Name("EspalierLookDidChange")
 }
 
-/// An AppKit view that keeps what the look decides (colors in layers,
-/// fonts in labels, heights) and redoes it when the look changes.
+/// An AppKit view that keeps what the look decides (colors in layers and
+/// labels) and redoes it when the look changes.
 @MainActor
 protocol LookChangeObserving: AnyObject {
     func lookDidChange()

@@ -76,7 +76,7 @@ struct ComponentCaptures {
                         .font(.system(size: 12, weight: .semibold))
                     Text("Push origin")
                     Text("↑1")
-                        .font(Typography.aheadCount)
+                        .font(Typography.count)
                 }
             } menu: {
                 MenuAction("Fetch origin") {}
@@ -251,7 +251,7 @@ struct ComponentCaptures {
             }
             .padding(.leading, 14)
             .padding(.trailing, 8)
-            .frame(height: Metrics.Floating.height)
+            .frame(height: 44)
             .floatingSurface()
             VStack(alignment: .leading, spacing: 4) {
                 Text("Show hourly forecast for the next 24 hours")

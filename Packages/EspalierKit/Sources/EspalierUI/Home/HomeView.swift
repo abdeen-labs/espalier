@@ -1,11 +1,10 @@
 // Home's look, value-driven (`HomeContent`): the heading with Fetch All and
-// Push All, Needs You's cards (or, where the theme draws plainly, its rows),
-// In Progress's rows, and Quiet with the quiet repositories' groups; or,
-// with status off, why Home can't say anything. It scrolls when it doesn't
-// fit, pinned against the overscroll bug. One card has the focus: its
-// button is the prominent one, Return takes it, and the arrow keys move the
-// focus. Counts roll, and cards and rows arrive and leave with the app's
-// motion; under Reduce Motion nothing animates.
+// Push All, Needs You's cards, In Progress's smaller ones, and Quiet with the
+// quiet repositories' groups; or, with status off, why Home can't say
+// anything. It scrolls when it doesn't fit, pinned against the overscroll
+// bug. One card has the focus: its button is the prominent one, Return takes
+// it, and the arrow keys move the focus. Counts roll, and cards arrive and
+// leave with the app's motion; under Reduce Motion nothing animates.
 
 import EspalierCore
 import GitKit
@@ -58,13 +57,12 @@ struct HomeView: View {
     }
 
     private var board: some View {
-        let style = HomeThemeStyle.current
-        return ScrollView(.vertical) {
+        ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
                 HomeHeading(content: content, actions: actions)
                 if !content.cards.isEmpty {
                     HomeSectionLabel("Needs You", count: content.cards.count)
-                    needsYou(style)
+                    needsYou
                         .padding(.bottom, Metrics.Home.sectionSpacing)
                         .transition(motion.animates ? .opacity : .identity)
                 }
@@ -132,28 +130,17 @@ struct HomeView: View {
         .fillingSpace()
     }
 
-    @ViewBuilder
-    private func needsYou(_ style: HomeThemeStyle) -> some View {
-        switch style.needsYou {
-        case .cards:
-            HomeCardGrid(spacing: Metrics.Home.cardSpacing) {
-                ForEach(content.cards) { card in
-                    HomeCardView(card: card, showsFocusRing: showsFocusRing, actions: actions)
-                        .transition(motion.animates ? .opacity.combined(with: .scale(scale: Metrics.Home.arrivalScale)) : .identity)
-                }
+    private var needsYou: some View {
+        HomeCardGrid(spacing: Metrics.Home.cardSpacing) {
+            ForEach(content.cards) { card in
+                HomeCardView(card: card, showsFocusRing: showsFocusRing, actions: actions)
+                    .transition(motion.animates ? .opacity.combined(with: .scale(scale: Metrics.Home.arrivalScale)) : .identity)
             }
-            .onGeometryChange(for: Int.self) { proxy in
-                HomeCardGrid.columns(forWidth: proxy.size.width, spacing: Metrics.Home.cardSpacing)
-            } action: { columns in
-                self.columns = columns
-            }
-        case .rows:
-            HomeHairlineList(content.cards) { card in
-                HomeCardRow(card: card, actions: actions)
-            }
-            .onAppear {
-                columns = 1
-            }
+        }
+        .onGeometryChange(for: Int.self) { proxy in
+            HomeCardGrid.columns(forWidth: proxy.size.width, spacing: Metrics.Home.cardSpacing)
+        } action: { columns in
+            self.columns = columns
         }
     }
 
@@ -169,7 +156,6 @@ struct HomeView: View {
         guard !content.cards.isEmpty else {
             return .ignored
         }
-        let columns = HomeThemeStyle.current.needsYou == .rows ? 1 : columns
         let move: HomeFocusMove
         switch key {
         case .leftArrow: move = .left
@@ -274,12 +260,11 @@ struct HomeHeading: View {
     @Environment(\.motion) private var motion
 
     var body: some View {
-        let style = HomeThemeStyle.current
         let summary = content.summary(numberFormat)
         HStack(alignment: .bottom, spacing: Metrics.insetMedium) {
             VStack(alignment: .leading, spacing: Metrics.Home.headingLineSpacing) {
                 Text(content.title(numberFormat))
-                    .font(Typography.display(size: style.titleSize, weight: style.titleWeight))
+                    .font(Typography.display(size: 26, weight: .heavy))
                     .foregroundStyle(.text)
                     .contentTransition(motion.animates ? .numericText() : .identity)
                     .motion(Motion.kindChange, value: content.cards.count)
@@ -390,7 +375,7 @@ struct HomeSectionLabel: View {
     }
 }
 
-/// A count, in a pill or as text as the theme draws counts.
+/// A count, in a pill.
 struct HomeCount: View {
     private let count: Int
     @Environment(\.numberFormat) private var numberFormat
@@ -401,19 +386,9 @@ struct HomeCount: View {
     }
 
     var body: some View {
-        let text = formatCount(count, numberFormat)
-        Group {
-            switch Theme.current.style.sidebar.counts {
-            case .pills:
-                CountPill(text)
-            case .text:
-                Text(verbatim: text)
-                    .font(Typography.count)
-                    .foregroundStyle(.text2)
-            }
-        }
-        .contentTransition(motion.animates ? .numericText() : .identity)
-        .motion(Motion.kindChange, value: count)
+        CountPill(formatCount(count, numberFormat))
+            .contentTransition(motion.animates ? .numericText() : .identity)
+            .motion(Motion.kindChange, value: count)
     }
 }
 
@@ -508,31 +483,6 @@ struct HomeColumns: Layout {
     }
 }
 
-/// Rows split by hairlines, in a theme that draws plainly.
-struct HomeHairlineList<Item: Identifiable, Row: View>: View {
-    private let items: [Item]
-    private let row: (Item) -> Row
-    @Environment(\.motion) private var motion
-
-    init(_ items: [Item], @ViewBuilder row: @escaping (Item) -> Row) {
-        self.items = items
-        self.row = row
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Hairline()
-            ForEach(items) { item in
-                VStack(spacing: 0) {
-                    row(item)
-                    Hairline()
-                }
-                .transition(motion.animates ? .opacity : .identity)
-            }
-        }
-    }
-}
-
 // MARK: - Status off
 
 /// Status is off, so Home can't know anything: what to turn on.
@@ -602,15 +552,9 @@ extension Metrics {
         /// A card's Dismiss button, and its symbol.
         public static let dismissSize: CGFloat = 20
         public static let dismissSymbolSize: CGFloat = 10
-        /// A row of In Progress.
-        public static let progressRowHeight: CGFloat = 40
         /// Inside a card of In Progress.
         public static let progressCardPadding = EdgeInsets(top: 13, leading: 16, bottom: 13, trailing: 16)
-        /// A row's sides.
-        public static let rowPadding: CGFloat = 12
-        /// How far a card or row starts from as it arrives.
+        /// How far a card starts from as it arrives.
         public static let arrivalScale: CGFloat = 0.97
-        /// A plain row's top and bottom, where the theme draws plainly.
-        public static let plainRowPadding: CGFloat = 10
     }
 }

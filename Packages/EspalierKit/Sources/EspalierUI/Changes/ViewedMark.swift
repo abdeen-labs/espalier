@@ -56,7 +56,7 @@ final class ViewedMarkButton: NSButton {
         }
         Motion.crossfade(layer, duration: Motion.leave)
         displayIfNeeded()
-        if newState == .on, !CheckboxDrawing.isFlat {
+        if newState == .on {
             pop()
         }
     }
@@ -96,11 +96,8 @@ final class ViewedMarkButton: NSButton {
 
 /// How the viewed mark draws.
 enum ViewedMarkDrawing {
-    /// The ring's width while not viewed: the key's rim, or the flat box's
-    /// border.
-    static var ringWidth: CGFloat {
-        CheckboxDrawing.isFlat ? 1 : 1.75
-    }
+    /// The ring's width while not viewed.
+    static let ringWidth: CGFloat = 1.75
 
     /// The viewed disc's color.
     static var color: NSColor {
@@ -116,7 +113,7 @@ enum ViewedMarkDrawing {
             circle.fill()
             NSColor.white.setStroke()
             let mark = NSBezierPath()
-            mark.lineWidth = CheckboxDrawing.markWidth
+            mark.lineWidth = Metrics.Checkbox.markWidth
             mark.lineCapStyle = .round
             mark.lineJoinStyle = .round
             for (index, point) in CheckboxDrawing.markPoints(.on).enumerated() {

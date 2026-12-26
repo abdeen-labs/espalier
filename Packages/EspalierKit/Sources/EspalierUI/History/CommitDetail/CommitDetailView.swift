@@ -61,28 +61,13 @@ private struct CommitDiff: View {
 
 extension View {
     /// The commit detail's header (a commit's, a range's, or the working
-    /// copy's) on its card, or plain over a hairline
-    /// (`HistoryThemeStyle.commitHeader`), inset from the pane's edges.
-    /// When `clipped`, what grows past its room is cut at the header's
-    /// edge.
-    @ViewBuilder
+    /// copy's) on its card, inset from the pane's edges. When `clipped`, what
+    /// grows past its room is cut at the header's edge.
     func commitDetailHeader(clipped: Bool = false) -> some View {
-        if Metrics.CommitDetail.isCard {
-            padding(Metrics.CommitDetail.cardPadding)
-                .clipped(clipped)
-                .cardSurface()
-                .padding(.horizontal, Metrics.CommitDetail.horizontalPadding)
-                .padding(.top, Metrics.CommitDetail.topPadding)
-                .padding(.bottom, Metrics.CommitDetail.bottomPadding)
-        } else {
-            VStack(spacing: 0) {
-                padding(.horizontal, Metrics.CommitDetail.horizontalPadding)
-                    .padding(.top, Metrics.CommitDetail.topPadding)
-                    .padding(.bottom, Metrics.CommitDetail.bottomPadding)
-                    .clipped(clipped)
-                Hairline()
-            }
-        }
+        padding(Metrics.CommitDetail.cardPadding)
+            .clipped(clipped)
+            .cardSurface()
+            .padding(Metrics.CommitDetail.cardMargin)
     }
 
     /// Clipped to its frame when `isClipped`.

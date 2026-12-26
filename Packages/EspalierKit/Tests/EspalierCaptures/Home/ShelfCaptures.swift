@@ -117,7 +117,7 @@ struct ShelfCaptures {
             CapsuleSearchField("Filter Changed Files", text: .constant(""), keyCap: "⌥⌘F")
                 .controlSize(.large)
                 .frame(width: Metrics.Toolbar.searchWidth)
-                .environment(\.searchFieldIsRaised, PaneCards.floats)
+                .environment(\.searchFieldIsRaised, true)
         }, named: "toolbar-home-button", area: area)
     }
 
@@ -127,7 +127,6 @@ struct ShelfCaptures {
             HomeLocationView()
         } trailing: {
             JumpFieldView(keyCap: "⌘K")
-                .environment(\.searchFieldIsRaised, PaneCards.floats)
         }, named: "toolbar-on-home", area: area)
     }
 
@@ -139,7 +138,7 @@ struct ShelfCaptures {
             CapsuleSearchField("Filter Changed Files", text: .constant(""), keyCap: "⌥⌘F")
                 .controlSize(.large)
                 .frame(width: Metrics.Toolbar.searchWidth)
-                .environment(\.searchFieldIsRaised, PaneCards.floats)
+                .environment(\.searchFieldIsRaised, true)
         }, named: "toolbar-home-off", area: area)
     }
 }

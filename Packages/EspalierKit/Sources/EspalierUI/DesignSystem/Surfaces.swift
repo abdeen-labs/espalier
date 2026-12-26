@@ -1,9 +1,8 @@
 // Espalier's flat surfaces and shadows. Surfaces are opaque; only things
 // that float (toasts, the operation capsule, popovers, sheets) cast a
-// shadow, and quiet capsule buttons a small one, as push buttons do. Cards
-// in a pane have the ring alone. Toasts and the operation capsule are
-// pillows, standing on a lip as buttons do. No glass or materials of
-// Espalier's own but a glass theme's window chrome (ChromeBackdrop.swift).
+// shadow. Cards in a pane and quiet capsule buttons have the ring alone.
+// Toasts and the operation capsule are pillows, standing on a lip as buttons
+// do. No glass or materials of Espalier's own.
 
 import AppKit
 import SwiftUI
@@ -12,9 +11,8 @@ import SwiftUI
 nonisolated public enum Elevation: Sendable, CaseIterable {
     /// Cards in a pane: the 1-point ring, no shadow.
     case card
-    /// Quiet capsule controls: the ring and a small shadow, as push
-    /// buttons have; the ring alone where the theme stands controls on a
-    /// lip, which raises them instead.
+    /// Quiet capsule controls: the ring, no shadow, as the lip they stand
+    /// on raises them.
     case quiet
     /// Things that float (toasts, the operation capsule): the ring and a
     /// soft, wide shadow.
@@ -43,10 +41,8 @@ nonisolated public enum Elevation: Sendable, CaseIterable {
     /// The shadow's color; nil for none.
     public var shadowColor: NSColor? {
         switch self {
-        case .card:
+        case .card, .quiet:
             nil
-        case .quiet:
-            Theme.current.controls.lip > 0 ? nil : .espalierDynamic(light: NSColor.black.withAlphaComponent(0.08), dark: NSColor.black.withAlphaComponent(0.4))
         case .floating:
             .espalierDynamic(light: NSColor.black.withAlphaComponent(0.12), dark: NSColor.black.withAlphaComponent(0.45))
         case .sheet:
@@ -57,8 +53,7 @@ nonisolated public enum Elevation: Sendable, CaseIterable {
     /// The shadow's blur (CSS's blur radius, so SwiftUI's radius is half).
     public func blur(dark: Bool) -> CGFloat {
         switch self {
-        case .card: 0
-        case .quiet: 3
+        case .card, .quiet: 0
         case .floating: dark ? 28 : 24
         case .sheet: 60
         }
@@ -67,8 +62,7 @@ nonisolated public enum Elevation: Sendable, CaseIterable {
     /// The shadow's offset downward.
     public func offset(dark: Bool) -> CGFloat {
         switch self {
-        case .card: 0
-        case .quiet: 1
+        case .card, .quiet: 0
         case .floating: dark ? 10 : 8
         case .sheet: 24
         }
@@ -129,11 +123,9 @@ extension View {
     }
 
     /// A quiet capsule control's surface (the location control, a
-    /// co-author token): the theme's quiet control fill, with the quiet
-    /// ring and small shadow where the theme raises quiet controls.
+    /// co-author token): the theme's quiet control fill, with the ring.
     public func quietControlSurface() -> some View {
-        let theme = Theme.current
-        return surface(Color(nsColor: theme.quietControl), elevation: theme.quietControlIsRaised ? .quiet : nil)
+        surface(Color(nsColor: Theme.current.quietControl), elevation: .quiet)
     }
 
     /// A card in a pane: the quiet fill with the ring and no shadow, radius
@@ -183,8 +175,7 @@ public struct Hairline: View {
 extension View {
     /// Floats the view on a chunky pillow: the cream capsule with the
     /// floating ring and shadow, standing on a lip a shade deeper than the
-    /// cream where the theme gives controls one. Toasts and the operation
-    /// capsule.
+    /// cream. Toasts and the operation capsule.
     public func pillowSurface(in shape: some InsettableShape = Capsule(style: .circular)) -> some View {
         modifier(PillowSurface(shape: shape))
     }
@@ -194,15 +185,12 @@ private struct PillowSurface<S: InsettableShape>: ViewModifier {
     let shape: S
 
     func body(content: Content) -> some View {
-        let depth = Theme.current.controls.lip
         content
             .surface(.quiet, elevation: .floating, in: shape)
             .background {
-                if depth > 0 {
-                    shape
-                        .fill(Color(nsColor: Palette.line2))
-                        .offset(y: depth)
-                }
+                shape
+                    .fill(Color(nsColor: Palette.line2))
+                    .offset(y: Metrics.ControlHeight.lip)
             }
     }
 }

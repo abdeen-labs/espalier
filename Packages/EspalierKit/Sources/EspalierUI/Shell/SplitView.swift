@@ -1,7 +1,6 @@
 // The detail area's inner split: an `NSSplitView` whose divider is saved per
 // kind of place, so the Changes column and the graph each keep their own
-// width. A place's split floats its panes as cards in the floating layout
-// (FloatingPanes.swift).
+// width. A place's split floats its panes as cards (FloatingPanes.swift).
 
 import AppKit
 import SwiftUI
@@ -17,7 +16,7 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
     private let autosaveName: String
     private let column: Metrics.ColumnWidth
     private let trailingMinimum: CGFloat
-    /// Whether it holds a place's panes (cards in the floating layout).
+    /// Whether it holds a place's panes (cards).
     private var holdsPanes = false
     private let leading: Leading
     private let trailing: Trailing
@@ -55,10 +54,9 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> NSSplitView {
-        let splitView = PaneSplitView()
+        let splitView = PaneSplitView(holdsPanes: holdsPanes)
         splitView.isVertical = true
         splitView.dividerStyle = .thin
-        splitView.holdsPanes = holdsPanes
         splitView.delegate = context.coordinator
 
         let leadingHost = NSHostingView(rootView: bridged(AnyView(leading), context.environment))
@@ -70,11 +68,10 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
         let width = column.ideal
         leadingHost.frame = CGRect(x: 0, y: 0, width: width, height: 400)
         trailingHost.frame = CGRect(x: width + 1, y: 0, width: trailingMinimum, height: 400)
-        let leadingPane = PaneCardView(content: leadingHost)
-        let trailingPane = PaneCardView(content: trailingHost)
+        let leadingPane = PaneCardView(content: leadingHost, isCard: holdsPanes)
+        let trailingPane = PaneCardView(content: trailingHost, isCard: holdsPanes)
         splitView.addArrangedSubview(leadingPane)
         splitView.addArrangedSubview(trailingPane)
-        splitView.updateLayout()
         context.coordinator.leadingHost = leadingHost
         context.coordinator.trailingHost = trailingHost
         context.coordinator.leadingPane = leadingPane
@@ -94,7 +91,6 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
     public func updateNSView(_ splitView: NSSplitView, context: Context) {
         context.coordinator.leadingHost?.rootView = bridged(AnyView(leading), context.environment)
         context.coordinator.trailingHost?.rootView = bridged(AnyView(trailing), context.environment)
-        (splitView as? PaneSplitView)?.updateLayout()
     }
 
     /// The pane's content with the window's environment, which doesn't
@@ -124,10 +120,9 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
         }
 
         /// The room the panes' cards keep inside their frames, on both
-        /// sides, while floating: added to the limits so a pane's content
-        /// is as wide as when flat.
+        /// sides: added to the limits, which are a pane's content's.
         private func cardRoom(_ splitView: NSSplitView) -> CGFloat {
-            (splitView as? PaneSplitView)?.floats == true ? 2 * PaneCards.inset : 0
+            (splitView as? PaneSplitView)?.holdsPanes == true ? 2 * PaneCards.inset : 0
         }
 
         public func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
@@ -151,10 +146,10 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
             false
         }
 
-        /// Floating, the whole gap between the cards drags the divider,
-        /// the room inside each card's frame too.
+        /// The whole gap between two cards drags the divider, the room
+        /// inside each card's frame too.
         public func splitView(_ splitView: NSSplitView, effectiveRect proposedEffectiveRect: NSRect, forDrawnRect drawnRect: NSRect, ofDividerAt dividerIndex: Int) -> NSRect {
-            guard (splitView as? PaneSplitView)?.floats == true else {
+            guard (splitView as? PaneSplitView)?.holdsPanes == true else {
                 return proposedEffectiveRect
             }
             return proposedEffectiveRect.insetBy(dx: -PaneCards.inset, dy: 0)
@@ -191,7 +186,7 @@ public struct SplitView<Leading: View, Trailing: View>: NSViewRepresentable {
 struct EnvironmentBridge: ViewModifier {
     let values: EnvironmentValues
     let windowContext: WindowContext?
-    /// Whether the pane is a card (in the floating layout), or in one.
+    /// Whether the pane is a card or in one.
     var isInPaneCard = false
 
     func body(content: Content) -> some View {

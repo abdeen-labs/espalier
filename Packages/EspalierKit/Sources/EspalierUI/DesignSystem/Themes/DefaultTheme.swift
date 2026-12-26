@@ -1,14 +1,14 @@
-// Default: playful and creamy. The panes are cream cards floating on an
-// oat backdrop (`PaneLayout.floatingCards`), warm espresso ink for text,
-// and a butter-yellow highlight, like a highlighter on paper, for every
-// selection (a highlighter in the background tint's own color on Cool,
-// Sage, Rose, and Lavender). The palette's accent is the one prominent action, focus,
-// links, checkboxes, and the current branch. Controls are soft, raised
-// pillows with bold titles; section labels are bold and as written; radii
-// are generous, file badges round, ref tags soft pills, and the graph is
-// drawn in thick strokes with round dots. In dark, the cream turns to
-// cocoa and the highlight to a warm honey glow. Status and branch colors
-// are an orchard's: leaf, tomato, honey, grape, plum, and teal.
+// The theme: playful and creamy. The panes are cream cards floating on an
+// oat backdrop, warm espresso ink for text, and a butter-yellow highlight,
+// like a highlighter on paper, for every selection (a highlighter in the
+// background tint's own color on Cool, Sage, Rose, and Lavender). The
+// palette's accent is the one prominent action, focus, links, checkboxes,
+// and the current branch. Controls are soft, raised pillows with bold
+// titles; section labels are bold and as written; radii are generous, file
+// badges round, ref tags soft pills, and the graph is drawn in thick strokes
+// with round dots. In dark, the cream turns to cocoa and the highlight to a
+// warm honey glow. Status and branch colors are an orchard's: leaf, tomato,
+// honey, grape, plum, and teal.
 
 import AppKit
 import EspalierCore
@@ -17,7 +17,6 @@ import SwiftUI
 nonisolated extension ThemeDefinition {
     static func `default`(_ palette: PaletteColors) -> ThemeDefinition {
         ThemeDefinition(
-            theme: .default,
             palette: palette.palette,
             background: ThemeColor.surface(0xFFFBF3, 0x2A231D),
             // The sidebar sits on the backdrop.
@@ -41,7 +40,7 @@ nonisolated extension ThemeDefinition {
             text2: ThemeColor.text2(0x7A6858, 0xBCAA97),
             text3: ThemeColor.text3(0xAA9784, 0x806F60, text2: (0x7A6858, 0xBCAA97)),
             accent: palette.accent,
-            linkBase: palette.ink,
+            link: palette.ink,
             accentFaintAlpha: (0.06, 0.10),
             accentMidAlpha: (0.18, 0.26),
             textSelectionAlpha: (0.18, 0.28),
@@ -80,25 +79,19 @@ nonisolated extension ThemeDefinition {
             sidebarSelection: DefaultColor.butter,
             sidebarSelectionText: ThemeColor.text(0x2B2119, 0xFFF2DA),
             sidebarSelectionIcon: palette.accent,
-            sidebarSelectionIsBold: true,
-            sectionLabel: SectionLabelStyle(isUppercase: false, size: 12, weight: .bold, tracking: 0),
-            radii: ThemeRadii(row: 12, card: 18, small: 6, tag: .infinity),
+            sectionLabel: SectionLabelStyle(size: 12, weight: .bold),
+            radii: ThemeRadii(row: 12, card: 18, small: 6),
             commitTitle: TitleStyle(size: 20, weight: .bold),
             buttonWeights: ButtonWeights(quiet: .semibold, prominent: .bold),
             graph: GraphStyle(lineWidth: 3, lanePitch: 17),
             refTag: RefTagStyle(alpha: (0.16, 0.24), textMix: (0.38, 0.20), ink: 0x2B2119),
-            avatarShape: .circle,
-            paneLayout: .floatingCards,
-            controls: ControlStyle(prominentShadow: nil, flatInCards: true, lip: 3),
-            scrollEdgeFade: 24,
             // Allo, at its roundest, and Maple Mono.
-            fonts: ThemeFonts(text: .allo, code: .mapleMono),
-            style: .default
+            fonts: ThemeFonts(text: .allo, code: .mapleMono)
         )
     }
 }
 
-/// Default's status, branch, and code colors, light and dark.
+/// The status, branch, and code colors, light and dark.
 nonisolated private enum DefaultColor {
     static let leaf = ThemeColor.fixed(0x2F8A4C, 0x7FD49A)
     static let tomato = ThemeColor.fixed(0xD8432F, 0xFF8B78)

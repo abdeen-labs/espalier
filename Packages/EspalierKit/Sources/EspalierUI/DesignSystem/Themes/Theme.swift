@@ -1,27 +1,25 @@
-// A design theme's tokens in a palette and a background tint: every color,
-// shape, and mark Espalier draws with that differs between looks.
-// `Palette`, `DiffColors`, `TrackPalette`, `Typography`, and `Metrics` read
-// the current theme (`Theme.current`), so views never pick a theme
-// themselves. Each theme is defined in its own file (DefaultTheme.swift,
-// FrostTheme.swift) as a `ThemeDefinition` made from a palette's colors
-// (Palettes.swift), which a background tint re-hues (BackgroundTints.swift);
-// the colors and marks derived from it (status colors, diff tints, branch
-// colors) are worked out once per theme, palette, and tint. A theme's trunk
-// and renamed colors give way to others where the palette's accent is near
-// their hue, and the branch tones near the accent are left out, so the
-// current branch, the default branch, and file statuses stay apart in every
-// palette. Hues are OKLCH's, which puts colors that look alike near each
-// other.
+// Espalier's design tokens in a palette and a background tint: every color,
+// shape, and mark it draws with that differs between looks, and the type
+// and measures that go with them. `Palette`, `DiffColors`, `TrackPalette`,
+// `Typography`, and `Metrics` read the current theme (`Theme.current`), so
+// views never pick one themselves. The theme is defined in DefaultTheme.swift
+// as a `ThemeDefinition` made from a palette's colors (Palettes.swift), which
+// a background tint re-hues (BackgroundTints.swift); the colors and marks
+// derived from it (status colors, diff tints, branch colors) are worked out
+// once per palette and tint. The trunk and renamed colors give way to others
+// where the palette's accent is near their hue, and the branch tones near the
+// accent are left out, so the current branch, the default branch, and file
+// statuses stay apart in every palette. Hues are OKLCH's, which puts colors
+// that look alike near each other.
 
 import AppKit
 import EspalierCore
 import Synchronization
 import SwiftUI
 
-/// Every token of one design theme in a palette and a background tint.
+/// Every design token in a palette and a background tint.
 nonisolated public final class Theme: Sendable {
-    /// The theme, palette, and background tint it's made of.
-    public let theme: DesignTheme
+    /// The palette and background tint it's made of.
     public let palette: DesignPalette
     public let tint: BackgroundTint
 
@@ -45,35 +43,16 @@ nonisolated public final class Theme: Sendable {
     public let quiet: NSColor
     /// Secondary buttons (Cancel in sheets, Undo).
     public let soft: NSColor
-    /// Quiet capsule controls (quiet buttons, the location control,
-    /// co-author tokens): their fill, and whether they stand off what's
-    /// behind them with the quiet ring and small shadow, as push buttons
-    /// do, or lie flat.
+    /// Quiet capsule controls' fill (quiet buttons, the location control,
+    /// co-author tokens).
     public let quietControl: NSColor
-    public let quietControlIsRaised: Bool
     /// The segmented control's selected segment: this fill, raised by
     /// `raisedShadow` and `raisedRing`.
     public let segmentSelection: NSColor
     /// The dim over a window behind a sheet or an alert.
     public let scrim: NSColor
-    /// What the panes float on in the floating cards layout, and
-    /// what the card is inset in in the inset card layout.
+    /// What the panes float on.
     public let backdrop: NSColor
-    /// The backdrop as glass, in the main window's inset card layout: the
-    /// backdrop color over a blur of what's behind the window; nil is the
-    /// backdrop color, opaque.
-    public let backdropGlass: GlassStyle?
-    /// Whether the content's card is glass too: the inset card on the
-    /// backdrop's glass, its fill `cardFill` over the glass and
-    /// its panes clear, so the glass shows through the whole window.
-    public let cardIsGlass: Bool
-    /// What the panes in the main window's content fill with: clear where
-    /// the card is glass, so the card's fill shows; else `background`.
-    public let pane: NSColor
-    /// The inset card's fill, and a card's on a pane (the commit
-    /// message's): where the card is glass, `background` at 40% over what's
-    /// behind it; else `background`.
-    public let cardFill: NSColor
     /// A raised card's soft shadow and ring: a selected segment on its
     /// track, the floating panes.
     public let raisedShadow: NSColor
@@ -112,7 +91,7 @@ nonisolated public final class Theme: Sendable {
 
     // MARK: Link and status
 
-    /// Links: the theme's link color, else the accent.
+    /// Links.
     public let link: NSColor
     /// Additions and new files.
     public let add: NSColor
@@ -152,18 +131,13 @@ nonisolated public final class Theme: Sendable {
 
     // MARK: Selection
 
-    /// The sidebar's selected item: its fill, its title's color (nil keeps
-    /// the text color), and its symbol's.
+    /// The sidebar's selected item: its fill, its title's color, and its
+    /// symbol's.
     public let sidebarSelection: NSColor
-    public let sidebarSelectionText: NSColor?
+    public let sidebarSelectionText: NSColor
     public let sidebarSelectionIcon: NSColor
     /// A selected row in History's and the file lists.
     public let listSelection: NSColor
-    /// Whether the sidebar's selected item's title is bold (else medium).
-    public let sidebarSelectionIsBold: Bool
-    /// Whether the sidebar's selected item's counts take its title's
-    /// color, `sidebarSelectionText`.
-    public let sidebarSelectionTintsCounts: Bool
 
     // MARK: Type and shape
 
@@ -178,21 +152,10 @@ nonisolated public final class Theme: Sendable {
 
     public let graph: GraphStyle
     public let refTag: RefTagStyle
-    public let avatarShape: AvatarShape
-    /// How the panes sit in the window.
-    public let paneLayout: PaneLayout
-    /// Capsule controls' surfaces.
-    public let controls: ControlStyle
-    /// How far a scrolling list's content fades out at an edge with more
-    /// beyond it (`ScrollEdgeFade`), in points; 0 for no fade.
-    public let scrollEdgeFade: CGFloat
     /// The text face and the code face (`Typography`).
     let fonts: ThemeFonts
-    /// What each area of the app draws its own way in this theme.
-    public let style: ThemeStyle
 
     init(_ definition: ThemeDefinition) {
-        theme = definition.theme
         palette = definition.palette
         tint = definition.tint
         background = definition.background
@@ -204,12 +167,10 @@ nonisolated public final class Theme: Sendable {
         line2 = definition.line2
         quiet = definition.quiet
         soft = definition.soft
-        quietControl = definition.quietControl ?? definition.quiet
-        quietControlIsRaised = definition.quietControlIsRaised
+        quietControl = definition.quietControl
         segmentSelection = definition.segmentSelection
         scrim = definition.scrim
         backdrop = definition.backdrop
-        backdropGlass = definition.backdropGlass
         raisedShadow = definition.raisedShadow
         raisedRing = definition.raisedRing
         text = definition.text
@@ -225,7 +186,7 @@ nonisolated public final class Theme: Sendable {
                 return resolved.withAlphaComponent(variant.isHighContrast ? min(value * 1.6, 1) : value)
             }
         }
-        accentSoft = definition.selection ?? accentAlpha(definition.accentSoftAlpha)
+        accentSoft = definition.selection
         accentFaint = accentAlpha(definition.accentFaintAlpha)
         accentMid = accentAlpha(definition.accentMidAlpha)
         textSelection = accentAlpha(definition.textSelectionAlpha)
@@ -249,16 +210,10 @@ nonisolated public final class Theme: Sendable {
         case let .color(color):
             color
         }
-        let cardIsGlass = definition.paneLayout == .insetCard && definition.backdropGlass != nil
-        self.cardIsGlass = cardIsGlass
-        pane = cardIsGlass ? .clear : background
-        cardFill = cardIsGlass ? NSColor.espalierDynamic { variant in
-            background.resolved(in: variant).withAlphaComponent(Theme.glassCardOpacity)
-        } : background
-        link = definition.linkBase ?? accent
+        link = definition.link
 
         let delete = definition.delete
-        let renamed = Theme.apart(from: accent, [definition.renamed, definition.renamedNearAccent].compactMap { $0 }, clearance: Theme.nearAccentHue)
+        let renamed = Theme.apart(from: accent, [definition.renamed, definition.renamedNearAccent], clearance: Theme.nearAccentHue)
         add = definition.add
         self.delete = delete
         modified = definition.modified
@@ -294,10 +249,8 @@ nonisolated public final class Theme: Sendable {
 
         sidebarSelection = definition.sidebarSelection
         sidebarSelectionText = definition.sidebarSelectionText
-        sidebarSelectionIcon = definition.sidebarSelectionIcon ?? accent
+        sidebarSelectionIcon = definition.sidebarSelectionIcon
         listSelection = accentSoft
-        sidebarSelectionIsBold = definition.sidebarSelectionIsBold
-        sidebarSelectionTintsCounts = definition.sidebarSelectionTintsCounts
 
         sectionLabel = definition.sectionLabel
         radii = definition.radii
@@ -305,15 +258,10 @@ nonisolated public final class Theme: Sendable {
         buttonWeights = definition.buttonWeights
         graph = definition.graph
         refTag = definition.refTag
-        avatarShape = definition.avatarShape
-        paneLayout = definition.paneLayout
-        controls = definition.controls
-        scrollEdgeFade = definition.scrollEdgeFade
         fonts = definition.fonts
-        style = definition.style
     }
 
-    /// A tone's color as lines, dots, and tags draw it in this theme.
+    /// A tone's color as lines, dots, and tags draw it.
     func color(of tone: TrackPalette.Tone) -> NSColor {
         toneColors[tone]
     }
@@ -381,12 +329,9 @@ nonisolated public final class Theme: Sendable {
     static let trunkClearance = 50.0
 
     /// Below this contrast on the accent, white marks give way to the
-    /// background (`onAccent`, in a theme that sets none): only a
-    /// near-white accent, none of the Mac's.
+    /// background (`onAccent`): only a near-white accent, none of the
+    /// Mac's.
     static let onAccentWhiteMinimum = 1.3
-
-    /// The background's opacity in a glass card's fill (`cardFill`).
-    static let glassCardOpacity: CGFloat = 0.4
 }
 
 // MARK: - The current theme
@@ -395,16 +340,16 @@ nonisolated extension Theme {
     /// The theme the current look draws in.
     public static var current: Theme {
         let look = Look.current
-        return named(look.theme, palette: look.palette, background: look.background)
+        return named(palette: look.palette, background: look.background)
     }
 
-    /// `theme` in `palette`, its backgrounds in `background`, made once.
-    public static func named(_ theme: DesignTheme, palette: DesignPalette = .blueberry, background: BackgroundTint = .own) -> Theme {
-        let key = ThemeKey(theme: theme, palette: palette, background: background)
+    /// The theme in `palette`, its backgrounds in `background`, made once.
+    public static func named(palette: DesignPalette = .blueberry, background: BackgroundTint = .own) -> Theme {
+        let key = ThemeKey(palette: palette, background: background)
         if let made = ThemeCache.themes.withLock({ $0[key] }) {
             return made
         }
-        let made = Theme(definition(theme, palette: .named(palette)).tinted(background))
+        let made = Theme(ThemeDefinition.default(.named(palette)).tinted(background))
         return ThemeCache.themes.withLock { themes in
             if let existing = themes[key] {
                 return existing
@@ -413,17 +358,9 @@ nonisolated extension Theme {
             return made
         }
     }
-
-    private static func definition(_ theme: DesignTheme, palette: PaletteColors) -> ThemeDefinition {
-        switch theme {
-        case .default: .default(palette)
-        case .frost: .frost(palette)
-        }
-    }
 }
 
 nonisolated private struct ThemeKey: Hashable, Sendable {
-    let theme: DesignTheme
     let palette: DesignPalette
     let background: BackgroundTint
 }
@@ -434,33 +371,11 @@ nonisolated private enum ThemeCache {
 
 // MARK: - Token types
 
-/// How the panes sit in the window.
-nonisolated public enum PaneLayout: Sendable, Equatable {
-    /// Cards floating on the backdrop (Default).
-    case floatingCards
-    /// One card inset in the backdrop, the panes in it edge to edge and
-    /// divided by hairlines (Frost).
-    case insetCard
-}
-
-/// Glass: a color over a blur of what's behind the window, and a wash over
-/// the color.
-nonisolated public struct GlassStyle: Sendable, Equatable {
-    /// The color's opacity over the blur.
-    public var opacity: CGFloat
-    /// A translucent wash over the color; nil for none.
-    public var wash: NSColor? = nil
-}
-
 /// Section labels' look.
 nonisolated public struct SectionLabelStyle: Sendable, Equatable {
-    /// Uppercase ("BRANCHES") or as written ("Branches").
-    public var isUppercase: Bool
     /// The size at the default text size, and the weight.
     public var size: CGFloat
     public var weight: Font.Weight
-    /// Letter spacing, in ems.
-    public var tracking: CGFloat
 }
 
 /// Corner radii.
@@ -471,8 +386,6 @@ nonisolated public struct ThemeRadii: Sendable, Equatable {
     public var card: CGFloat
     /// Checkboxes and key caps.
     public var small: CGFloat
-    /// Ref tags: at most half their height, so `.infinity` is a pill.
-    public var tag: CGFloat
 }
 
 /// A title's size at the default text size, and its weight.
@@ -498,30 +411,6 @@ nonisolated public struct RefTagStyle: Sendable {
     public var ink: UInt32
 }
 
-/// The avatar's shape.
-nonisolated public enum AvatarShape: Sendable, Equatable {
-    case circle
-    case roundedSquare
-}
-
-/// Capsule controls' surfaces.
-nonisolated public struct ControlStyle: Sendable, Equatable {
-    /// The shadow under a prominent capsule; nil for none.
-    public var prominentShadow: NSColor?
-    /// Whether a quiet capsule in a floating card is drawn flat on the
-    /// `field` fill, with no ring or shadow: the raised capsules
-    /// are the ones on the backdrop.
-    public var flatInCards: Bool
-    /// How far a capsule button stands on its lip, a deeper shade of its
-    /// fill below it, in points: pressing the button sinks it onto the lip.
-    /// 0 for none.
-    public var lip: CGFloat = 0
-
-    /// No prominent shadow, no lip, and quiet capsules the same in a card
-    /// as out of one.
-    public static let standard = ControlStyle(prominentShadow: nil, flatInCards: false)
-}
-
 /// Capsule buttons' title weights.
 nonisolated public struct ButtonWeights: Sendable, Equatable {
     /// Quiet and secondary buttons'.
@@ -538,7 +427,7 @@ nonisolated struct BranchTones: Sendable {
     var tones: [TrackPalette.Tone]
 }
 
-/// A theme's shade of each tone.
+/// The theme's shade of each tone.
 nonisolated struct ToneColors: Sendable {
     var pink: NSColor
     var violet: NSColor
@@ -559,9 +448,8 @@ nonisolated struct ToneColors: Sendable {
     }
 }
 
-/// What a theme file defines from a palette; `Theme` derives the rest.
+/// What the theme's file defines from a palette; `Theme` derives the rest.
 nonisolated struct ThemeDefinition: Sendable {
-    var theme: DesignTheme
     var palette: DesignPalette
     /// Set by `tinted(_:)`.
     var tint: BackgroundTint = .own
@@ -575,13 +463,10 @@ nonisolated struct ThemeDefinition: Sendable {
     var line2: NSColor
     var quiet: NSColor
     var soft: NSColor
-    /// Nil is `quiet`.
-    var quietControl: NSColor?
-    var quietControlIsRaised = true
+    var quietControl: NSColor
     var segmentSelection: NSColor
     var scrim: NSColor
     var backdrop: NSColor
-    var backdropGlass: GlassStyle?
     var raisedShadow: NSColor
     var raisedRing: NSColor
 
@@ -590,18 +475,15 @@ nonisolated struct ThemeDefinition: Sendable {
     var text3: NSColor
 
     var accent: NSColor
-    /// What links deepen from; nil is the accent.
-    var linkBase: NSColor?
-    var accentSoftAlpha: (light: CGFloat, dark: CGFloat) = (0.09, 0.14)
-    var accentFaintAlpha: (light: CGFloat, dark: CGFloat) = (0.06, 0.10)
-    var accentMidAlpha: (light: CGFloat, dark: CGFloat) = (0.16, 0.24)
-    var textSelectionAlpha: (light: CGFloat, dark: CGFloat) = (0.16, 0.24)
-    /// Selected rows and chips, and a menu's highlighted row; nil is the
-    /// accent at `accentSoftAlpha`.
-    var selection: NSColor?
+    var link: NSColor
+    var accentFaintAlpha: (light: CGFloat, dark: CGFloat)
+    var accentMidAlpha: (light: CGFloat, dark: CGFloat)
+    var textSelectionAlpha: (light: CGFloat, dark: CGFloat)
+    /// Selected rows and chips, and a menu's highlighted row.
+    var selection: NSColor
     /// The selection on a background tint, where the theme's own doesn't
     /// suit it: every selection, the sidebar's too (`tinted(_:)`).
-    var selectionByTint: [BackgroundTint: NSColor] = [:]
+    var selectionByTint: [BackgroundTint: NSColor]
     var prominent: NSColor
     /// Nil is white.
     var prominentText: NSColor?
@@ -614,12 +496,12 @@ nonisolated struct ThemeDefinition: Sendable {
     /// Renamed files; `renamedNearAccent` in its place for an accent near
     /// its hue (`Theme.apart(from:_:clearance:)`).
     var renamed: NSColor
-    var renamedNearAccent: NSColor?
+    var renamedNearAccent: NSColor
     /// A conflict's sides in the diff: ours and theirs.
     var conflictOurs: NSColor
     var conflictTheirs: NSColor
     /// What the diff's added and deleted lines' tints are multiplied by.
-    var diffLineStrength: (light: CGFloat, dark: CGFloat) = (1, 1)
+    var diffLineStrength: (light: CGFloat, dark: CGFloat)
     /// Syntax tokens' colors; a style missing here is the text color.
     var syntaxColors: [TokenStyle: NSColor]
 
@@ -630,11 +512,8 @@ nonisolated struct ThemeDefinition: Sendable {
     var toneColors: ToneColors
 
     var sidebarSelection: NSColor
-    var sidebarSelectionText: NSColor?
-    /// Nil is the accent.
-    var sidebarSelectionIcon: NSColor?
-    var sidebarSelectionIsBold = false
-    var sidebarSelectionTintsCounts = false
+    var sidebarSelectionText: NSColor
+    var sidebarSelectionIcon: NSColor
 
     var sectionLabel: SectionLabelStyle
     var radii: ThemeRadii
@@ -642,15 +521,10 @@ nonisolated struct ThemeDefinition: Sendable {
     var buttonWeights: ButtonWeights
     var graph: GraphStyle
     var refTag: RefTagStyle
-    var avatarShape: AvatarShape = .circle
-    var paneLayout: PaneLayout
-    var controls: ControlStyle = .standard
-    var scrollEdgeFade: CGFloat = 0
     var fonts: ThemeFonts
-    var style: ThemeStyle
 }
 
-/// A theme's colors from its light and dark values, with Increase Contrast
+/// The theme's colors from their light and dark values, with Increase Contrast
 /// derived from them: lines and secondary text stronger, washes 1.6 times
 /// as opaque.
 nonisolated enum ThemeColor {

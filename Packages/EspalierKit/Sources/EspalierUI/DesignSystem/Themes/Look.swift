@@ -1,9 +1,8 @@
-// The look Espalier draws in: the design theme (which sets the fonts), the
-// palette, and the background tint, each picked in Settings ▸ Appearance
-// apart from the others (and from the appearance, System, Light, or
-// Dark). One look is current for the process (`LookCenter`); reading it
-// in a SwiftUI body makes the view draw again when it changes, and
-// `LookApplier` tells the AppKit views.
+// The look Espalier draws in: the palette and the background tint, each
+// picked in Settings ▸ Appearance apart from the other (and from the
+// appearance, System, Light, or Dark). One look is current for the process
+// (`LookCenter`); reading it in a SwiftUI body makes the view draw again
+// when it changes, and `LookApplier` tells the AppKit views.
 // A task can draw in a look of its own (`Look.with(_:operation:)`) without
 // touching the process's.
 
@@ -12,20 +11,18 @@ import Foundation
 import Observation
 import Synchronization
 
-/// The design theme, the palette, and the background tint.
+/// The palette and the background tint.
 nonisolated public struct Look: Sendable, Hashable {
-    public var theme: DesignTheme
     public var palette: DesignPalette
-    /// The tint of the theme's backgrounds.
+    /// The tint of the backgrounds.
     public var background: BackgroundTint
 
-    public init(theme: DesignTheme = .default, palette: DesignPalette = .blueberry, background: BackgroundTint = .own) {
-        self.theme = theme
+    public init(palette: DesignPalette = .blueberry, background: BackgroundTint = .own) {
         self.palette = palette
         self.background = background
     }
 
-    /// Default in Blueberry, its own backgrounds: the look a new install
+    /// Blueberry on the theme's own backgrounds: the look a new install
     /// opens in.
     public static let `default` = Look()
 
@@ -46,7 +43,7 @@ nonisolated public struct Look: Sendable, Hashable {
 }
 
 /// The process's current look. Reads are tracked by Observation, so a
-/// SwiftUI view that reads a theme's color or font draws again when the
+/// SwiftUI view that reads one of the theme's colors draws again when the
 /// look changes; they're safe from any thread (colors resolve while
 /// drawing).
 nonisolated public final class LookCenter: Observable, Sendable {

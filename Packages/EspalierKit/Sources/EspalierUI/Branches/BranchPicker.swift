@@ -539,7 +539,7 @@ struct BranchPickerList: View {
             onActivate?(branch)
         } label: {
             row(branch, in: group)
-                .frame(minHeight: Metrics.Pickers.rowMinHeight)
+                .frame(minHeight: Metrics.Pickers.rowHeight)
                 .selectableRow(isSelected: isHighlighted)
         }
         .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
@@ -660,9 +660,9 @@ private struct EmbeddedListChrome: ViewModifier {
 }
 
 /// A branch in the picker: its dot in the glyph column, under its group's
-/// mark, its name (the current one marked as the sidebar's row marks it,
-/// `BranchName`), how the current branch
-/// compares with it (Compare's list), and the date of its last commit; its
+/// mark, its name (the current one in a pill, as in the sidebar's row,
+/// `BranchName`), how the current branch compares with it (Compare's list),
+/// and the date of its last commit; its
 /// tooltip is its name, and says when it's the default branch, as the
 /// sidebar's row does.
 struct BranchPickerRow: View {
@@ -678,14 +678,12 @@ struct BranchPickerRow: View {
     var body: some View {
         let color = dotColor ?? TrackPalette.color(forBranch: branch.name, isCurrent: isCurrent, isDefault: false)
         HStack(spacing: Metrics.insetSmall) {
-            BranchDot(color, isCurrent: isCurrent)
+            CandyDot(color, isHere: isCurrent)
                 .frame(width: Metrics.Sidebar.glyphSize)
-            BranchName(branch.name, color: color, isCurrent: isCurrent) { isCurrent in
-                isCurrent ? Typography.row.weight(.semibold) : Typography.row
-            }
-            .foregroundStyle(.text)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityName)
+            BranchName(branch.name, color: color, isCurrent: isCurrent, font: Typography.row)
+                .foregroundStyle(.text)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(accessibilityName)
             Spacer(minLength: Metrics.insetSmall)
             if let counts, let text = counts.text(numberFormat) {
                 Text(text)
@@ -817,13 +815,5 @@ struct ComparedBranchPickerRow: View {
             }
             loaded = (key, value)
         }
-    }
-}
-
-extension Metrics.Pickers {
-    /// A popover row's least height: roomy (`rowHeight`) where the sidebar's
-    /// rows are (`SidebarThemeStyle.density`), else the row's own.
-    static var rowMinHeight: CGFloat {
-        Theme.current.style.sidebar.density == .roomy ? rowHeight : 0
     }
 }

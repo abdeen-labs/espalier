@@ -24,12 +24,12 @@ public enum Metrics {
     /// Corner radii, four of them, the theme's but for sheets'; controls
     /// are capsules.
     public enum Radius {
-        /// Checkboxes and key caps (Default's 6).
+        /// Checkboxes and key caps (6).
         public static var small: CGFloat { Theme.current.radii.small }
         /// Every list row: sidebar items, file rows, picker rows, and
-        /// History's simple rows (Default's 12).
+        /// History's simple rows (12).
         public static var row: CGFloat { Theme.current.radii.row }
-        /// Cards, banners, action lists, and lists in sheets (Default's 18).
+        /// Cards, banners, action lists, and lists in sheets (18).
         public static var card: CGFloat { Theme.current.radii.card }
         /// Sheets and popovers.
         public static let sheet: CGFloat = 22
@@ -43,6 +43,9 @@ public enum Metrics {
         public static let regular: CGFloat = 28
         public static let toolbar: CGFloat = 32
         public static let large: CGFloat = 34
+        /// How far a capsule button stands on its lip, a deeper shade of its
+        /// fill below it: pressing the button sinks it onto the lip.
+        public static let lip: CGFloat = 3
 
         /// The height for a control size.
         public static func height(for size: ControlSize) -> CGFloat {
@@ -118,8 +121,6 @@ public enum Metrics {
         public static let rowInset: CGFloat = 10
         /// Space inside a row before its symbol.
         public static let rowPadding: CGFloat = 8
-        /// The branch dot's diameter.
-        public static let dotSize: CGFloat = 8
         /// A repository or worktree row's glyph column, and a section
         /// header button's side.
         public static let glyphSize: CGFloat = 18
@@ -176,7 +177,7 @@ public enum Metrics {
 
     /// The history graph.
     public enum Graph {
-        /// Lane pitch P: the theme's (Default's 17).
+        /// Lane pitch P: the theme's (17).
         public static var lanePitch: CGFloat { Theme.current.graph.lanePitch }
         /// The pitch past `maxUncompressedLanes` lanes.
         public static let compressedLanePitch: CGFloat = 9
@@ -192,7 +193,7 @@ public enum Metrics {
         /// node stays clear of the lines beside it.
         public static let compressedNodeScale: CGFloat = 0.65
         /// Lines have round caps and joins, the trunk's and the branches'
-        /// alike, in the theme's width (Default's 3).
+        /// alike, in the theme's width (3).
         public static var trackStroke: CGFloat { Theme.current.graph.lineWidth }
         /// Added to every stroke under Increase Contrast.
         public static let increaseContrastStroke: CGFloat = 0.5
@@ -271,18 +272,21 @@ public enum Metrics {
     public enum FileList {
         /// The row height: `ceil(lineHeight(.body) × 2.125)`, 34 at the
         /// default text size, from SF Pro's line height at the theme's sans's
-        /// body size; × 1.875, 30, where the theme's file rows are compact.
+        /// body size.
         public static var rowHeight: CGFloat {
-            let lines = Theme.current.style.changes.fileRows == .compact ? 1.875 : 2.125
-            return ceil(AppKitTypography.bodyLayoutLineHeight * lines)
+            ceil(AppKitTypography.bodyLayoutLineHeight * 2.125)
         }
     }
 
     /// The header row atop a column (Changes, the stash, History) and atop
-    /// the diff: one height, so their hairlines line up. The theme sets it.
+    /// the diff: one height, so they line up.
     public enum PaneHeader {
-        public static var height: CGFloat { Theme.current.style.paneHeaderHeight }
+        public static let height: CGFloat = 46
     }
+
+    /// How far a scrolling list's content fades out at an edge with more
+    /// beyond it (`ScrollEdgeFade`).
+    public nonisolated static let scrollEdgeFade: CGFloat = 24
 
     /// The Changes column's composer: the commit message card and the
     /// commit button under it.
@@ -292,8 +296,6 @@ public enum Metrics {
         /// Space inside the card around the summary, the description, and
         /// the co-authors.
         public static let cardPadding: CGFloat = 11
-        /// Space above the summary, inside the card's top edge.
-        public static let summaryTopPadding: CGFloat = 9
         /// The card's footer row: the AI button, co-authors, and the
         /// options, then the author's avatar.
         public static let footerHeight: CGFloat = 34
@@ -322,15 +324,9 @@ public enum Metrics {
 
     /// The capsule and toasts floating over the detail area.
     public enum Floating {
-        /// A toast's and the capsule's height on one line.
-        public static let height: CGFloat = 44
         public static let bottomInset: CGFloat = 24
         public static let spacing: CGFloat = 8
         public static let maximumWidth: CGFloat = 560
-        /// A toast's symbol, square.
-        public static let symbolSize: CGFloat = 20
-        /// A toast's round close button.
-        public static let closeSize: CGFloat = 22
     }
 
     /// Sheets.

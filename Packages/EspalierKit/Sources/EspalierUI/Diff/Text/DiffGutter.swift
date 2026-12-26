@@ -73,14 +73,9 @@ enum DiffTableMetrics {
     static let textInset: CGFloat = 4
     /// Space after the text.
     static let trailingInset: CGFloat = 8
-    /// A hovered expansion button's wash: inset from the button's cell, and
-    /// its corners.
-    static let expansionHoverInset: CGFloat = 2
-    static let expansionHoverRadius: CGFloat = 5
-    /// An expansion button's pillow, where the theme draws them: inset this
-    /// far from the sides of the button's cell (and `expansionHoverInset`
-    /// from its top and bottom).
-    static let expansionPillowInset: CGFloat = 3
+    /// An expansion button's pillow: inset this far from the sides, and the
+    /// top and bottom, of the button's cell.
+    static let expansionPillowInset = CGSize(width: 3, height: 2)
     /// The fewest columns a wrapped line gets.
     static let minimumColumns = 8
     /// The point size of gutter symbols, relative to the code font.

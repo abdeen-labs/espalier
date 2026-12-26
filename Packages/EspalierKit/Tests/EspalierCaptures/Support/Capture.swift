@@ -4,11 +4,10 @@
 // (scripts/capture.sh sets it), and writes
 // `<folder>/<look>/<Area>/<name>-<light|dark>.png`.
 //
-// ESPALIER_CAPTURE_LOOK=<theme>[-<color>][-<background>], as the settings
-// store them ("default-slate", "frost", "frost-lagoon-warm"), draws every
-// capture in that look instead of the default one; without a color, a
-// theme is in the palette made for it (Frost in Iris). A capture made in a
-// look of its own (`look:`) keeps it, and its name says which.
+// ESPALIER_CAPTURE_LOOK=default[-<palette>][-<background>], as the settings
+// store them ("default-slate", "default-plum-warm"), draws every capture in
+// that look instead of the default one. A capture made in a look of its own
+// (`look:`) keeps it, and its name says which.
 //
 // SwiftUI views go into an `NSHostingView` in an offscreen key window with
 // an explicit appearance; AppKit views go straight into the same kind of
@@ -199,7 +198,7 @@ enum Capture {
             .appending(path: area, directoryHint: .isDirectory)
         let fileName = "\(name)-\(appearance.rawValue).png"
         do {
-            guard let png = onCard(image, appearance: appearance).representation(using: .png, properties: [:]) else {
+            guard let png = image.representation(using: .png, properties: [:]) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -207,33 +206,6 @@ enum Capture {
         } catch {
             Issue.record("Couldn't write \(area)/\(fileName): \(error)", sourceLocation: sourceLocation)
         }
-    }
-}
-
-extension Capture {
-    /// `image` over what a glass card has under it (Frost's): the card's
-    /// fill on the backdrop, as under Reduce Transparency, since an
-    /// offscreen window can't blur. So a list that leaves its background to
-    /// the card isn't drawn on nothing, and the gap the graph erases around
-    /// a node shows the card. Where the card isn't glass, `image` as it is.
-    fileprivate static func onCard(_ image: NSBitmapImageRep, appearance: CaptureAppearance) -> NSBitmapImageRep {
-        let theme = Theme.current
-        guard theme.cardIsGlass else {
-            return image
-        }
-        let bounds = CGRect(origin: .zero, size: image.size)
-        let result = bitmap(image.size)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: result)
-        appearance.appearance.performAsCurrentDrawingAppearance {
-            theme.backdrop.setFill()
-            bounds.fill()
-            theme.cardFill.setFill()
-            bounds.fill(using: .sourceOver)
-        }
-        image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        NSGraphicsContext.restoreGraphicsState()
-        return result
     }
 }
 
@@ -295,23 +267,13 @@ func capture(
     }
 }
 
-extension DesignTheme {
-    /// The palette a capture look names the theme in when it names none:
-    /// the first made for it (Default's Blueberry, Frost's Iris).
-    var capturePalette: DesignPalette {
-        DesignPalette.allCases.first { $0.theme == self } ?? .blueberry
-    }
-}
-
 extension Look {
-    /// The look's name in captures: "default" for Default in Blueberry, its
-    /// own backgrounds; else the theme, then the palette when it isn't the
-    /// one made for the theme, and the background tint when it isn't the
-    /// theme's own ("default-slate", "default-warm", "frost",
-    /// "frost-lagoon-warm").
+    /// The look's name in captures: "default", then the palette when it
+    /// isn't Blueberry, and the background tint when it isn't the theme's
+    /// own ("default-slate", "default-warm", "default-plum-warm").
     var captureName: String {
-        var parts = [theme.rawValue]
-        if palette != theme.capturePalette {
+        var parts = ["default"]
+        if palette != .blueberry {
             parts.append(palette.rawValue)
         }
         if background != .own {
@@ -323,14 +285,13 @@ extension Look {
     /// The look a capture name spells; a part that names nothing stops the
     /// run.
     init(captureName name: String) {
-        var parts = name.split(separator: "-").map(String.init)
-        guard let first = parts.first, let theme = DesignTheme(rawValue: first) else {
-            fatalError("ESPALIER_CAPTURE_LOOK=\(name) doesn't start with a theme")
+        let parts = name.split(separator: "-").map(String.init)
+        guard parts.first == "default" else {
+            fatalError("ESPALIER_CAPTURE_LOOK=\(name) doesn't start with \"default\"")
         }
-        parts.removeFirst()
-        var palette = theme.capturePalette
+        var palette = DesignPalette.blueberry
         var background = BackgroundTint.own
-        for part in parts {
+        for part in parts.dropFirst() {
             if let named = DesignPalette(rawValue: part) {
                 palette = named
             } else if let named = BackgroundTint(rawValue: part) {
@@ -339,6 +300,6 @@ extension Look {
                 fatalError("ESPALIER_CAPTURE_LOOK=\(name): \(part) is neither a palette nor a background")
             }
         }
-        self.init(theme: theme, palette: palette, background: background)
+        self.init(palette: palette, background: background)
     }
 }

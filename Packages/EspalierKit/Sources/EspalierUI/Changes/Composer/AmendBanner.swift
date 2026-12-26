@@ -12,36 +12,19 @@ public struct AmendBanner: View {
     }
 
     public var body: some View {
-        // A banner in the accent, or the symbol and the note on a quiet
-        // card, as the theme has it.
-        Group {
-            if ComposerView.isSplit {
-                HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall) {
-                    Image(systemName: "pencil.circle.fill")
-                        .foregroundStyle(Color.accent)
-                        .accessibilityHidden(true)
-                    note(color: .text2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, Metrics.Composer.cardPadding)
-                .padding(.vertical, Metrics.insetSmall)
-                .surface(.quiet, elevation: .card, in: RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous))
-            } else {
-                SoftBanner(color: Palette.accent) {
-                    SoftBannerSymbol("pencil", color: Palette.accent)
-                } message: {
-                    note(color: .text)
-                }
-            }
+        SoftBanner(color: Palette.accent) {
+            SoftBannerSymbol("pencil", color: Palette.accent)
+        } message: {
+            note
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Stop Amending", onStopAmending)
     }
 
-    private func note(color: Color) -> some View {
+    private var note: some View {
         LinkedText(Self.message)
             .font(Typography.secondary)
-            .foregroundStyle(color)
+            .foregroundStyle(.text)
             .fixedSize(horizontal: false, vertical: true)
             .environment(\.openURL, OpenURLAction { _ in
                 onStopAmending()

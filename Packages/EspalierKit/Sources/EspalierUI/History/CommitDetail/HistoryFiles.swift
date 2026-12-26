@@ -115,7 +115,7 @@ final class HistoryFileListController: NSObject, NSTableViewDataSource, NSTableV
         tableView.allowsEmptySelection = true
         tableView.allowsTypeSelect = true
         tableView.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        tableView.backgroundColor = Palette.pane
+        tableView.backgroundColor = Palette.background
         tableView.focusRingType = .none
         tableView.setAccessibilityLabel("Changed Files")
         tableView.dataSource = self
@@ -128,8 +128,8 @@ final class HistoryFileListController: NSObject, NSTableViewDataSource, NSTableV
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = !Theme.current.cardIsGlass
-        scrollView.backgroundColor = Palette.pane
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = Palette.background
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: Metrics.grid, left: 0, bottom: Metrics.grid, right: 0)
     }
@@ -468,22 +468,14 @@ struct HistoryLineCounts: View {
     }
 }
 
-/// "+10 −2" in headers (`HistoryThemeStyle.lineCounts`): two candy pills
-/// joined in one capsule, each count in its diff color on a tint of it, or
-/// plain colored text (`HistoryLineCounts`); zero counts left out.
+/// "+10 −2" in headers: two candy pills joined in one capsule, each count in
+/// its diff color on a tint of it; zero counts left out.
 struct LineCountPills: View {
     let added: Int
     let deleted: Int
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
-        switch Theme.current.style.history.lineCounts {
-        case .pill: pills
-        case .text: HistoryLineCounts(added: added, deleted: deleted)
-        }
-    }
-
-    private var pills: some View {
         HStack(spacing: Metrics.LineCountPills.spacing) {
             if added > 0 {
                 part("+\(formatCount(added, numberFormat))", color: DiffColors.addedMarker)
@@ -551,8 +543,7 @@ extension HistoryFileTableView: LookChangeObserving {
     /// The rows' height and the background follow the look.
     func lookDidChange() {
         rowHeight = Metrics.FileList.rowHeight
-        backgroundColor = Palette.pane
-        enclosingScrollView?.backgroundColor = Palette.pane
-        enclosingScrollView?.drawsBackground = !Theme.current.cardIsGlass
+        backgroundColor = Palette.background
+        enclosingScrollView?.backgroundColor = Palette.background
     }
 }

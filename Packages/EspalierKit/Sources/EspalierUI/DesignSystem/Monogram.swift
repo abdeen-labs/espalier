@@ -67,35 +67,8 @@ nonisolated public enum Monogram {
     }
 }
 
-/// The avatar's shape in the current theme: a circle, or a rounded square
-/// (`AvatarShape`).
-nonisolated struct AvatarClipShape: Shape {
-    var shape: AvatarShape
-
-    init() {
-        shape = Theme.current.avatarShape
-    }
-
-    /// The corner radius of an avatar `side` points square.
-    static func cornerRadius(_ shape: AvatarShape, side: CGFloat) -> CGFloat {
-        switch shape {
-        case .circle: side / 2
-        case .roundedSquare: (side * 0.3).rounded()
-        }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        switch shape {
-        case .circle:
-            Circle().path(in: rect)
-        case .roundedSquare:
-            RoundedRectangle(cornerRadius: Self.cornerRadius(shape, side: min(rect.width, rect.height)), style: .continuous).path(in: rect)
-        }
-    }
-}
-
-/// A monogram in the avatar's shape (a circle in Default): initials on the
-/// person's color, or a person glyph when there are no initials.
+/// A monogram, a circle: initials on the person's color, or a person glyph
+/// when there are no initials.
 public struct MonogramView: View {
     private let initials: String
     private let color: NSColor
@@ -109,7 +82,7 @@ public struct MonogramView: View {
 
     public var body: some View {
         ZStack {
-            AvatarClipShape().fill(Color(espalier: color))
+            Circle().fill(Color(espalier: color))
             if initials.isEmpty {
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.5))
@@ -128,15 +101,14 @@ public struct MonogramView: View {
 
 /// Draws monograms for AppKit layers (History's avatar columns).
 public enum MonogramRenderer {
-    /// A monogram image of `pointSize` points at `scale`, in the person's
-    /// color for `variant`, in `shape`.
+    /// A monogram image of `pointSize` points at `scale`, a circle in the
+    /// person's color for `variant`.
     public static func image(
         name: String,
         email: String = "",
         pointSize: CGFloat,
         scale: CGFloat,
-        variant: AppearanceVariant = .light,
-        shape: AvatarShape = .circle
+        variant: AppearanceVariant = .light
     ) -> CGImage? {
         let pixels = Int((pointSize * scale).rounded(.up))
         guard pixels > 0, let context = CGContext(
@@ -151,13 +123,7 @@ public enum MonogramRenderer {
             return nil
         }
         let bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
-        switch shape {
-        case .circle:
-            context.addEllipse(in: bounds)
-        case .roundedSquare:
-            let radius = AvatarClipShape.cornerRadius(shape, side: pointSize) * scale
-            context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
-        }
+        context.addEllipse(in: bounds)
         context.clip()
         context.setFillColor(Monogram.color(name: name, email: email, in: variant).cgColor)
         context.fill(bounds)

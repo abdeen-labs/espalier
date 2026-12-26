@@ -387,7 +387,7 @@ struct PullRequestCaptures {
                     ChangedFilesHeader(title: "1 file changed", linesAdded: 0, linesDeleted: 0)
                 }
                 .frame(width: width)
-                .background(Color(nsColor: Palette.pane))
+                .background(Color(nsColor: Palette.background))
             }
         }
         .padding(Metrics.insetMedium)

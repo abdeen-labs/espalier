@@ -5,8 +5,7 @@
 import GitHubKit
 import SwiftUI
 
-/// An avatar in the theme's shape (a circle in Default): the environment's
-/// loader's image, or a monogram.
+/// An avatar, a circle: the environment's loader's image, or a monogram.
 public struct Avatar: View {
     private let identity: AvatarUser
     private let size: CGFloat
@@ -36,7 +35,7 @@ public struct Avatar: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(AvatarClipShape())
+        .clipShape(Circle())
         .accessibilityHidden(true)
         .task(id: TaskKey(identity: identity, size: size, scale: scale, retries: retries)) {
             if let cached = loader.cachedImage(for: identity, pointSize: size, scale: scale) {

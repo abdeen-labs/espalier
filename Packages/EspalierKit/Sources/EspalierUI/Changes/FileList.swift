@@ -269,7 +269,7 @@ struct FileTable: NSViewRepresentable {
         tableView.allowsMultipleSelection = table.allowsMultipleSelection
         tableView.allowsEmptySelection = true
         tableView.allowsTypeSelect = true
-        tableView.backgroundColor = Palette.pane
+        tableView.backgroundColor = Palette.background
         tableView.setAccessibilityLabel(table.tableLabel)
         tableView.dataSource = coordinator
         tableView.delegate = coordinator
@@ -282,8 +282,8 @@ struct FileTable: NSViewRepresentable {
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
-        scrollView.drawsBackground = !Theme.current.cardIsGlass
-        scrollView.backgroundColor = Palette.pane
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = Palette.background
         // A little room above the first row.
         scrollView.automaticallyAdjustsContentInsets = false
         scrollView.contentInsets = NSEdgeInsets(top: Metrics.grid, left: 0, bottom: Metrics.grid, right: 0)
@@ -970,36 +970,18 @@ struct HiddenChangesNote: View {
     let onShow: () -> Void
 
     var body: some View {
-        // A honey banner, or the warning symbol and the note in a row, as
-        // the theme has it; the note takes the room the button leaves
-        // before it wraps.
-        Group {
-            if ChangesThemeStyle.current.panes == .hairlines {
-                HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(Color(espalier: Palette.warning))
-                        .accessibilityLabel("Warning")
-                    Text(text)
-                        .font(Typography.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    showButton
-                }
-                .padding(.horizontal, FileRowMetrics.contentInset)
-                .padding(.vertical, Metrics.insetSmall)
-            } else {
-                SoftBanner(color: Palette.warningMark) {
-                    SoftBannerSymbol("eye.slash", color: Palette.warningMark)
-                } message: {
-                    Text(text)
-                        .font(Typography.secondary.weight(.medium))
-                        .foregroundStyle(.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel("Warning: \(text)")
-                } accessory: {
-                    showButton
-                }
-            }
+        // A honey banner; the note takes the room the button leaves before
+        // it wraps.
+        SoftBanner(color: Palette.warningMark) {
+            SoftBannerSymbol("eye.slash", color: Palette.warningMark)
+        } message: {
+            Text(text)
+                .font(Typography.secondary.weight(.medium))
+                .foregroundStyle(.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Warning: \(text)")
+        } accessory: {
+            showButton
         }
         .accessibilityElement(children: .contain)
     }
@@ -1244,9 +1226,8 @@ extension ChangesTableView: LookChangeObserving {
     /// The rows' height and the background follow the look.
     func lookDidChange() {
         rowHeight = FileRowMetrics.rowHeight
-        backgroundColor = Palette.pane
-        enclosingScrollView?.backgroundColor = Palette.pane
-        enclosingScrollView?.drawsBackground = !Theme.current.cardIsGlass
+        backgroundColor = Palette.background
+        enclosingScrollView?.backgroundColor = Palette.background
     }
 }
 

@@ -187,10 +187,8 @@ nonisolated public struct LocationControlState: Sendable, Equatable {
 /// The location control's look, value-driven (`LocationControlState`):
 /// one capsule with the repository (a folder and its name), a chevron, and
 /// the branch (its symbol in the branch's color, its name, and a down
-/// chevron). Each part opens its popover. The capsule is the theme's
-/// (`ToolbarThemeStyle.locationControl`): a raised pillow on its lip, the
-/// names in bold, or a flat quiet capsule of the toolbar's height, the
-/// names in the button font.
+/// chevron). Each part opens its popover. The capsule is a raised pillow on
+/// its lip, the names in bold.
 public struct LocationControlView: View {
     private let state: LocationControlState
     private let branchColor: NSColor?
@@ -221,7 +219,6 @@ public struct LocationControlView: View {
     }
 
     public var body: some View {
-        let look = Theme.current.style.toolbar.locationControl
         HStack(spacing: 0) {
             LocationSegment(action: onRepository) {
                 LocationRepositoryLabel(state: state)
@@ -266,7 +263,7 @@ public struct LocationControlView: View {
         .padding(.horizontal, Metrics.LocationControl.inset)
         .frame(height: Metrics.LocationControl.height)
         .quietControlSurface()
-        .onLip(look == .pillow ? Self.pillow.lip : nil, isPressed: false)
+        .onLip(Self.pillow.lip, isPressed: false)
     }
 
     /// The pillow's capsule: a large quiet button's.
@@ -362,34 +359,28 @@ private struct LocationSegment<Label: View>: View {
 }
 
 extension Metrics {
-    /// The toolbar's location control, in the theme's capsule
-    /// (`ToolbarThemeStyle.locationControl`).
+    /// The toolbar's location control.
     public enum LocationControl {
-        private static var isPillow: Bool {
-            Theme.current.style.toolbar.locationControl == .pillow
-        }
-        /// The capsule's height: a large quiet button's, or the toolbar's.
+        /// The capsule's height: a large quiet button's.
         public static var height: CGFloat {
-            isPillow ? LocationControlView.pillow.capsuleHeight : ControlHeight.toolbar
+            LocationControlView.pillow.capsuleHeight
         }
-        /// The names' weight: bold, or the quiet button's.
-        public static var weight: Font.Weight {
-            isPillow ? .bold : Theme.current.buttonWeights.quiet
-        }
+        /// The names' weight.
+        public static let weight: Font.Weight = .bold
         /// The names' font.
         public static var font: Font {
-            isPillow ? Typography.sans(size: 13, weight: .bold, relativeTo: .body) : Typography.button
+            Typography.sans(size: 13, weight: weight, relativeTo: .body)
         }
         /// Inside the capsule's ends, before the repository and after the
-        /// branch: in the pillow, as far as the hover wash is inside its top
-        /// and bottom, so the wash is concentric with its ends.
+        /// branch: as far as the hover wash is inside its top and bottom, so
+        /// the wash is concentric with its ends.
         public static var inset: CGFloat {
-            isPillow ? hoverInset : grid
+            hoverInset
         }
         /// How far a segment's hover wash sits inside the capsule's top and
         /// bottom.
         public static var hoverInset: CGFloat {
-            isPillow ? (LocationControlView.pillow.capsuleHeight - 22) / 2 : 3
+            (height - 22) / 2
         }
         /// Before and after a segment's content, inside its hover wash.
         public static let segmentPadding: CGFloat = 10

@@ -198,27 +198,12 @@ extension ShapeStyle where Self == Color {
     /// A sidebar row's title: the theme's selection text while the row is
     /// selected, else primary text.
     static func sidebarRowText(isSelected: Bool) -> Color {
-        guard isSelected, let text = Theme.current.sidebarSelectionText else {
-            return .text
-        }
-        return Color(nsColor: text)
+        isSelected ? Color(nsColor: Theme.current.sidebarSelectionText) : .text
     }
 
     /// A sidebar row's symbol: the theme's selection symbol color while the
     /// row is selected, else secondary text.
     static func sidebarRowIcon(isSelected: Bool) -> Color {
         isSelected ? Color(nsColor: Theme.current.sidebarSelectionIcon) : .text2
-    }
-
-    /// A sidebar row's count (Changes', a stash's, a branch's behind count,
-    /// a pull request's number): the theme's selection text while the row
-    /// is selected in a theme whose counts take it
-    /// (`sidebarSelectionTintsCounts`), else tertiary text.
-    static func sidebarRowCount(isSelected: Bool) -> Color {
-        let theme = Theme.current
-        if isSelected, theme.sidebarSelectionTintsCounts, let text = theme.sidebarSelectionText {
-            return Color(nsColor: text)
-        }
-        return .text3
     }
 }

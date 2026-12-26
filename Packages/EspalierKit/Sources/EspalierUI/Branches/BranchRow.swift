@@ -1,12 +1,11 @@
 // A branch's row in the sidebar's Branches section: a dot in the branch's
 // color and its name (the branch you're on as a candy pill, its dot
-// haloed: "you are here", or its name semibold, in the theme's way:
-// `SidebarThemeStyle.currentBranch`; the default branch's dot is the
-// trunk's color, and its tooltip says it's the default), the branch's pull
-// request, and how it compares with its upstream ("↑2" and "↓3" in pills
-// or as colored text, a dashed circle for not published, or its upstream
-// gone), in the same form on every row. Value-driven: `BranchRowContent`
-// is built from the models by `BranchesSectionContent`.
+// haloed: "you are here"; the default branch's dot is the trunk's color,
+// and its tooltip says it's the default), the branch's pull request, and
+// how it compares with its upstream ("↑2" and "↓3" in pills, a dashed
+// circle for not published, or its upstream gone), in the same form on
+// every row. Value-driven: `BranchRowContent` is built from the models by
+// `BranchesSectionContent`.
 
 import EspalierCore
 import GitHubKit
@@ -212,12 +211,12 @@ nonisolated struct BranchRowMarks: Equatable {
     }
 }
 
-/// A branch's row: a dot in its branch color, its name (the current one
-/// marked in the theme's way, `BranchName`), the pull request glyph, and its comparison with its upstream; its tooltip is its name, and says when
-/// it's the default branch. A change to what the row already showed
-/// moves over 0.2 s (`BranchRowMarks.animates(from:)`): the counts roll,
-/// the glyphs fade in and out, the checks' symbol is replaced, and what's
-/// beside them slides.
+/// A branch's row: a dot in its branch color, its name (the current one in a
+/// pill, `BranchName`), the pull request glyph, and its comparison with its
+/// upstream; its tooltip is its name, and says when it's the default
+/// branch. A change to what the row already showed moves over 0.2 s
+/// (`BranchRowMarks.animates(from:)`): the counts roll, the glyphs fade in
+/// and out, the checks' symbol is replaced, and what's beside them slides.
 public struct BranchRow: View {
     private let content: BranchRowContent
     private let dotColor: NSColor?
@@ -239,11 +238,9 @@ public struct BranchRow: View {
         let marks = BranchRowMarks(content)
         let color = dotColor ?? content.fallbackColor
         HStack(spacing: Metrics.insetSmall) {
-            BranchDot(color, isCurrent: content.isCurrent)
+            CandyDot(color, isHere: content.isCurrent)
                 .frame(width: Metrics.Sidebar.symbolWidth)
-            BranchName(content.title, color: color, isCurrent: content.isCurrent) { isCurrent in
-                SidebarRowFont.title(isSelected: isSelected, isEmphasized: isCurrent)
-            }
+            BranchName(content.title, color: color, isCurrent: content.isCurrent, font: SidebarRowFont.title(isSelected: isSelected))
             .foregroundStyle(.sidebarRowText(isSelected: isSelected))
             // The name first; what follows takes the room left.
             .layoutPriority(1)
@@ -266,16 +263,14 @@ public struct BranchRow: View {
     }
 }
 
-/// The trailing comparison, in the theme's way (`SidebarThemeStyle.counts`):
-/// "↑2" in a pill of the accent's tint and "↓3" in a neutral pill, or "↑2"
-/// in the accent and "↓3" as the sidebar's counts are, in SF Mono; a dashed
-/// circle, "Not published" in its tooltip, for a branch that isn't published; a
-/// crossed-out cloud, with a tooltip, for a branch whose upstream is gone
-/// from its remote. Each takes one form whatever the row's width. Where
-/// the row animates a change, the counts roll.
+/// The trailing comparison: "↑2" in a pill of the accent's tint and "↓3" in
+/// a neutral pill; a dashed circle, "Not published" in its tooltip, for a
+/// branch that isn't published; a crossed-out cloud, with a tooltip, for a
+/// branch whose upstream is gone from its remote. Each takes one form
+/// whatever the row's width. Where the row animates a change, the counts
+/// roll.
 struct BranchTrackingView: View {
     let tracking: BranchTracking
-    @Environment(\.isSidebarRowSelected) private var isSelected
     @Environment(\.numberFormat) private var numberFormat
     @Environment(\.motion) private var motion
 
@@ -291,11 +286,11 @@ struct BranchTrackingView: View {
             if tracking.countsText(numberFormat) != nil {
                 HStack(spacing: Metrics.grid) {
                     if ahead > 0 {
-                        AheadCount("↑\(BranchTracking.formatCompactCount(ahead, numberFormat))")
+                        CountPill("↑\(BranchTracking.formatCompactCount(ahead, numberFormat))", color: Palette.accent)
                             .contentTransition(motion.animates ? .numericText() : .identity)
                     }
                     if behind > 0 {
-                        BehindCount("↓\(BranchTracking.formatCompactCount(behind, numberFormat))", color: .sidebarRowCount(isSelected: isSelected))
+                        CountPill("↓\(BranchTracking.formatCompactCount(behind, numberFormat))")
                             .contentTransition(motion.animates ? .numericText() : .identity)
                     }
                 }
@@ -306,13 +301,13 @@ struct BranchTrackingView: View {
         case .notPublished:
             Image(systemName: "circle.dashed")
                 .font(Typography.secondary)
-                .foregroundStyle(.sidebarRowCount(isSelected: isSelected))
+                .foregroundStyle(.text3)
                 .tooltip(tracking.description(numberFormat))
                 .accessibilityLabel(tracking.description(numberFormat) ?? "")
         case .upstreamGone:
             Image(systemName: "icloud.slash")
                 .font(Typography.secondary)
-                .foregroundStyle(.sidebarRowCount(isSelected: isSelected))
+                .foregroundStyle(.text3)
                 .tooltip(tracking.description(numberFormat))
         }
     }
@@ -342,40 +337,15 @@ struct PullRequestBadgeGlyph: View {
     }
 }
 
-/// A branch's dot in the theme's way (`SidebarThemeStyle.currentBranch`):
-/// a candy dot, haloed for the current branch, or a plain dot.
-struct BranchDot: View {
-    private let color: NSColor
-    private let isCurrent: Bool
-
-    init(_ color: NSColor, isCurrent: Bool) {
-        self.color = color
-        self.isCurrent = isCurrent
-    }
-
-    var body: some View {
-        switch Theme.current.style.sidebar.currentBranch {
-        case .pill:
-            CandyDot(color, isHere: isCurrent)
-        case .semibold:
-            Circle()
-                .fill(Color(nsColor: color))
-                .frame(width: Metrics.Sidebar.dotSize, height: Metrics.Sidebar.dotSize)
-                .accessibilityHidden(true)
-        }
-    }
-}
-
-/// A branch's name, the current one marked in the theme's way
-/// (`SidebarThemeStyle.currentBranch`): in a candy pill of its color, or in
-/// `font(true)`, semibold. Other names are in `font(false)`.
+/// A branch's name: the current one in a candy pill of its color, the others
+/// in `font`.
 struct BranchName: View {
     private let name: String
     private let color: NSColor
     private let isCurrent: Bool
-    private let font: (Bool) -> Font
+    private let font: Font
 
-    init(_ name: String, color: NSColor, isCurrent: Bool, font: @escaping (Bool) -> Font) {
+    init(_ name: String, color: NSColor, isCurrent: Bool, font: Font) {
         self.name = name
         self.color = color
         self.isCurrent = isCurrent
@@ -383,58 +353,14 @@ struct BranchName: View {
     }
 
     var body: some View {
-        if isCurrent, Theme.current.style.sidebar.currentBranch == .pill {
+        if isCurrent {
             // You are here: the name in a pill of its color.
             CandyPill(name, color: color, size: .regular)
         } else {
             Text(name)
-                .font(font(isCurrent))
+                .font(font)
                 .lineLimit(1)
                 .truncationMode(.middle)
-        }
-    }
-}
-
-/// An ahead count ("↑2") in the theme's way (`SidebarThemeStyle.counts`):
-/// in a pill of the accent's tint, or in the accent in SF Mono.
-struct AheadCount: View {
-    private let text: String
-
-    init(_ text: String) {
-        self.text = text
-    }
-
-    var body: some View {
-        switch Theme.current.style.sidebar.counts {
-        case .pills:
-            CountPill(text, color: Palette.accent)
-        case .text:
-            Text(verbatim: text)
-                .font(Typography.aheadCount)
-                .foregroundStyle(.accent)
-        }
-    }
-}
-
-/// A behind count ("↓3") in the theme's way (`SidebarThemeStyle.counts`):
-/// in a neutral pill, or in `color` in SF Mono.
-struct BehindCount: View {
-    private let text: String
-    private let color: Color
-
-    init(_ text: String, color: Color) {
-        self.text = text
-        self.color = color
-    }
-
-    var body: some View {
-        switch Theme.current.style.sidebar.counts {
-        case .pills:
-            CountPill(text)
-        case .text:
-            Text(verbatim: text)
-                .font(Typography.secondaryCount)
-                .foregroundStyle(color)
         }
     }
 }

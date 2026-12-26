@@ -1,7 +1,7 @@
 // The sidebar's icons style (Settings ▸ Appearance ▸ Sidebar ▸ Icons): a
 // rail at the window's leading edge, below the toolbar, in place of the
 // sidebar's column. Changes and History come first, Changes with its count
-// (a warning while conflicts exist); after a little space or a hairline, a
+// (a warning while conflicts exist); after a little space, a
 // symbol for each section the repository's sidebar shows (Branches, Pull
 // Requests, Tags, Stashes), which opens the section in a popover beside
 // it. A section's icon is selected while one of its places is.
@@ -14,13 +14,10 @@
 // a list that fits doesn't scroll, and a longer one never scrolls past its
 // ends. The filter clears as it closes.
 //
-// The rail is the `sidebar` color (clear in the inset card layout, where
-// it's on the detail column's backdrop), roomy or compact in the theme's
-// way (`SidebarThemeStyle.density`): icons 40 square, Changes' count in a
-// pill, and space after History; or icons 36 square, the count on a quiet
-// capsule, and a hairline after History. Icons have the row radius, the
-// hover wash under the pointer and on the icon whose popover is open, and
-// the selected one is on the sidebar's selection. On Home, which isn't in a
+// The rail is the `sidebar` color, its icons 40 square, with Changes' count
+// in a pill and space after History. Icons have the row radius, the hover
+// wash under the pointer and on the icon whose popover is open, and the
+// selected one is on the sidebar's selection. On Home, which isn't in a
 // repository, the rail shows none of one: Changes, History, and Branches,
 // faded and disabled, with no count and none selected.
 //
@@ -36,32 +33,19 @@ import EspalierCore
 import SwiftUI
 
 extension Metrics {
-    /// The icons style's rail, roomy or compact in the theme's way
-    /// (`SidebarThemeStyle.density`).
+    /// The icons style's rail.
     public enum Rail {
-        static var isRoomy: Bool {
-            Theme.current.style.sidebar.density == .roomy
-        }
-        public static var width: CGFloat {
-            isRoomy ? 56 : 52
-        }
+        public static let width: CGFloat = 56
         /// An icon's side.
-        public static var item: CGFloat {
-            isRoomy ? 40 : 36
-        }
+        public static let item: CGFloat = 40
         /// An icon's symbol's point size.
-        public static var symbolSize: CGFloat {
-            isRoomy ? 17 : 15
-        }
+        public static let symbolSize: CGFloat = 17
         /// The space between icons.
         public static let spacing: CGFloat = 4
         /// The space above the first icon.
         public static let topInset: CGFloat = 8
-        /// The space between History and the sections, in the roomy rail.
+        /// The space between History and the sections.
         public static let groupGap: CGFloat = 10
-        /// The hairline between History and the sections, in the compact
-        /// rail.
-        public static let dividerWidth: CGFloat = 20
         /// A popover's width: the sidebar's ideal.
         public static let popoverWidth: CGFloat = Column.sidebar.ideal + 40
         /// The tallest a popover's list gets before it scrolls.
@@ -199,25 +183,16 @@ struct SidebarRail: View {
         .padding(.top, Metrics.Rail.topInset)
         .frame(width: Metrics.Rail.width)
         .frame(maxHeight: .infinity, alignment: .top)
-        // The inset card layout's rail is on the detail column's backdrop.
-        .background(Color(espalier: InsetCard.isOn ? .clear : Palette.sidebar))
+        .background(Color(espalier: Palette.sidebar))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")
     }
 
-    /// Between History and the sections: space in the roomy rail, a
-    /// hairline in the compact one.
-    @ViewBuilder
+    /// The space between History and the sections.
     private var groupBreak: some View {
-        if Metrics.Rail.isRoomy {
-            Color.clear
-                .frame(height: Metrics.Rail.groupGap)
-                .accessibilityHidden(true)
-        } else {
-            Hairline()
-                .frame(width: Metrics.Rail.dividerWidth)
-                .padding(.vertical, Metrics.Rail.spacing)
-        }
+        Color.clear
+            .frame(height: Metrics.Rail.groupGap)
+            .accessibilityHidden(true)
     }
 
     private var repository: RepositoryModel? {
@@ -252,21 +227,10 @@ private struct ChangesRailButton: View {
                     .font(.system(size: 10))
                     .transition(fade)
             } else if let badge = content.badge {
-                Group {
-                    if Metrics.Rail.isRoomy {
-                        CountPill(badge, color: Palette.accent)
-                            .background(Capsule(style: .circular).fill(Color(espalier: Palette.sidebar)))
-                    } else {
-                        Text(badge)
-                            .font(Typography.tinyCount)
-                            .foregroundStyle(.text2)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .surface(.quiet, elevation: .quiet)
-                    }
-                }
-                .contentTransition(motion.animates ? .numericText(value: Double(content.changedFileCount)) : .identity)
-                .transition(fade)
+                CountPill(badge, color: Palette.accent)
+                    .background(Capsule(style: .circular).fill(Color(espalier: Palette.sidebar)))
+                    .contentTransition(motion.animates ? .numericText(value: Double(content.changedFileCount)) : .identity)
+                    .transition(fade)
             }
         }
         .motion(Motion.kindChange, value: content)
@@ -384,7 +348,7 @@ struct RailButton<Badge: View>: View {
         .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
         .overlay(alignment: .topTrailing) {
             badge
-                .offset(x: Metrics.Rail.isRoomy ? 6 : 4, y: Metrics.Rail.isRoomy ? -3 : -4)
+                .offset(x: 6, y: -3)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

@@ -1,14 +1,14 @@
 // Drawing one row of the diff table. A row view draws its whole row: the
 // tints (added and deleted lines, faint for a line left out, conflict
-// regions), the line numbers (a changed line's in a soft add or delete
-// where the theme colors them; while lines can be staged, an included
-// changed line's number cells are tinted with the accent), the handle
+// regions), the line numbers (a changed line's in a soft add or delete;
+// while lines can be staged, an included changed line's number cells are
+// tinted with the accent), the handle
 // beside changed lines (the accent for a line the commit includes, `line2`
 // for one left out), the "+" and "−" markers, intra-line ranges, find's
 // matches, the text selection, and the text with syntax colors, faded on a
 // line left out. Hunk headers are `hunk` rows: the expansion buttons in the
-// numbers' gutter (bare chevrons or chevrons on pillows, by theme), the
-// checkbox, and git's header line in the code font. A
+// numbers' gutter (chevrons on pillows), the checkbox, and git's header line
+// in the code font. A
 // conflicted file drawn as blocks tints each block's lines with its
 // branch's color, under a header row in a stronger tint: the side's name in
 // its color, and its Use <branch>'s Version button, a small quiet capsule
@@ -33,16 +33,15 @@ final class DiffRowView: NSTableRowView {
         true
     }
 
-    // Opaque but where the pane is clear (`Palette.pane`, Frost).
     override var isOpaque: Bool {
-        !Theme.current.cardIsGlass
+        true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let controller, let context = NSGraphicsContext.current?.cgContext else {
             return
         }
-        Palette.pane.setFill()
+        Palette.background.setFill()
         dirtyRect.fill()
         // While lines don't wrap, the table is as wide as the longest line
         // needs and scrolls sideways: the row draws where it shows, from
@@ -306,27 +305,16 @@ struct DiffRowRenderer {
         let buttons = DiffHunkButton.buttons(for: hunk.expansionType)
         for (button, rect) in zip(buttons, geometry.expansionButtonRects(count: buttons.count, rowHeight: bounds.height)) {
             let isHovered = controller.hoveredButton.map { $0.hunk == hunkIndex && $0.button == button } ?? false
-            switch Theme.current.style.diff.expansionButtons {
-            case .bare:
-                if isHovered {
-                    DiffColors.expansionButtonHover.setFill()
-                    let inset = rect.insetBy(dx: DiffTableMetrics.expansionHoverInset, dy: DiffTableMetrics.expansionHoverInset)
-                    let radius = DiffTableMetrics.expansionHoverRadius
-                    NSBezierPath(roundedRect: inset, xRadius: radius, yRadius: radius).fill()
-                }
-                drawSymbol(button.systemImage, color: isHovered ? DiffColors.expansionButtonHovered : DiffColors.expansionButton, in: rect, weight: .semibold)
-            case .pillows:
-                let pillow = rect.insetBy(dx: DiffTableMetrics.expansionPillowInset, dy: DiffTableMetrics.expansionHoverInset)
-                let radius = min(pillow.width, pillow.height) / 2
-                let shape = NSBezierPath(roundedRect: pillow, xRadius: radius, yRadius: radius)
-                DiffColors.expansionButtonHover.setFill()
+            let pillow = rect.insetBy(dx: DiffTableMetrics.expansionPillowInset.width, dy: DiffTableMetrics.expansionPillowInset.height)
+            let radius = min(pillow.width, pillow.height) / 2
+            let shape = NSBezierPath(roundedRect: pillow, xRadius: radius, yRadius: radius)
+            DiffColors.expansionButtonHover.setFill()
+            shape.fill()
+            if isHovered {
+                DiffColors.gutterHover.setFill()
                 shape.fill()
-                if isHovered {
-                    DiffColors.gutterHover.setFill()
-                    shape.fill()
-                }
-                drawSymbol(button.systemImage, color: isHovered ? DiffColors.expansionButtonHovered : DiffColors.expansionButton, in: rect, weight: .bold)
             }
+            drawSymbol(button.systemImage, color: isHovered ? DiffColors.expansionButtonHovered : DiffColors.expansionButton, in: rect, weight: .bold)
         }
 
         if let checkbox = geometry.hunkCheckbox, let inclusion = controller.inclusion(ofHunk: hunk) {
@@ -693,7 +681,7 @@ struct DiffRowRenderer {
     private func drawNumberCells(_ half: DiffRowGeometry.Half, included: Bool, isHovered: Bool) {
         let cells = rect(spanning: half.gutter)
         if included {
-            Palette.pane.setFill()
+            Palette.background.setFill()
             cells.fill()
             DiffColors.includedNumberCell.setFill()
             cells.fill(using: .sourceOver)

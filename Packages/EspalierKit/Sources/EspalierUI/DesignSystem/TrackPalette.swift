@@ -6,18 +6,16 @@ import SwiftUI
 /// The colors of the history graph's tracks, in the current theme.
 ///
 /// The current branch's track takes the accent color; the trunk (track 0,
-/// the default branch's line) is the theme's default-branch color,
-/// Default's teal (leaf green beside a teal or cyan accent). Other tracks
-/// take the theme's tones (Default's are apricot, plum, grape, blue, and
-/// leaf),
-/// without the entries near the accent's hue. A track a local branch
-/// starts takes that branch's color (`BranchColors`), so a line, its
+/// the default branch's line) is teal (leaf green beside a teal or cyan
+/// accent). Other tracks take the theme's tones (apricot, plum, grape, blue,
+/// and leaf), without the entries near the accent's hue. A track a local
+/// branch starts takes that branch's color (`BranchColors`), so a line, its
 /// branch's tag, and its sidebar dot agree; other tracks take entry
-/// `(t − 1) mod count` of the entries no branch has. Colors follow the engine's tracks, so a line of development
-/// keeps its color as lanes are reused.
+/// `(t − 1) mod count` of the entries no branch has. Colors follow the
+/// engine's tracks, so a line of development keeps its color as lanes are
+/// reused.
 public enum TrackPalette {
-    /// A branch color: a hue each theme gives its own shade
-    /// (`Theme.toneColors`).
+    /// A branch color: a hue the theme gives its shade (`Theme.toneColors`).
     nonisolated public enum Tone: String, CaseIterable, Sendable {
         case pink, violet, orange, green, blue, cyan
     }

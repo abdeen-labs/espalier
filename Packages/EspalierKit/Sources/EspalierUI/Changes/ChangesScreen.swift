@@ -40,8 +40,7 @@ public struct ChangesScreen: View {
             // and leaves over 0.15 s, Changes moving with it, and a running
             // operation shows it only past 300 ms.
             if showsPanel {
-                // A card of its own above the place's in the floating
-                // layout.
+                // A card of its own above the place's.
                 OperationPanel(repository: repository)
                     .paneCard(margins: EdgeInsets(top: 0, leading: 0, bottom: PaneCards.frameGap, trailing: 0))
                     .barTransition()
@@ -113,8 +112,7 @@ struct ChangesColumn: View {
             }
         }
         .safeAreaBar(edge: .top, spacing: 0) {
-            // The list fades out under the header, or ends at a hairline
-            // under it, as the theme has it.
+            // The list fades out under the header.
             Group {
                 if showsAllWork {
                     AllWorkHeader(
@@ -135,11 +133,6 @@ struct ChangesColumn: View {
                     .contextMenuCard { [context] in
                         ChangesHeaderMenu.content(repository: repository, context: context)
                     }
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if ChangesThemeStyle.current.panes == .hairlines {
-                    Hairline()
                 }
             }
         }
@@ -313,8 +306,7 @@ struct ChangesFooter: View {
     var body: some View {
         let changes = repository.changes
         let controller = ChangesController(context: context, repository: repository)
-        // Soft cards stacked under the files with no rules between them,
-        // or each piece under a hairline, as the theme has them.
+        // Soft cards stacked under the files with no rules between them.
         VStack(spacing: 0) {
             if layout.showsHiddenNote {
                 HiddenChangesNote(
@@ -322,20 +314,19 @@ struct ChangesFooter: View {
                     numberFormat: context.app.preferences.numberFormat,
                     onShow: controller.showIncludedFiles
                 )
-                .footerPiece()
+                .footerCard()
                 .barTransition()
             }
             if layout.stashCount > 0 {
                 StashedChangesRow(count: layout.stashCount) {
                     context.actions.perform(.toggleStashedChanges)
                 }
-                .footerPiece()
+                .footerCard()
                 .barTransition()
             }
             switch layout.bottom {
             case .composer, .merge:
                 Composer(repository: repository)
-                    .footerPiece(padsCard: false)
                     .barTransition()
             case .none:
                 EmptyView()
@@ -345,25 +336,10 @@ struct ChangesFooter: View {
 }
 
 extension View {
-    /// A piece of Changes' footer as the theme stacks it
-    /// (`ChangesThemeStyle.panes`): a card inset under the one above, or
-    /// full width under a hairline.
-    ///
-    /// - Parameter padsCard: The piece is a card the footer insets; the
-    ///   composer insets its own.
-    @ViewBuilder
-    fileprivate func footerPiece(padsCard: Bool = true) -> some View {
-        if ChangesThemeStyle.current.panes == .hairlines {
-            VStack(spacing: 0) {
-                Hairline()
-                self
-            }
-        } else if padsCard {
-            padding(.horizontal, Metrics.Composer.horizontalPadding)
-                .padding(.top, Metrics.insetSmall)
-        } else {
-            self
-        }
+    /// A card in Changes' footer, inset under the one above.
+    fileprivate func footerCard() -> some View {
+        padding(.horizontal, Metrics.Composer.horizontalPadding)
+            .padding(.top, Metrics.insetSmall)
     }
 }
 

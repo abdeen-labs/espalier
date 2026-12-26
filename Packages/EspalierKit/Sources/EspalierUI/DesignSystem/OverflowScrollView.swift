@@ -7,8 +7,8 @@
 // (`unbouncedScrollContent(axis:)`): SwiftUI's scroll view rubber-bands
 // whatever its bounce behavior, and AppKit's elasticity set once doesn't
 // hold. A horizontal one can fade its content out at an end with more beyond
-// it, in a look with a scroll edge fade (`Theme.scrollEdgeFade`), each band
-// as deep as the content past its end, up to the theme's.
+// it, each band as deep as the content past its end, up to
+// `Metrics.scrollEdgeFade`.
 
 import SwiftUI
 
@@ -66,10 +66,10 @@ struct OverflowScrollView<Content: View>: View {
         }
     }
 
-    /// An end's fade band: as deep as the content past it, up to the
-    /// theme's; none for half a point or less.
+    /// An end's fade band: as deep as the content past it, up to
+    /// `Metrics.scrollEdgeFade`; none for half a point or less.
     private func band(_ beyond: CGFloat) -> CGFloat {
-        beyond > 0.5 ? min(beyond, Theme.current.scrollEdgeFade) : 0
+        beyond > 0.5 ? min(beyond, Metrics.scrollEdgeFade) : 0
     }
 }
 

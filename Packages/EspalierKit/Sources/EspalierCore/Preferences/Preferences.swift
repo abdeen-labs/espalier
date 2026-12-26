@@ -51,11 +51,9 @@ public enum PreferenceKey {
     // Appearance and formatting.
     /// The appearance: System, Light, or Dark (`ApplicationTheme`).
     public static let theme = "theme"
-    /// The design theme (`DesignTheme`), Espalier's own.
-    public static let designTheme = "design-theme"
-    /// The palette (`DesignPalette`), Espalier's own, on every design theme.
+    /// The palette (`DesignPalette`), Espalier's own.
     public static let designPalette = "design-palette"
-    /// The background tint (`BackgroundTint`), on every design theme.
+    /// The background tint (`BackgroundTint`), Espalier's own.
     public static let designBackground = "design-background"
     public static let underlineLinks = "underline-links"
     public static let preferAbsoluteDates = "preferAbsoluteDates"
@@ -133,19 +131,8 @@ public enum ApplicationTheme: String, Sendable, Hashable, CaseIterable {
     case system, light, dark
 }
 
-/// Espalier's design theme: how the app looks (its layout, shapes, fonts,
-/// type, and marks, and where it puts the palette's colors), picked apart
-/// from the palette (`DesignPalette`), the background tint, and the
-/// appearance (`ApplicationTheme`). The raw values are the ones stored.
-public enum DesignTheme: String, Sendable, Hashable, CaseIterable {
-    /// The theme a new install opens in.
-    case `default`
-    case frost
-}
-
 /// Espalier's palette: the accent color and the colors made from it (links,
-/// the prominent fill, selected items' tints), on every design theme. Each
-/// is a hue of its own, and some are made for a theme (`theme`). In the
+/// the prominent fill, selected items' tints), each a hue of its own. In the
 /// order Settings shows them; the raw values are the ones stored.
 public enum DesignPalette: String, Sendable, Hashable, CaseIterable {
     /// The Mac's accent color.
@@ -157,18 +144,9 @@ public enum DesignPalette: String, Sendable, Hashable, CaseIterable {
     /// White prominent fills; what's drawn in the accent is ink on light
     /// surfaces and white on dark ones.
     case white
-
-    /// The theme the palette is made for, if any.
-    public var theme: DesignTheme? {
-        switch self {
-        case .blueberry, .slate: .default
-        case .iris: .frost
-        case .system, .lagoon, .plum, .tangerine, .magenta, .volt, .white: nil
-        }
-    }
 }
 
-/// The tint of a design theme's backgrounds: its panes, sidebar, fields, and
+/// The tint of the theme's backgrounds: its panes, sidebar, fields, and
 /// lines, in the order Settings shows them. The raw values are the ones
 /// stored.
 public enum BackgroundTint: String, Sendable, Hashable, CaseIterable {
@@ -305,7 +283,6 @@ public final class Preferences {
         storedWatchedFolderExclusions = standardizedAbsolutePaths(store.getStringArray(PreferenceKey.watchedFolderExclusions))
 
         theme = Self.storedTheme(in: store)
-        designTheme = Self.storedDesignTheme(in: store)
         designPalette = Self.storedDesignPalette(in: store)
         designBackground = Self.storedDesignBackground(in: store)
         underlineLinks = store.getBoolean(PreferenceKey.underlineLinks, true)
@@ -552,16 +529,7 @@ public final class Preferences {
         store.getEnum(PreferenceKey.theme, ApplicationTheme.self) ?? .system
     }
 
-    /// The design theme (`design-theme`; Default by default).
-    public var designTheme: DesignTheme {
-        didSet {
-            guard designTheme != oldValue else { return }
-            store.setEnum(PreferenceKey.designTheme, designTheme)
-        }
-    }
-
-    /// The palette (`design-palette`; Blueberry by default), on every design
-    /// theme.
+    /// The palette (`design-palette`; Blueberry by default).
     public var designPalette: DesignPalette {
         didSet {
             guard designPalette != oldValue else { return }
@@ -570,7 +538,7 @@ public final class Preferences {
     }
 
     /// The background tint (`design-background`; the theme's own by
-    /// default), on every design theme.
+    /// default).
     public var designBackground: BackgroundTint {
         didSet {
             guard designBackground != oldValue else { return }
@@ -578,14 +546,9 @@ public final class Preferences {
         }
     }
 
-    /// The design theme stored in `store`; an unknown one is Default. The
-    /// app applies it before the model loads, so its first windows open in
-    /// it.
-    public static func storedDesignTheme(in store: PreferenceStore) -> DesignTheme {
-        store.getEnum(PreferenceKey.designTheme, DesignTheme.self) ?? .default
-    }
-
-    /// The palette stored in `store`; an unknown one is Blueberry.
+    /// The palette stored in `store`; an unknown one is Blueberry. The app
+    /// applies it and the background tint before the model loads, so its
+    /// first windows open in them.
     public static func storedDesignPalette(in store: PreferenceStore) -> DesignPalette {
         store.getEnum(PreferenceKey.designPalette, DesignPalette.self) ?? .blueberry
     }

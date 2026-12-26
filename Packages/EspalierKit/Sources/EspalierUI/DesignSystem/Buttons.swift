@@ -1,12 +1,11 @@
 // Espalier's capsule buttons. Three styles at four heights, from the control
-// size: quiet (the theme's quiet control fill, with the ring and small
-// shadow where the theme raises them, medium weight),
-// prominent (the deeper accent, white semibold; one per area), and
-// secondary (the soft fill, no shadow: Cancel in sheets, Undo). A prominent
+// size: quiet (the theme's quiet control fill, with the ring; semibold),
+// prominent (the palette's prominent fill, bold; one per area), and
+// secondary (the soft fill, no ring: Cancel in sheets, Undo). A prominent
 // button with the destructive role (Delete, Discard) is red. The sync
-// button's split variant adds a chevron menu. Where the theme gives
-// controls a lip (Default's), each capsule stands on a deeper shade of its
-// fill and sinks onto it as it's pressed. With keyboard focus, each shows
+// button's split variant adds a chevron menu. Each capsule stands on a lip,
+// a deeper shade of its fill, and sinks onto it as it's pressed; a quiet one
+// in a card is flat on the field fill instead. With keyboard focus, each shows
 // Espalier's ring (`FocusRing`) 1 point outside its shape.
 
 import AppKit
@@ -41,12 +40,11 @@ private struct CapsuleButtonDrawing: ButtonStyle {
 }
 
 extension PrimitiveButtonStyle where Self == CapsuleButtonStyle {
-    /// The theme's quiet control (the quiet fill, ring, and small shadow
-    /// by default), medium weight.
+    /// The theme's quiet control fill, with the ring.
     public static var quiet: CapsuleButtonStyle { CapsuleButtonStyle(.quiet) }
-    /// The deeper accent with white semibold text: one per area.
+    /// The palette's prominent fill and the text on it: one per area.
     public static var prominent: CapsuleButtonStyle { CapsuleButtonStyle(.prominent) }
-    /// The soft fill, no shadow: Cancel in sheets, Undo.
+    /// The soft fill, no ring: Cancel in sheets, Undo.
     public static var secondary: CapsuleButtonStyle { CapsuleButtonStyle(.secondary) }
 }
 
@@ -58,8 +56,8 @@ struct CapsuleButtonAppearance {
     var isPressed = false
     var isHovered = false
     var isEnabled = true
-    /// Whether a quiet capsule draws flat on the `field` fill, in a card
-    /// (`PaneCards.drawsQuietFlat`).
+    /// Whether a quiet capsule draws flat on the `field` fill, in a pane's
+    /// card.
     var isFlat = false
     /// Whether the button has the destructive role: a prominent one is red.
     var isDestructive = false
@@ -72,7 +70,7 @@ struct CapsuleButtonAppearance {
 
     /// The capsule's own height: the control's, less the lip below it.
     var capsuleHeight: CGFloat {
-        height - (lip == nil ? 0 : Theme.current.controls.lip)
+        height - (lip == nil ? 0 : Metrics.ControlHeight.lip)
     }
 
     var horizontalPadding: CGFloat {
@@ -116,20 +114,16 @@ struct CapsuleButtonAppearance {
         }
     }
 
-    /// A quiet capsule's ring and small shadow, where the theme raises
-    /// quiet controls.
+    /// A quiet capsule's ring.
     var elevation: Elevation? {
-        kind == .quiet && !isFlat && Theme.current.quietControlIsRaised ? .quiet : nil
+        kind == .quiet && !isFlat ? .quiet : nil
     }
 
-    /// The lip the capsule stands on, a deeper shade of its fill, where
-    /// the theme draws one: under prominent and secondary capsules, and
-    /// quiet ones that are raised. A disabled capsule keeps it, faded with
-    /// the rest, so its height doesn't change.
+    /// The lip the capsule stands on, a deeper shade of its fill: under
+    /// prominent and secondary capsules, and quiet ones that aren't flat. A
+    /// disabled capsule keeps it, faded with the rest, so its height doesn't
+    /// change.
     var lip: Color? {
-        guard Theme.current.controls.lip > 0 else {
-            return nil
-        }
         let base: NSColor? = switch kind {
         case .prominent: isDestructive ? Palette.destructiveButton : Palette.button
         case .secondary: Theme.current.soft
@@ -147,11 +141,6 @@ struct CapsuleButtonAppearance {
             }
             return resolved.blended(withFraction: variant.isDark ? 0.45 : 0.3, of: .black) ?? resolved
         })
-    }
-
-    /// The theme's shadow under a prominent capsule, if any.
-    var shadow: NSColor? {
-        kind == .prominent ? Theme.current.controls.prominentShadow : nil
     }
 
     /// Hover lightens a prominent capsule and shades the others; pressing
@@ -197,7 +186,7 @@ struct CapsuleButtonBody<Label: View>: View {
             isPressed: isPressed,
             isHovered: isHovered,
             isEnabled: isEnabled,
-            isFlat: PaneCards.drawsQuietFlat(isInPaneCard: isInPaneCard),
+            isFlat: isInPaneCard,
             isDestructive: isDestructive
         )
         label
@@ -209,7 +198,6 @@ struct CapsuleButtonBody<Label: View>: View {
             .frame(height: appearance.capsuleHeight)
             .frame(minWidth: appearance.capsuleHeight)
             .surface(appearance.fill, elevation: appearance.elevation)
-            .capsuleShadow(appearance.shadow)
             .motion(Motion.kindChange, value: kind)
             .overlay(
                 Capsule(style: .circular).fill(appearance.stateOverlay)
@@ -226,8 +214,8 @@ struct CapsuleButtonBody<Label: View>: View {
 }
 
 extension View {
-    /// Stands the capsule on its lip, a capsule of `lip`'s color the
-    /// theme's lip depth below it, inside the view's frame: the frame is
+    /// Stands the capsule on its lip, a capsule of `lip`'s color
+    /// `Metrics.ControlHeight.lip` below it, inside the view's frame: the frame is
     /// that much taller, so the capsule and its lip together take the
     /// control's height. Pressing sinks it most of the way down at once,
     /// and it eases back up. Nil draws the capsule as it is.
@@ -241,7 +229,7 @@ private struct CapsuleLipModifier: ViewModifier {
     let isPressed: Bool
 
     func body(content: Content) -> some View {
-        let depth = lip == nil ? 0 : Theme.current.controls.lip
+        let depth = lip == nil ? 0 : Metrics.ControlHeight.lip
         content
             .offset(y: isPressed ? depth * 0.7 : 0)
             .pressMotion(isPressed)
@@ -564,7 +552,7 @@ private struct CapsuleChrome: ViewModifier {
     @Environment(\.isInPaneCard) private var isInPaneCard
 
     func body(content: Content) -> some View {
-        let appearance = CapsuleButtonAppearance(kind: kind, controlSize: controlSize, isFlat: PaneCards.drawsQuietFlat(isInPaneCard: isInPaneCard))
+        let appearance = CapsuleButtonAppearance(kind: kind, controlSize: controlSize, isFlat: isInPaneCard)
         content
             .font(appearance.font)
             .foregroundStyle(appearance.foreground)
@@ -572,20 +560,5 @@ private struct CapsuleChrome: ViewModifier {
             .padding(.horizontal, appearance.horizontalPadding)
             .frame(height: appearance.height)
             .surface(appearance.fill, elevation: appearance.elevation)
-            .capsuleShadow(appearance.shadow)
-    }
-}
-
-extension View {
-    /// The theme's shadow under a prominent capsule, 1 point down and
-    /// blurred 2 (as CSS blurs), behind the capsule; nothing when nil.
-    func capsuleShadow(_ color: NSColor?) -> some View {
-        background {
-            if let color {
-                Capsule(style: .circular)
-                    .fill(Color(nsColor: Palette.button))
-                    .shadow(color: Color(nsColor: color), radius: 1, y: 1)
-            }
-        }
     }
 }

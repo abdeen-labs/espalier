@@ -1,13 +1,13 @@
 // The diff's colors. Line and word tints are the theme's add and delete
 // colors with alpha, times the theme's strength for them; a conflict
-// block's, its branch's color (as the graph draws it in the theme) with
+// block's, its branch's color (as the graph draws it) with
 // alpha. Increase Contrast multiplies them by 1.6.
 
 import AppKit
 import SwiftUI
 
-/// The diff's colors that come from a theme's add, delete, and accent
-/// colors, worked out once per theme.
+/// The diff's colors that come from the theme's add, delete, and accent
+/// colors, worked out once per look.
 nonisolated public struct DiffTints: Sendable {
     /// The background of an added line: add at 7.5% (8% in dark).
     public let addedLine: NSColor
@@ -42,7 +42,7 @@ nonisolated public struct DiffTints: Sendable {
 
     /// - Parameter strength: What the added and deleted lines' alphas are
     ///   multiplied by, in light and dark.
-    init(add: NSColor, delete: NSColor, modified: NSColor, accent: NSColor, ours: NSColor, theirs: NSColor, strength: (light: CGFloat, dark: CGFloat) = (1, 1)) {
+    init(add: NSColor, delete: NSColor, modified: NSColor, accent: NSColor, ours: NSColor, theirs: NSColor, strength: (light: CGFloat, dark: CGFloat)) {
         func tint(_ color: NSColor, light: CGFloat, dark: CGFloat) -> NSColor {
             Palette.tint(color, light: light * strength.light, dark: dark * strength.dark)
         }
@@ -93,8 +93,7 @@ public enum DiffColors {
     public static var hunkHeaderBackground: NSColor { Palette.hunk }
     public static var hunkHeaderText: NSColor { Palette.text2 }
     /// A hunk header's expansion buttons, and one under the pointer, on a
-    /// wash (bare chevrons), or on a pillow of the wash with a second wash
-    /// over it (pillows).
+    /// pillow of the wash with a second wash over it.
     public static var expansionButton: NSColor { Palette.text2 }
     public static var expansionButtonHovered: NSColor { Palette.text }
     public static let expansionButtonHover = NSColor.espalierDynamic(
@@ -103,14 +102,10 @@ public enum DiffColors {
     )
 
     /// Line numbers: context lines' in tertiary text; changed lines' in a
-    /// soft add or delete where the theme colors them, else the same.
+    /// soft add or delete.
     public static var lineNumber: NSColor { Palette.text3 }
-    public static var addedLineNumber: NSColor {
-        Theme.current.style.diff.changedLineNumbers == .colored ? Theme.current.diff.addedNumber : lineNumber
-    }
-    public static var deletedLineNumber: NSColor {
-        Theme.current.style.diff.changedLineNumbers == .colored ? Theme.current.diff.deletedNumber : lineNumber
-    }
+    public static var addedLineNumber: NSColor { Theme.current.diff.addedNumber }
+    public static var deletedLineNumber: NSColor { Theme.current.diff.deletedNumber }
     /// The missing-newline note and its symbol.
     public static var quietMark: NSColor { Palette.text3 }
 
@@ -151,11 +146,11 @@ public enum DiffColors {
 
     /// Conflict marker rows (`<<<<<<<`, `=======`, `>>>>>>>`).
     public static var conflictMarker: NSColor { Theme.current.diff.conflictMarker }
-    /// Our side of a conflict: the theme's (Default's teal).
+    /// Our side of a conflict: teal.
     public static var ours: NSColor { Theme.current.diff.ours }
     /// The common ancestor's lines, between ours and theirs: neutral.
     public static let base = Palette.tint(.systemGray, light: 0.09, dark: 0.12)
-    /// Their side of a conflict: the theme's (Default's apricot).
+    /// Their side of a conflict: apricot.
     public static var theirs: NSColor { Theme.current.diff.theirs }
 
     /// A conflict block's lines, in a conflicted file drawn as blocks: its

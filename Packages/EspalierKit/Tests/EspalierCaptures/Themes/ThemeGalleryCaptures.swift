@@ -1,8 +1,8 @@
-// A compact gallery of what the themes change, in light and dark: the
-// sidebar with its selection and a section label, a few graph rows, two
-// History rows with ref tags (one selected), the buttons, a commit's
-// title, and file badges. Each theme in each palette, and each background
-// tint on Default.
+// A compact gallery of what a palette and a background tint change, in light
+// and dark: the sidebar with its selection and a section label, a few graph
+// rows, two History rows with ref tags (one selected), the buttons, a
+// commit's title, and file badges. In each palette, and in each background
+// tint.
 
 import AppKit
 import EspalierCore
@@ -16,14 +16,12 @@ import TestSupport
 struct ThemeGalleryCaptures {
     private let area = "Themes"
 
-    @Test("each theme in each palette", arguments: DesignTheme.allCases.flatMap { theme in
-        DesignPalette.allCases.map { Look(theme: theme, palette: $0) }
-    })
-    func themes(_ look: Look) {
-        capture(ThemeGallery(), named: "gallery", area: area, look: look)
+    @Test("each palette", arguments: DesignPalette.allCases)
+    func palettes(_ palette: DesignPalette) {
+        capture(ThemeGallery(), named: "gallery", area: area, look: Look(palette: palette))
     }
 
-    @Test("each background tint on Default", arguments: BackgroundTint.allCases.filter { $0 != .own })
+    @Test("each background tint", arguments: BackgroundTint.allCases.filter { $0 != .own })
     func backgrounds(_ background: BackgroundTint) {
         capture(ThemeGallery(), named: "gallery", area: area, look: Look(background: background))
     }
@@ -110,7 +108,7 @@ private struct GallerySidebar: View {
                 SidebarRowLabel("Changes", systemImage: "plus.forwardslash.minus") {
                     Text("3")
                         .font(Typography.count)
-                        .foregroundStyle(.sidebarRowCount(isSelected: false))
+                        .foregroundStyle(.text3)
                 }
             }
             row(isSelected: true) {

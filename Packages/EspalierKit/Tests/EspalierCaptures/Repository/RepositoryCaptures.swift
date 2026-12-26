@@ -122,7 +122,7 @@ struct RepositoryCaptures {
                 Row.row(".github-private", icon: .private),
                 Row.row("espalier", isCurrent: true),
                 Row.row("espalier.octo.dev", ahead: 1),
-                Row.row("frost", icon: .fork),
+                Row.row("harbor", icon: .fork),
                 Row.row("hark"),
                 Row.row("pocketful", icon: .private),
                 Row.row("rapid-serial-visual-presentation"),

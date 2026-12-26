@@ -181,33 +181,25 @@ struct PreferencesTests {
         #expect(Preferences(store: PreferenceStore(temporary.defaults), locale: Locale(identifier: "de_CH")).numberFormat == periodComma)
     }
 
-    @Test("keeps the design theme, and the palette and background tint on every theme, and reads unknown ones as the defaults")
-    func designTheme() throws {
+    @Test("keeps the palette and the background tint, and reads unknown ones as the defaults")
+    func designColors() throws {
         let temporary = try TemporaryDefaults()
         defer { temporary.remove() }
         let preferences = Preferences(store: PreferenceStore(temporary.defaults))
-        #expect(preferences.designTheme == .default)
         #expect(preferences.designPalette == .blueberry)
         #expect(preferences.designBackground == .own)
 
         preferences.designPalette = .plum
         preferences.designBackground = .warm
-        preferences.designTheme = .frost
-        // A palette and background chosen on one theme are every theme's.
-        #expect(preferences.designPalette == .plum)
-        #expect(preferences.designBackground == .warm)
-        #expect(storedKeys(temporary) == ["design-theme", "design-palette", "design-background"])
+        #expect(storedKeys(temporary) == ["design-palette", "design-background"])
 
         let reloaded = Preferences(store: PreferenceStore(temporary.defaults))
-        #expect(reloaded.designTheme == .frost)
         #expect(reloaded.designPalette == .plum)
         #expect(reloaded.designBackground == .warm)
 
-        temporary.defaults.set("neon", forKey: "design-theme")
         temporary.defaults.set("chartreuse", forKey: "design-palette")
         temporary.defaults.set("plaid", forKey: "design-background")
         let unknown = Preferences(store: PreferenceStore(temporary.defaults))
-        #expect(unknown.designTheme == .default)
         #expect(unknown.designPalette == .blueberry)
         #expect(unknown.designBackground == .own)
     }

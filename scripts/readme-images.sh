@@ -1,8 +1,7 @@
 #!/bin/bash
 # Makes the README's images in .github/readme: the app icon, and History
-# from the Showcase captures in Default and Frost, light and dark. Each
-# window gets rounded corners, a hairline, and a shadow, so it stands apart
-# from GitHub's page.
+# from the Showcase captures, light and dark. Each window gets rounded
+# corners, a hairline, and a shadow, so it stands apart from GitHub's page.
 #
 #   scripts/readme-images.sh
 #
@@ -44,17 +43,10 @@ frame() {
     -background none -layers merge +repage "$3"
 }
 
-# Default is the README's large window; Frost sits below it.
-looks=(default frost)
-for look in "${looks[@]}"; do
-  "$root/scripts/capture.sh" --look "$look" --out "$work/$look" ShowcaseCaptures >/dev/null
-  theme="${look%%-*}"
-  width=1280
-  [[ "$theme" == default ]] && width=2000
-  for appearance in light dark; do
-    frame "$work/$look/$look/Showcase/history-$appearance.png" "$appearance" "$work/$theme-$appearance.png"
-    cwebp -quiet -q 82 -m 6 -sharp_yuv -resize "$width" 0 "$work/$theme-$appearance.png" -o "$out/$theme-$appearance.webp"
-  done
+"$root/scripts/capture.sh" --out "$work/captures" ShowcaseCaptures >/dev/null
+for appearance in light dark; do
+  frame "$work/captures/default/Showcase/history-$appearance.png" "$appearance" "$work/default-$appearance.png"
+  cwebp -quiet -q 82 -m 6 -sharp_yuv -resize 2000 0 "$work/default-$appearance.png" -o "$out/default-$appearance.webp"
 done
 
 for rendition in Default Dark; do

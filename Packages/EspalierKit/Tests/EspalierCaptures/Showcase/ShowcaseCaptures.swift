@@ -3,7 +3,7 @@
 // project is Harbor, a tide-times app, made by four people over two weeks:
 // a merged widget branch, an open charts branch, a tag, two commits not yet
 // pushed, and three files changed but not committed.
-// `--look` draws them in each theme.
+// `--look` draws them in another look.
 
 import AppKit
 @testable import EspalierCore

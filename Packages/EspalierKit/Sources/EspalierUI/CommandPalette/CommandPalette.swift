@@ -2,13 +2,12 @@
 // card, centered across the main window a little way below the toolbar.
 // Along its top the search field, with the magnifying glass and ⌘K; then
 // the results under their sections' labels (Actions, Repositories,
-// Branches), each row (roomy or compact, the theme's) with its symbol in
-// secondary text, its title with the characters the query matched in the
-// accent, what trails it (an action's menu, a repository's owner or
-// folder), a check mark for a checked item, and its shortcut; along the
-// bottom the keys: ↑↓ Navigate, ↩ Open, esc Close. The card keeps one
-// size, so typing never moves it; nothing matching shows "No Results",
-// with what to try.
+// Branches), each row with its symbol in secondary text, its title with
+// the characters the query matched in the accent, what trails it (an
+// action's menu, a repository's owner or folder), a check mark for a
+// checked item, and its shortcut; along the bottom the keys: ↑↓ Navigate,
+// ↩ Open, esc Close. The card keeps one size, so typing never moves it;
+// nothing matching shows "No Results", with what to try.
 //
 // Typing filters, and the first row is highlighted. The arrow keys move
 // the highlight at once, scrolling it into view; the pointer moves it as
@@ -22,38 +21,30 @@ import AppKit
 import SwiftUI
 
 extension Metrics {
-    /// The command palette. Where a roomy palette and a compact one differ
-    /// (`ControlsThemeStyle.CommandPalette`), the roomy value comes first.
+    /// The command palette.
     public enum CommandPalette {
-        /// Whether the theme's palette is compact.
-        static var isCompact: Bool {
-            Theme.current.style.controls.commandPalette == .compact
-        }
-
-        public static var width: CGFloat { isCompact ? 560 : 580 }
+        public static let width: CGFloat = 580
         /// The search field's band.
-        public static var headerHeight: CGFloat { isCompact ? 48 : 54 }
+        public static let headerHeight: CGFloat = 54
         /// The results, which scroll inside this height.
-        public static var resultsHeight: CGFloat { isCompact ? 360 : 380 }
+        public static let resultsHeight: CGFloat = 380
         /// The keys' band.
-        public static var footerHeight: CGFloat { isCompact ? 34 : 36 }
+        public static let footerHeight: CGFloat = 36
         /// A row.
-        public static var rowHeight: CGFloat { isCompact ? ListRow.height : 36 }
+        public static let rowHeight: CGFloat = 36
         /// A row's symbol column.
-        public static var rowSymbolWidth: CGFloat { isCompact ? Sidebar.glyphSize : 20 }
+        public static let rowSymbolWidth: CGFloat = 20
         /// Between a row's symbol, title, and what trails them.
-        public static var rowSpacing: CGFloat { isCompact ? Metrics.insetSmall : Metrics.insetSmall + 2 }
+        public static let rowSpacing: CGFloat = Metrics.insetSmall + 2
         /// Inside a row, before its symbol and after its last column.
-        public static var rowPadding: CGFloat { isCompact ? ListRow.horizontalPadding : ListRow.horizontalPadding - 2 }
+        public static let rowPadding: CGFloat = ListRow.horizontalPadding - 2
         /// What trails a row's title is cut in its middle past this width.
         public static let detailMaximumWidth: CGFloat = 220
         /// Between a key hint's caps and its label, and between hints.
         public static let hintSpacing: CGFloat = 4
         public static let hintsSpacing: CGFloat = 14
         /// The card's height, hairlines included.
-        public static var height: CGFloat {
-            headerHeight + 1 + resultsHeight + 1 + footerHeight
-        }
+        public static let height: CGFloat = headerHeight + 1 + resultsHeight + 1 + footerHeight
 
         /// How far below the toolbar the card's top sits in a window whose
         /// content under the toolbar is `available` high: a quarter of the
@@ -65,15 +56,11 @@ extension Metrics {
 }
 
 extension Typography {
-    /// The palette's search text: roomy, 17 medium; compact, 15.
-    static var paletteField: Font {
-        Metrics.CommandPalette.isCompact ? sans(.title3) : sans(.title2, weight: .medium)
-    }
+    /// The palette's search text (17, medium).
+    static var paletteField: Font { sans(.title2, weight: .medium) }
 
-    /// A row's title: roomy, 13 medium; compact, 13.
-    static var paletteRowTitle: Font {
-        Metrics.CommandPalette.isCompact ? row : row.weight(.medium)
-    }
+    /// A row's title (13, medium).
+    static var paletteRowTitle: Font { row.weight(.medium) }
 }
 
 /// Where the main window's palette opens: a strip across the window under
@@ -152,10 +139,9 @@ struct CommandPaletteView: View {
 
     private var header: some View {
         @Bindable var model = model
-        let isCompact = Metrics.CommandPalette.isCompact
-        return HStack(alignment: isCompact ? .center : .firstTextBaseline, spacing: Metrics.insetSmall + 2) {
+        return HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall + 2) {
             Image(systemName: "magnifyingglass")
-                .font(isCompact ? .system(size: 15, weight: .medium) : .system(size: 17, weight: .bold))
+                .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(.text3)
                 .accessibilityHidden(true)
             TextField("Search", text: $model.query, prompt: Text("Search actions, repositories, and branches").fieldPrompt())

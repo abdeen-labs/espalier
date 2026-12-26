@@ -125,7 +125,7 @@ struct ToolbarSymbol: View {
 }
 
 /// A quiet round button as tall as the location control, in its capsule's
-/// look: a pillow on its lip, or flat.
+/// look: a pillow on its lip.
 struct QuietRoundButtonStyle: PrimitiveButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         FocusRingButton(configuration: configuration, style: QuietRoundButtonDrawing())
@@ -146,7 +146,6 @@ private struct QuietRoundButtonBody<Label: View>: View {
     @State private var isHovered = false
 
     var body: some View {
-        let isPillow = Theme.current.style.toolbar.locationControl == .pillow
         let appearance = CapsuleButtonAppearance(kind: .quiet, controlSize: .large, isPressed: isPressed, isHovered: isHovered, isEnabled: isEnabled)
         let side = Metrics.LocationControl.height
         label
@@ -162,7 +161,7 @@ private struct QuietRoundButtonBody<Label: View>: View {
             .contentShape(Circle())
             .opacity(appearance.opacity)
             .focusRing(isFocused, in: Circle())
-            .onLip(isPillow ? appearance.lip : nil, isPressed: isPressed)
+            .onLip(appearance.lip, isPressed: isPressed)
             .onHover { isHovered = $0 }
     }
 }
@@ -193,7 +192,6 @@ struct HomeLocationView: View {
     @State private var isHovered = false
 
     var body: some View {
-        let look = Theme.current.style.toolbar.locationControl
         Button(action: action) {
             HStack(spacing: Metrics.ControlHeight.symbolSpacing) {
                 ToolbarSymbol("house")
@@ -218,7 +216,7 @@ struct HomeLocationView: View {
         .padding(.horizontal, Metrics.LocationControl.inset)
         .frame(height: Metrics.LocationControl.height)
         .quietControlSurface()
-        .onLip(look == .pillow ? CapsuleButtonAppearance(kind: .quiet, controlSize: .large).lip : nil, isPressed: false)
+        .onLip(CapsuleButtonAppearance(kind: .quiet, controlSize: .large).lip, isPressed: false)
         .fixedSize()
     }
 }
@@ -233,7 +231,6 @@ struct JumpField: View {
         JumpFieldView(keyCap: ActionKind.showCommandPalette.shortcut?.symbols) {
             context.actions.perform(.showCommandPalette)
         }
-        .environment(\.searchFieldIsRaised, PaneCards.floats)
     }
 }
 
@@ -244,7 +241,6 @@ struct JumpFieldView: View {
 
     let keyCap: String?
     var action: () -> Void = {}
-    @Environment(\.searchFieldIsRaised) private var isRaised
     @State private var isHovered = false
 
     var body: some View {
@@ -264,17 +260,10 @@ struct JumpFieldView: View {
         }
         .padding(.leading, 12)
         .padding(.trailing, 8)
-        .frame(width: Metrics.Toolbar.jumpFieldWidth, height: isRaised ? raised.capsuleHeight : Metrics.ControlHeight.height(for: .large))
+        .frame(width: Metrics.Toolbar.jumpFieldWidth, height: raised.capsuleHeight)
         .background {
-            if isRaised {
-                Color.clear
-                    .surface(.quiet, elevation: .quiet)
-            } else {
-                // A flat quiet capsule, as the controls beside it in the
-                // toolbar.
-                Color.clear
-                    .quietControlSurface()
-            }
+            Color.clear
+                .surface(.quiet, elevation: .quiet)
         }
         .overlay(
             Capsule(style: .circular)
@@ -282,7 +271,7 @@ struct JumpFieldView: View {
                 .hoverMotion(isHovered)
                 .allowsHitTesting(false)
         )
-        .onLip(isRaised ? raised.lip : nil, isPressed: false)
+        .onLip(raised.lip, isPressed: false)
         .contentShape(Capsule(style: .circular))
         .onTapGesture(perform: action)
         .onHover { isHovered = $0 }

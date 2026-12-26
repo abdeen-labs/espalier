@@ -74,11 +74,11 @@ nonisolated struct PullRequestRowContent: Sendable, Equatable {
     }
 }
 
-/// A pull request in the sidebar: its checks (or the pull request symbol,
-/// in the pull requests' plum or plain gray, `SidebarThemeStyle.rowSymbols`;
-/// the accent while selected), its number, its title (the current
-/// branch's semibold, a selected one medium), and Draft for a draft. The
-/// checks changing state replace their glyph's symbol over 0.15 s.
+/// A pull request in the sidebar: its checks (or the pull request symbol, in
+/// the pull requests' plum, or the selection's symbol color while selected),
+/// its number, its title (the current branch's semibold, a selected one
+/// bold), and Draft for a draft. The checks changing state replace their
+/// glyph's symbol over 0.15 s.
 struct PullRequestRow: View {
     let content: PullRequestRowContent
     @Environment(\.dateTimeFormatting) private var formatting
@@ -103,7 +103,7 @@ struct PullRequestRow: View {
             .frame(width: Metrics.Sidebar.symbolWidth)
             Text(verbatim: "#\(content.number)")
                 .font(Typography.count)
-                .foregroundStyle(.sidebarRowCount(isSelected: isSelected))
+                .foregroundStyle(.text3)
             Text(content.title)
                 .font(SidebarRowFont.title(isSelected: isSelected, isEmphasized: content.isCurrent))
                 .foregroundStyle(.sidebarRowText(isSelected: isSelected))
@@ -135,12 +135,9 @@ struct PullRequestRow: View {
     }
 
     /// The pull request symbol's color: the selection's, else the pull
-    /// requests' plum where the theme colors row symbols.
+    /// requests' plum.
     private var symbolColor: Color {
-        if isSelected || Theme.current.style.sidebar.rowSymbols == .plain {
-            return .sidebarRowIcon(isSelected: isSelected)
-        }
-        return Color(nsColor: PlaceIdentity.pullRequests.color)
+        isSelected ? .sidebarRowIcon(isSelected: true) : Color(nsColor: PlaceIdentity.pullRequests.color)
     }
 }
 

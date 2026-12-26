@@ -11,7 +11,7 @@ extension Metrics.Graph {
     static let dash: [CGFloat] = [2, 2]
     /// The working copy is a ring: the radius of its stroke's center line,
     /// and its stroke, thinner than a line, so its dashes read as dashes.
-    static var workingCopyRadius: CGFloat { Metrics.HistoryRows.isRoomy ? 6 : 5.25 }
+    static let workingCopyRadius: CGFloat = 6
     static let workingCopyStroke: CGFloat = 2
     /// A dimmed track's opacity while another track is hovered.
     static let hoverDimming: CGFloat = 0.4
@@ -26,12 +26,11 @@ extension Metrics.Graph {
 
     /// A node is a dot: a commit's, a merge's (with a hole), the current
     /// tip's, and the hole's radius in each, with a gap of the row's
-    /// background around them, larger in roomy rows than in compact ones
-    /// (`HistoryThemeStyle.rows`).
-    static var dotRadius: CGFloat { Metrics.HistoryRows.isRoomy ? 6 : 5 }
-    static var headDotNodeRadius: CGFloat { Metrics.HistoryRows.isRoomy ? 7.5 : 6.5 }
-    static var mergeHoleRadius: CGFloat { Metrics.HistoryRows.isRoomy ? 2.5 : 2.25 }
-    static var headHoleRadius: CGFloat { Metrics.HistoryRows.isRoomy ? 3 : 2.5 }
+    /// background around them.
+    static let dotRadius: CGFloat = 6
+    static let headDotNodeRadius: CGFloat = 7.5
+    static let mergeHoleRadius: CGFloat = 2.5
+    static let headHoleRadius: CGFloat = 3
     static let dotGap: CGFloat = 2
 }
 
@@ -198,31 +197,14 @@ struct GraphDot: Equatable {
         // The gap is opaque whatever the node's opacity, so dimmed dots
         // still hide the lines' ends.
         context.setAlpha(1)
-        context.knockOutEllipse(in: circle(clearance(scale: scale, extraStroke: extraStroke)), background: background)
+        context.setFillColor(background)
+        context.fillEllipse(in: circle(clearance(scale: scale, extraStroke: extraStroke)))
         context.setAlpha(opacity)
         context.setFillColor(color)
         context.fillEllipse(in: circle(radius))
         if let hole {
-            context.knockOutEllipse(in: circle(hole * scale), background: background)
+            context.setFillColor(background)
+            context.fillEllipse(in: circle(hole * scale))
         }
-    }
-}
-
-extension CGContext {
-    /// Fills the ellipse in `rect` with `background`: a gap or hole a node
-    /// makes in what's drawn. A clear background (a clear pane's, Frost's)
-    /// clears what's drawn there instead, as far as the context's alpha, so
-    /// what's behind the drawing shows (a selected row's fill).
-    nonisolated func knockOutEllipse(in rect: CGRect, background: CGColor) {
-        guard background.alpha == 0 else {
-            setFillColor(background)
-            fillEllipse(in: rect)
-            return
-        }
-        saveGState()
-        setBlendMode(.destinationOut)
-        setFillColor(gray: 0, alpha: 1)
-        fillEllipse(in: rect)
-        restoreGState()
     }
 }

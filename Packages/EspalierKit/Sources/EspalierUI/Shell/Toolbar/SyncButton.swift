@@ -635,8 +635,7 @@ public struct SyncButtonView: View {
 
     /// The symbol (with the failure badge drawn into it, so it survives
     /// menu and toolbar labels, which keep only an image and a title), the
-    /// title, and its counts, in a pill or as text in the theme's way
-    /// (`ToolbarThemeStyle.syncCounts`) ("Push origin ↑2").
+    /// title, and its counts in a pill ("Push origin ↑2").
     private func label(kind: CapsuleButtonKind, detail: String, drawsArc: Bool) -> some View {
         let symbolColor: NSColor = kind == .prominent ? Palette.buttonText : Palette.text2
         return HStack(spacing: Metrics.ControlHeight.symbolSpacing) {
@@ -647,30 +646,18 @@ public struct SyncButtonView: View {
                 .lineLimit(1)
                 .contentTransition(motion.animates ? .numericText() : .identity)
             if let counts = state.countsText(numberFormat) {
-                // The counts roll to a new value over 0.2 s (a commit adds
-                // one to push).
-                switch Theme.current.style.toolbar.syncCounts {
-                case .pill:
-                    // In a pill of the capsule's own ink.
-                    Text(counts)
-                        .font(Typography.sans(size: 11, weight: .heavy, relativeTo: .callout))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                        .contentTransition(motion.animates ? .numericText() : .identity)
-                        .motion(Motion.kindChange, value: counts)
-                        .padding(.horizontal, 6)
-                        .frame(height: Metrics.CandyPills.countHeight)
-                        .background(Capsule(style: .circular).fill(countPillFill(kind)))
-                case .text:
-                    Text(counts)
-                        .font(Typography.aheadCount)
-                        .opacity(0.9)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .contentTransition(motion.animates ? .numericText() : .identity)
-                        .motion(Motion.kindChange, value: counts)
-                }
+                // In a pill of the capsule's own ink. The counts roll to a
+                // new value over 0.2 s (a commit adds one to push).
+                Text(counts)
+                    .font(Typography.sans(size: 11, weight: .heavy, relativeTo: .callout))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .contentTransition(motion.animates ? .numericText() : .identity)
+                    .motion(Motion.kindChange, value: counts)
+                    .padding(.horizontal, 6)
+                    .frame(height: Metrics.CandyPills.countHeight)
+                    .background(Capsule(style: .circular).fill(countPillFill(kind)))
             }
         }
         .accessibilityElement(children: .ignore)

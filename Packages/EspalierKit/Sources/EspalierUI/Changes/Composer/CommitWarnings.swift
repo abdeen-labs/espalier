@@ -137,8 +137,7 @@ extension Tip {
 }
 
 /// The warning above the commit button: a friendly banner with its symbol
-/// and the text with its links, or the symbol and the text in a row, as the
-/// theme has it.
+/// and the text with its links.
 public struct CommitWarningView: View {
     private let warning: CommitWarning
     private let onLink: (URL) -> Void
@@ -153,25 +152,14 @@ public struct CommitWarningView: View {
 
     /// Tomato for rules the user can't bypass, honey otherwise.
     public var body: some View {
-        Group {
-            if ComposerView.isSplit {
-                HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall) {
-                    Image(systemName: symbol)
-                        .foregroundStyle(Color(espalier: warning.isError ? Palette.error : Palette.warning))
-                        .accessibilityLabel(warning.isError ? "Error" : "Warning")
-                    message
-                }
-            } else {
-                let color = warning.isError ? Palette.error : Palette.warningMark
-                SoftBanner(color: color) {
-                    SoftBannerSymbol(symbol, color: color)
-                        .accessibilityElement()
-                        .accessibilityLabel(warning.isError ? "Error" : "Warning")
-                } message: {
-                    message
-                        .foregroundStyle(.text)
-                }
-            }
+        let color = warning.isError ? Palette.error : Palette.warningMark
+        SoftBanner(color: color) {
+            SoftBannerSymbol(symbol, color: color)
+                .accessibilityElement()
+                .accessibilityLabel(warning.isError ? "Error" : "Warning")
+        } message: {
+            message
+                .foregroundStyle(.text)
         }
         .accessibilityElement(children: .combine)
     }

@@ -1,8 +1,8 @@
 // The pillow: a big prominent button, a rounded rectangle 44 high in the
-// prominent fill, that stands on a lip a shade deeper (where the theme
-// gives controls one) and sinks onto it as it's pressed. Commit is one. Its
-// label is the caller's; hover lightens it, a press darkens it at once and
-// eases back, and with keyboard focus it shows Espalier's ring.
+// prominent fill, that stands on a lip a shade deeper and sinks onto it as
+// it's pressed. Commit is one. Its label is the caller's; hover lightens it,
+// a press darkens it at once and eases back, and with keyboard focus it shows
+// Espalier's ring.
 
 import AppKit
 import SwiftUI
@@ -71,11 +71,9 @@ private struct PillowLip: ViewModifier {
             .offset(y: isPressed && isEnabled ? depth * 0.7 : 0)
             .pressMotion(isPressed)
             .background {
-                if depth > 0 {
-                    RoundedRectangle(cornerRadius: Metrics.PillowButtons.radius, style: .continuous)
-                        .fill(Color(nsColor: Metrics.PillowButtons.lipColor))
-                        .offset(y: isEnabled ? depth : 0)
-                }
+                RoundedRectangle(cornerRadius: Metrics.PillowButtons.radius, style: .continuous)
+                    .fill(Color(nsColor: Metrics.PillowButtons.lipColor))
+                    .offset(y: isEnabled ? depth : 0)
             }
     }
 }
@@ -92,14 +90,8 @@ extension View {
             .frame(height: Metrics.PillowButtons.height)
             .frame(maxWidth: .infinity)
             .background {
-                let shape = RoundedRectangle(cornerRadius: Metrics.PillowButtons.radius, style: .continuous)
-                if let shadow = Theme.current.controls.prominentShadow {
-                    // The theme's shadow under a prominent control.
-                    shape.fill(Color(nsColor: Palette.button))
-                        .shadow(color: Color(nsColor: shadow), radius: 1, y: 1)
-                } else {
-                    shape.fill(Color(nsColor: Palette.button))
-                }
+                RoundedRectangle(cornerRadius: Metrics.PillowButtons.radius, style: .continuous)
+                    .fill(Color(nsColor: Palette.button))
             }
     }
 }
@@ -110,11 +102,9 @@ extension Metrics {
         public static let height: CGFloat = 44
         public static let radius: CGFloat = 15
         public static let horizontalPadding: CGFloat = 16
-        /// The lip's depth: the theme's controls' lip, a little deeper for
-        /// a bigger button.
-        public static var lip: CGFloat {
-            Theme.current.controls.lip * 1.5
-        }
+        /// The lip's depth: a capsule button's, a little deeper for a bigger
+        /// button.
+        public static let lip: CGFloat = Metrics.ControlHeight.lip * 1.5
 
         /// The lip: the prominent fill a shade deeper.
         public static var lipColor: NSColor {

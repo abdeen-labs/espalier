@@ -1032,7 +1032,7 @@ private struct BranchGroupCount: View {
     var body: some View {
         Text(verbatim: formatCount(count, numberFormat))
             .font(Typography.count)
-            .foregroundStyle(.sidebarRowCount(isSelected: false))
+            .foregroundStyle(.text3)
             .contentTransition(motion.animates ? .numericText() : .identity)
             .motion(Motion.kindChange, value: count)
     }

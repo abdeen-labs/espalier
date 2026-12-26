@@ -41,13 +41,9 @@ public struct KeyCap: View {
 
 extension EnvironmentValues {
     /// Whether a capsule search field is drawn as a quiet capsule, raised,
-    /// rather than on the `field` fill: on the floating layout's backdrop,
-    /// beside quiet capsules.
+    /// rather than on the `field` fill: on the backdrop, beside quiet
+    /// capsules.
     @Entry public var searchFieldIsRaised = false
-    /// Whether a capsule search field sits on the window's chrome (the
-    /// toolbar, the sidebar), beside quiet capsules: where it isn't raised,
-    /// it's drawn on their fill rather than on the `field` fill.
-    @Entry public var searchFieldIsOnChrome = false
 }
 
 /// A capsule search or filter field: a magnifying glass, the field, and a
@@ -68,7 +64,6 @@ public struct CapsuleSearchField: View {
     @State private var focusRequests = 0
     @Environment(\.controlSize) private var controlSize
     @Environment(\.searchFieldIsRaised) private var isRaised
-    @Environment(\.searchFieldIsOnChrome) private var isOnChrome
     @Environment(\.motion) private var motion
 
     /// - Parameters:
@@ -132,11 +127,6 @@ public struct CapsuleSearchField: View {
                 // backdrop.
                 Color.clear
                     .surface(.quiet, elevation: .quiet)
-            } else if isOnChrome {
-                // A flat quiet capsule, as the controls beside it on the
-                // chrome.
-                Color.clear
-                    .quietControlSurface()
             } else {
                 Capsule(style: .circular).fill(.field)
             }

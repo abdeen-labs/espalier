@@ -1,8 +1,7 @@
 // Home's pieces: a card of Needs You (its head with Dismiss, headline with
-// its time, peek, and the next step beside the pending counts), the same as
-// a plain row where the theme draws plainly, In Progress's rows, and
-// Quiet's repositories, a group for each owner, the ones with dismissed
-// work saying so.
+// its time, peek, and the next step beside the pending counts), In Progress's
+// smaller cards, and Quiet's repositories, a group for each owner, the ones
+// with dismissed work saying so.
 
 import EspalierCore
 import EspalierSupport
@@ -88,61 +87,6 @@ extension View {
     }
 }
 
-/// A piece of work that needs the user, as a plain row split from the next
-/// by a hairline: the repository and the branch, then the headline and its
-/// peek; the counts and the next step at the trailing edge. The focused row
-/// is selected.
-struct HomeCardRow: View {
-    let card: HomeCard
-    let actions: HomeViewActions
-    @Environment(\.numberFormat) private var numberFormat
-
-    var body: some View {
-        HStack(spacing: Metrics.insetMedium) {
-            VStack(alignment: .leading, spacing: Metrics.grid) {
-                HStack(spacing: Metrics.insetSmall) {
-                    HomeRepositoryTitle(title: card.title, owner: card.owner, font: Typography.row.weight(.semibold))
-                    if let branch = card.branch {
-                        HomeBranchView(branch: branch)
-                    }
-                    if card.isUnseen {
-                        HomeUnseenDot()
-                    }
-                }
-                HStack(spacing: Metrics.Home.symbolSpacing) {
-                    HomeHeadlineLine(card: card, font: Typography.secondary)
-                        .layoutPriority(1)
-                    if let peek = card.peek.summary(numberFormat) {
-                        Text(peek)
-                            .font(Typography.secondary)
-                            .foregroundStyle(.text3)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                }
-            }
-            Spacer(minLength: Metrics.insetSmall)
-            HomePendingCounts(card: card)
-            HomeStepButton(card: card, takeStep: actions.takeStep)
-                .controlSize(.small)
-            HomeDismissButton {
-                actions.dismiss(card.id)
-            }
-        }
-        .padding(.vertical, Metrics.Home.plainRowPadding)
-        .selectableRow(isSelected: card.isFocused)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            actions.open(card.id)
-        }
-        .contextMenuCard {
-            actions.menu(card.id)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text(verbatim: card.title))
-    }
-}
-
 /// The repository's title, and its owner (or its folder) in tertiary text
 /// where the title is ambiguous. The owner is at most
 /// `Metrics.Home.ownerMaxWidth` wide and gives way first, cut at its head so
@@ -188,8 +132,8 @@ struct HomeCappedWidth: Layout {
     }
 }
 
-/// A branch as the theme labels one: a candy pill in its color, or its name
-/// in the code font; a detached HEAD's short SHA in the code font.
+/// A branch: a candy pill in its color, or a detached HEAD's short SHA in the
+/// code font.
 struct HomeBranchView: View {
     let branch: HomeBranchLabel
     /// The pill's size: a card's, or a row's.
@@ -197,7 +141,7 @@ struct HomeBranchView: View {
 
     var body: some View {
         Group {
-            if branch.isDetached || HomeThemeStyle.current.branchLabel == .monospaced {
+            if branch.isDetached {
                 Text(branch.text)
                     .font(Typography.sha(weight: .medium))
                     .foregroundStyle(.text2)
@@ -245,7 +189,6 @@ struct HomeDismissButton: View {
 /// secondary text. The time ticks once a minute.
 struct HomeHeadlineLine: View {
     let card: HomeCard
-    var font: Font = Typography.row
     @Environment(\.scheduler) private var scheduler
     @Environment(\.numberFormat) private var numberFormat
     @Environment(\.dateTimeFormatting) private var formatting
@@ -260,7 +203,7 @@ struct HomeHeadlineLine: View {
                 .frame(width: Metrics.symbolWidth)
                 .accessibilityHidden(true)
             Text(card.headline.title(numberFormat))
-                .font(font.weight(.semibold))
+                .font(Typography.row.weight(.semibold))
                 .foregroundStyle(.text)
                 .lineLimit(1)
                 .layoutPriority(1)
@@ -268,7 +211,7 @@ struct HomeHeadlineLine: View {
             TimelineView(.everyMinute) { _ in
                 if let detail = detail(now: scheduler.now) {
                     Text(detail)
-                        .font(font)
+                        .font(Typography.row)
                         .foregroundStyle(.text2)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -350,8 +293,8 @@ struct HomePeekView: View {
                 .font(Typography.secondary)
                 .foregroundStyle(.text)
                 .lineLimit(2)
-        case .merged:
-            Text(peek.summary(numberFormat) ?? "")
+        case .merged(let keepsWorktree):
+            Text(keepsWorktree ? "Its worktree and branch are still on this Mac." : "Its branch is still on this Mac.")
                 .font(Typography.secondary)
                 .foregroundStyle(.text2)
         }
@@ -378,27 +321,6 @@ nonisolated extension Metrics.Home {
     /// A commit to push's ring, and its line.
     public static let commitBullet: CGFloat = 7
     public static let commitBulletLineWidth: CGFloat = 1.5
-}
-
-extension HomePeek {
-    /// The peek in one line, for a plain row: the files' names, the commits'
-    /// subjects, the pull request's title, or what's left of merged work.
-    func summary(_ format: NumberFormat) -> String? {
-        switch self {
-        case .none:
-            return nil
-        case .files(let files, let more):
-            let names = files.map { POSIXPath.basename($0.path) }.joined(separator: ", ")
-            return more > 0 ? "\(names), and \(formatCount(more, format)) more" : names
-        case .commits(let subjects, let more):
-            let joined = subjects.joined(separator: ", ")
-            return more > 0 ? "\(joined), and \(formatCount(more, format)) more" : joined
-        case .pullRequest(let title):
-            return title
-        case .merged(let keepsWorktree):
-            return keepsWorktree ? "Its worktree and branch are still on this Mac." : "Its branch is still on this Mac."
-        }
-    }
 }
 
 extension FileStatusKind {
@@ -474,26 +396,17 @@ struct HomePendingCounts: View {
 
 // MARK: - In Progress
 
-/// In Progress: a small card for each piece of work, in Needs You's
-/// columns, or a row for each split by hairlines where the theme draws
-/// plainly.
+/// In Progress: a small card for each piece of work, in Needs You's columns.
 struct HomeProgressList: View {
     let rows: [HomeProgressRow]
     let actions: HomeViewActions
     @Environment(\.motion) private var motion
 
     var body: some View {
-        switch HomeThemeStyle.current.inProgress {
-        case .card:
-            HomeCardGrid(spacing: Metrics.Home.cardSpacing) {
-                ForEach(rows) { row in
-                    HomeProgressCard(row: row, actions: actions)
-                        .transition(motion.animates ? .opacity.combined(with: .scale(scale: Metrics.Home.arrivalScale)) : .identity)
-                }
-            }
-        case .hairlines:
-            HomeHairlineList(rows) { row in
-                HomeProgressRowView(row: row, actions: actions)
+        HomeCardGrid(spacing: Metrics.Home.cardSpacing) {
+            ForEach(rows) { row in
+                HomeProgressCard(row: row, actions: actions)
+                    .transition(motion.animates ? .opacity.combined(with: .scale(scale: Metrics.Home.arrivalScale)) : .identity)
             }
         }
     }
@@ -560,61 +473,6 @@ struct HomeProgressCard: View {
     }
 }
 
-/// One piece of work in progress, as a plain row: a pencil for work
-/// changing now, or a clock for work waiting on checks; the repository, the
-/// branch, the phase, and its detail at the trailing edge. A click opens it.
-struct HomeProgressRowView: View {
-    let row: HomeProgressRow
-    let actions: HomeViewActions
-    @State private var isHovered = false
-    @Environment(\.numberFormat) private var numberFormat
-
-    var body: some View {
-        Button {
-            actions.open(row.id)
-        } label: {
-            HStack(spacing: Metrics.Home.symbolSpacing + 3) {
-                Image(systemName: row.phase.mark.systemImage)
-                    .font(.system(size: Metrics.Home.markSize))
-                    .foregroundStyle(Color(espalier: row.phase.mark.color))
-                    .frame(width: Metrics.symbolWidth)
-                    .accessibilityHidden(true)
-                HomeRepositoryTitle(title: row.title, owner: row.owner, font: Typography.row.weight(.bold))
-                if let branch = row.branch {
-                    HomeBranchView(branch: branch)
-                }
-                Text(row.phase.title)
-                    .font(Typography.row)
-                    .foregroundStyle(.text)
-                    .lineLimit(1)
-                    .padding(.leading, Metrics.grid)
-                Spacer(minLength: Metrics.insetSmall)
-                if let detail = row.phase.detail(numberFormat) {
-                    Text(detail)
-                        .font(Typography.row)
-                        .foregroundStyle(.text2)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, Metrics.Home.rowPadding)
-            .frame(minHeight: Metrics.Home.progressRowHeight)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Metrics.Radius.row, style: .continuous)
-                    .fill(Color(espalier: Palette.hover))
-                    .opacity(isHovered ? 1 : 0)
-                    .hoverMotion(isHovered)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: Metrics.Radius.row, style: .continuous))
-        }
-        .buttonStyle(.bare(.rounded(Metrics.Radius.row)))
-        .onHover { isHovered = $0 }
-        .contextMenuCard {
-            actions.menu(row.id)
-        }
-    }
-}
-
 // MARK: - Quiet
 
 /// The Quiet section: "Quiet" with how many repositories are clean and in
@@ -674,8 +532,7 @@ struct HomeQuietGroups: View {
 }
 
 /// One owner's quiet repositories: the owner and how many there are, then a
-/// row for each. The group is a card on the backdrop, or sits under a
-/// hairline where the theme draws plainly.
+/// row for each. The group is a card on the backdrop.
 struct HomeQuietGroupView: View {
     let group: HomeQuietGroup
     let now: Date
@@ -684,20 +541,6 @@ struct HomeQuietGroupView: View {
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
-        switch HomeThemeStyle.current.quiet {
-        case .cards:
-            rows(dividesHeader: false)
-                .padding(Metrics.Home.quietGroupInset)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .environment(\.isInPaneCard, true)
-                .homeCardSurface(in: RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous))
-        case .hairlines:
-            rows(dividesHeader: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private func rows(dividesHeader: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: Metrics.insetSmall) {
                 // A folder is cut at its head, so the folder nearest the
@@ -716,9 +559,6 @@ struct HomeQuietGroupView: View {
             .frame(minHeight: Metrics.Home.quietHeaderHeight)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            if dividesHeader {
-                Hairline()
-            }
             ForEach(group.repositories) { repository in
                 HomeQuietRow(repository: repository, now: now) {
                     openRepository(repository.id)
@@ -727,6 +567,10 @@ struct HomeQuietGroupView: View {
                 }
             }
         }
+        .padding(Metrics.Home.quietGroupInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.isInPaneCard, true)
+        .homeCardSurface(in: RoundedRectangle(cornerRadius: Metrics.Radius.card, style: .continuous))
     }
 }
 

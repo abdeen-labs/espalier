@@ -189,35 +189,18 @@ public struct ChangesHeader: View {
         .accessibilityValue(content.title)
     }
 
-    /// How many go into the commit, in the accent, neutral while none do:
-    /// on a pill, or as text, as the theme has it
-    /// (`ChangesThemeStyle.included`). Its count rolls as checkboxes and
-    /// files change it (0.2 s).
+    /// How many go into the commit, on a pill in the accent, neutral while
+    /// none do. Its count rolls as checkboxes and files change it (0.2 s).
     private var includedPill: some View {
-        let color = content.includedCount > 0 ? Palette.accent : Palette.text3
-        return Group {
-            switch ChangesThemeStyle.current.included {
-            case .pill:
-                TintedPill(content.included, color: color)
-            case .text:
-                Text(verbatim: content.included)
-                    .font(Typography.secondary.weight(.medium))
-                    .foregroundStyle(Color(nsColor: color))
-                    .lineLimit(1)
-            }
-        }
+        TintedPill(content.included, color: content.includedCount > 0 ? Palette.accent : Palette.text3)
             .contentTransition(motion.animates ? .numericText() : .identity)
             .motion(Motion.kindChange, value: content.included)
             .accessibilityLabel(content.includedAccessibilityLabel)
     }
 
-    /// The title's font: the pane title's, 15 and bold, over stacked
-    /// cards; the row font, semibold, between hairlines.
+    /// The title's font: the pane title's, 15 and bold.
     static var titleFont: NSFont {
-        if ChangesThemeStyle.current.panes == .hairlines {
-            return AppKitTypography.row(weight: .semibold)
-        }
-        return AppKitTypography.sans(.title3, weight: .bold)
+        AppKitTypography.sans(.title3, weight: .bold)
     }
 }
 

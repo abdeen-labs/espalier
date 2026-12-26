@@ -31,8 +31,7 @@ nonisolated public enum StatusBarTone: Sendable, Equatable {
 }
 
 /// A bar across a place: a glyph, the title and up to two lines under it,
-/// and trailing controls, with a hairline under it (none in the floating
-/// layout, where the bar is a card).
+/// and trailing controls, on a card.
 public struct StatusBar<Glyph: View, Trailing: View>: View {
     private let tone: StatusBarTone
     private let title: String
@@ -112,10 +111,6 @@ public struct StatusBar<Glyph: View, Trailing: View>: View {
             .padding(.horizontal, Metrics.insetLarge)
             .frame(minHeight: Metrics.StatusBar.height)
             .background(Color(espalier: tone.fill).motion(Motion.arrive, value: tone))
-            // A card of its own in the floating layout, which needs none.
-            if !PaneCards.floats {
-                Hairline()
-            }
         }
         .accessibilityElement(children: .contain)
     }

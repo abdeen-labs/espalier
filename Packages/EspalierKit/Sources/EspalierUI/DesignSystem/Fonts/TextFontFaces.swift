@@ -1,10 +1,10 @@
-// The themes' faces: the bundled families (Resources/Fonts, registered for
-// the process before a face is first made). A theme sets its text face,
+// The theme's faces: the bundled families (Resources/Fonts, registered for
+// the process before a face is first made). The theme sets its text face,
 // every piece of the interface's text, and its code face, which draws
 // commit IDs, counts, ref tags, code, and terminal output (`ThemeFonts`).
 // Each face has a size scale, so it reads at about the size of the
-// system's font. A bundled face's weight is set on its weight axis, its
-// monos never join characters (`calt` and `liga` off: the diff shows exact
+// system's font. A bundled face's weight is set on its weight axis, a
+// mono never joins characters (`calt` and `liga` off: the diff shows exact
 // characters), and it falls back on the system font's cascade list, so a
 // missing glyph (CJK, emoji, arrows) takes the same font, and line height,
 // as it would in SF. Maple Mono's Arabic is the system's rounded Arabic
@@ -66,22 +66,11 @@ nonisolated struct BundledFace: Sendable, Hashable {
     let names: [Int: String]
     /// Whether the family is a variable font with a weight axis.
     let isVariable: Bool
-    /// The weight Regular (400) is drawn at: Geist's Medium (500), as its
-    /// own Regular reads thin at text sizes; 400 for the others.
-    let regularWeight: Int
     /// Whether it's monospaced: ligatures and contextual alternates off.
     let isMono: Bool
     /// Whether Arabic, which no bundled face has, is drawn in the system's
     /// rounded Arabic face in place of its plain one.
     var roundsArabic = false
-
-    static let geist = BundledFace(
-        family: "Geist",
-        names: [400: "Geist-Regular", 500: "Geist-Medium", 600: "Geist-SemiBold", 700: "Geist-Bold", 800: "Geist-ExtraBold", 900: "Geist-Black"],
-        isVariable: true,
-        regularWeight: 500,
-        isMono: false
-    )
 
     /// Allo, its roundness pinned at 100 and its optical size at 14 (the
     /// text cut) in the bundled file, so the family has one instance for
@@ -94,7 +83,6 @@ nonisolated struct BundledFace: Sendable, Hashable {
             700: "AlloVariable-Bold", 800: "AlloVariable-ExtraBold", 900: "AlloVariable-Black",
         ],
         isVariable: true,
-        regularWeight: 400,
         isMono: false
     )
 
@@ -105,32 +93,16 @@ nonisolated struct BundledFace: Sendable, Hashable {
         family: "Maple Mono NL",
         names: [400: "MapleMonoNL-Regular"],
         isVariable: true,
-        regularWeight: 400,
         isMono: true,
         roundsArabic: true
-    )
-
-    static let geistMono = BundledFace(
-        family: "Geist Mono",
-        names: [400: "GeistMono-Regular", 500: "GeistMono-Medium", 600: "GeistMono-SemiBold", 700: "GeistMono-Bold", 800: "GeistMono-ExtraBold", 900: "GeistMono-Black"],
-        isVariable: true,
-        regularWeight: 400,
-        isMono: true
     )
 
     /// The `wght` axis's tag.
     static let weightAxis: UInt32 = 0x7767_6874
 
-    /// The weight `weight` (100 to 900) is drawn at: Regular at the face's
-    /// regular weight, every other weight as is.
-    func drawnWeight(_ weight: Int) -> Int {
-        weight == 400 ? regularWeight : weight
-    }
-
-    /// The PostScript name for `weight` (100 to 900) as drawn: the nearest
-    /// the face has, the heavier of two as near.
+    /// The PostScript name for `weight` (100 to 900): the nearest the face
+    /// has, the heavier of two as near.
     func name(for weight: Int) -> String {
-        let weight = drawnWeight(weight)
         let nearest = names.keys.min { first, second in
             let a = abs(first - weight)
             let b = abs(second - weight)
@@ -149,7 +121,7 @@ nonisolated struct BundledFace: Sendable, Hashable {
         }
         var attributes: [NSFontDescriptor.AttributeName: Any] = [.name: name(for: weight)]
         if isVariable {
-            attributes[.variation] = [NSNumber(value: Self.weightAxis): NSNumber(value: drawnWeight(weight))]
+            attributes[.variation] = [NSNumber(value: Self.weightAxis): NSNumber(value: weight)]
         }
         if isMono {
             attributes[.featureSettings] = [
@@ -157,7 +129,7 @@ nonisolated struct BundledFace: Sendable, Hashable {
                 [NSFontDescriptor.FeatureKey.typeIdentifier: kContextualAlternatesType, NSFontDescriptor.FeatureKey.selectorIdentifier: kContextualAlternatesOffSelector],
             ]
         }
-        let arabic = roundsArabic ? Self.roundedArabic(weight: drawnWeight(weight)) : nil
+        let arabic = roundsArabic ? Self.roundedArabic(weight: weight) : nil
         attributes[.cascadeList] = (arabic.map { [$0] } ?? []) + Self.cascadeList
         let descriptor = NSFontDescriptor(fontAttributes: attributes)
         let font = NSFont(descriptor: descriptor, size: size)
@@ -226,7 +198,7 @@ nonisolated private struct FontKey: Hashable, Sendable {
     let weight: Int
 }
 
-/// A theme's face and its sizes against the system font's.
+/// One of the theme's faces and its sizes against the system font's.
 nonisolated struct ThemeFont: Sendable, Hashable {
     let face: BundledFace
     /// What the face's sizes are multiplied by, so it reads at about the
@@ -235,11 +207,9 @@ nonisolated struct ThemeFont: Sendable, Hashable {
 
     static let allo = ThemeFont(face: .allo, scale: 1.02)
     static let mapleMono = ThemeFont(face: .mapleMono, scale: 1.04)
-    static let geist = ThemeFont(face: .geist, scale: 1)
-    static let geistMono = ThemeFont(face: .geistMono, scale: 1)
 }
 
-/// A theme's fonts: the text face for the interface, the code face for
+/// The theme's fonts: the text face for the interface, the code face for
 /// what's drawn monospaced.
 nonisolated struct ThemeFonts: Sendable, Hashable {
     let text: ThemeFont

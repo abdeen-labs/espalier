@@ -53,18 +53,8 @@
   using OpenAI, Anthropic, Azure OpenAI, or a local model on your Mac. API
   keys stay in your Keychain, and nothing is sent unless you configure a
   provider.
-- **Customizable interface.** Choose between two themes (Default and
-  Frost), pick an accent color and a background tint, and match your Mac's
-  light or dark appearance.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/frost-dark.webp">
-    <img src=".github/readme/frost-light.webp" alt="Espalier using the Frost theme" width="64%">
-  </picture>
-</p>
-
-<p align="center"><sub>The Frost theme</sub></p>
+- **Customizable interface.** Pick an accent color and a background tint, and
+  match your Mac's light or dark appearance.
 
 ## Building
 

@@ -346,7 +346,7 @@ final class SimpleRowCellView: NSTableCellView {
         let avatarFrame = CGRect(x: avatarX, y: ((height - avatar) / 2).rounded(), width: avatar, height: avatar)
         avatarView.frame = avatarFrame
         mergeSymbol.frame = avatarFrame
-        mergeSymbol.layer?.cornerRadius = AvatarClipShape.cornerRadius(Theme.current.avatarShape, side: avatar)
+        mergeSymbol.layer?.cornerRadius = avatar / 2
         mergeSymbol.layer?.backgroundColor = Palette.field.resolved(in: AppearanceVariant.of(effectiveAppearance)).cgColor
         let leading = avatarFrame.maxX + row.spacing
 

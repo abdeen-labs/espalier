@@ -1,6 +1,6 @@
 // Espalier's colors. Every color is a dynamic NSColor with light, dark, and
 // Increase Contrast variants, resolved where they're drawn, and comes from
-// the current design theme (Themes/).
+// the current theme (Themes/).
 
 import AppKit
 import SwiftUI
@@ -132,12 +132,6 @@ nonisolated public enum Palette {
 
     /// Content panes and the toolbar.
     public static var background: NSColor { Theme.current.background }
-    /// What the panes in the main window's content fill with: clear in
-    /// Frost, whose card is glass, else `background`.
-    public static var pane: NSColor { Theme.current.pane }
-    /// The content's card, and a card on a pane (the commit message):
-    /// `background`, at 40% over the glass in Frost.
-    public static var cardFill: NSColor { Theme.current.cardFill }
     /// The sidebar.
     public static var sidebar: NSColor { Theme.current.sidebar }
     /// Search fields, segmented tracks, neutral chips.
@@ -146,8 +140,7 @@ nonisolated public enum Palette {
     public static var hunk: NSColor { Theme.current.hunk }
     /// A hovered row.
     public static var hover: NSColor { Theme.current.hover }
-    /// The sidebar's selected item: Default's is the butter highlight,
-    /// Frost's a neutral wash.
+    /// The sidebar's selected item: the butter highlight.
     public static var sidebarSelection: NSColor { Theme.current.sidebarSelection }
     /// Dividers and hairlines.
     public static var line: NSColor { Theme.current.line }
@@ -171,8 +164,8 @@ nonisolated public enum Palette {
 
     // MARK: Text input
 
-    /// Selected text where the text has focus: a wash of the accent
-    /// (Default's 18%, 28% in dark).
+    /// Selected text where the text has focus: the accent at 18% (28% in
+    /// dark).
     public static var textSelection: NSColor { Theme.current.textSelection }
     /// Selected text where the text doesn't have focus, or its window isn't
     /// key: a neutral wash, black 8% (white 8% in dark).
@@ -190,19 +183,18 @@ nonisolated public enum Palette {
     /// Selection, checkboxes, included lines: the palette's accent.
     public static var accent: NSColor { Theme.current.accent }
 
-    /// Links: the theme's link color, else the accent.
+    /// Links: the palette's ink, a little deeper than the accent.
     public static var link: NSColor { Theme.current.link }
 
-    /// Selected rows and chips: Default's butter highlight; Frost's a
-    /// neutral wash.
+    /// Selected rows and chips: the butter highlight.
     public static var accentSoft: NSColor { Theme.current.accentSoft }
 
     /// The commit message field that has focus: the accent at 6% (10% in
     /// dark), fainter than a selection.
     public static var accentFaint: NSColor { Theme.current.accentFaint }
 
-    /// The diff's included line number cells: the accent at 16% (24% in
-    /// dark; Default's 18% and 26%).
+    /// The diff's included line number cells: the accent at 18% (26% in
+    /// dark).
     public static var accentMid: NSColor { Theme.current.accentMid }
 
     /// The prominent fill, one action per area: the palette's.
