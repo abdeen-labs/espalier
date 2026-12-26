@@ -16,7 +16,11 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
-## [1.8.5] - 2026-12-26
+## [1.9] - 2026-12-26
+
+### Removed
+
+- The Frost theme. Espalier has one theme now, and Settings ▸ Appearance still has every palette and background tint.
 
 ### Fixed
 
@@ -414,8 +418,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.5...HEAD
-[1.8.5]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.8.5
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.9...HEAD
+[1.9]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.9
 [1.8.4]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...v1.8.4
 [1.8.3]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...v1.8.2

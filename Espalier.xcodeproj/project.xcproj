@@ -93,7 +93,7 @@
           "$(inherited)",
           "@executable_path/../Frameworks",
         ],
-        "MARKETING_VERSION": "1.8.5",
+        "MARKETING_VERSION": "1.9",
         "PRODUCT_BUNDLE_IDENTIFIER[config=Debug]": "dev.abdeen.espalier.debug",
         "PRODUCT_BUNDLE_IDENTIFIER[config=Release]": "dev.abdeen.espalier",
         "PRODUCT_NAME": "$(TARGET_NAME)",
