@@ -764,16 +764,16 @@ struct SidebarListStyler: NSViewRepresentable {
             return nil
         }
 
+        /// The nearest table beside this view in its column: a split
+        /// view's other columns have tables of their own (a pull request's
+        /// files), and the sidebar's may not be there (while it's hidden).
         private func nearestTable() -> NSTableView? {
             var child: NSView = self
-            while let parent = child.superview {
+            while let parent = child.superview, !(parent is NSSplitView) {
                 for sibling in parent.subviews where sibling !== child {
                     if let table = Self.table(in: sibling) {
                         return table
                     }
-                }
-                if parent is NSSplitView {
-                    return nil
                 }
                 child = parent
             }

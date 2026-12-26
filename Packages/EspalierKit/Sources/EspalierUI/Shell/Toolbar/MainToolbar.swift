@@ -51,6 +51,7 @@ struct MainToolbar: CustomizableToolbarContent {
             if let repository = usableRepository {
                 PullRequestChip(repository: repository)
                     .controlSize(.large)
+                    .padding(.leading, Metrics.Toolbar.pullRequestSpacing)
             }
         }
         .sharedBackgroundVisibility(.hidden)

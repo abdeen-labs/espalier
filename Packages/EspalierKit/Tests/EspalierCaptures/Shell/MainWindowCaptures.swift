@@ -3,9 +3,10 @@
 // diff, History with Commit Info (and under Reduce Transparency, where the
 // inset card layout's chrome is opaque), History with the sidebar hidden
 // (Changes | History in the toolbar), History beside the icons style's
-// rail, with and without Commit Info, and a merge's conflicts in Changes
-// (the conflicted file's conflicts as blocks); and the rail's Branches and
-// Tags popovers.
+// rail, with and without Commit Info, a merge's conflicts in Changes
+// (the conflicted file's conflicts as blocks), and a branch with a pull
+// request (its chip in the toolbar); and the rail's Branches and Tags
+// popovers.
 // The window stays up while its split view, toolbar, and diff finish, so
 // it's drawn in the run's look: the default look shows the panes as cards
 // on the backdrop, and `--look frost` in one card inset in the glass chrome
@@ -16,6 +17,7 @@ import AppKit
 import EspalierCoreTestSupport
 import EspalierSupport
 import Foundation
+import GitHubKit
 import GitKit
 import SwiftUI
 import Testing
@@ -159,6 +161,22 @@ extension MainToolbarWindows {
                 await captureWindow(fixture.context, named: "changes-conflicts", showsDiff: true)
                 await fixture.settle()
             }
+        }
+
+        @Test("a branch with a pull request: its chip after the location control")
+        func pullRequestChip() async throws {
+            let window = try await GitHubCaptureFixtures.Window.make { local in
+                try await GitHubCaptureFixtures.pushFeature(local)
+                _ = try await runGit(["checkout", "--track", "origin/feature"], local)
+            }
+            let head = JSCompat.trim(try await runGit(["rev-parse", "origin/feature"], window.local))
+            GitHubCaptureFixtures.mockChecks(window.harness.gitHub)
+            await window.open([GitHubCaptureFixtures.apiPullRequest(5, title: "Add a feature", head: "feature", headSHA: head)])
+            let pullRequest = try #require(window.model.gitHub.currentPullRequest)
+            window.context.state.select(.pullRequest(number: pullRequest.pullRequestNumber), in: window.model.id)
+            await window.settle()
+            await captureWindow(window.context, named: "pull-request", showsDiff: true)
+            await window.settle()
         }
     }
 }

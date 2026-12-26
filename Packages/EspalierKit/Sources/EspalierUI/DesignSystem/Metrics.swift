@@ -108,6 +108,8 @@ public enum Metrics {
         public static let searchWidth: CGFloat = 250
         /// Between the search field and the sync button after it.
         public static let searchSpacing: CGFloat = 10
+        /// Between the location control and the pull request chip after it.
+        public static let pullRequestSpacing: CGFloat = 10
     }
 
     /// The sidebar.

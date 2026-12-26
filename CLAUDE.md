@@ -199,10 +199,10 @@ My rule: rigor where a mistake hurts users, not everywhere.
   past the end and back, frame by frame. AppKit's momentum carries content
   past an end even with elasticity off, and its responsive scrolling shows
   that before the main thread can undo it.
-  - An AppKit list (Changes' files, History's lists, a commit's files, the
-    diff) is in an `UnbouncedScrollView`: its clip view never takes an
-    origin outside the content, and it opts out of responsive scrolling.
-    It never shows the bug.
+  - An AppKit list (Changes' files, History's lists, a commit's or pull
+    request's files, the diff) is in an `UnbouncedScrollView`: its clip view
+    never takes an origin outside the content, and it opts out of responsive
+    scrolling. It never shows the bug.
   - SwiftUI's `ScrollView` and `List` make their own scroll view, so they
     take a pin, `unbouncedScrollContent()` or `unbouncedList()`, which puts
     the content back after it moves. It can't opt them out of responsive

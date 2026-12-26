@@ -8,7 +8,9 @@
 // checks, and pending ones with their glyphs' tooltips), and the pull
 // request's place built from the models: its overview beside "Changes Not
 // Available", beside its files and the first file's diff, beside a search
-// that hides the first file, and beside one that matches no file.
+// that hides the first file, and beside one that matches no file; and the
+// header over its files, with small and large counts, in columns from the
+// narrowest to the widest.
 
 import AppKit
 @testable import EspalierCore
@@ -368,6 +370,28 @@ struct PullRequestCaptures {
                 && (!showsDiff || stage.views(DiffTableView.self).contains { $0.numberOfRows > 0 })
         }
         await window.settle()
+    }
+
+    @Test("the header over the files: small and large counts, and a search's, in columns from the narrowest to the widest")
+    func filesHeader() {
+        let column = Metrics.Column.commitFileList
+        let headers = HStack(alignment: .top, spacing: Metrics.insetMedium) {
+            ForEach([column.min, column.ideal, 216, column.max ?? column.ideal], id: \.self) { width in
+                VStack(spacing: 0) {
+                    ChangedFilesHeader(title: "3 files changed", linesAdded: 12, linesDeleted: 4)
+                    Hairline()
+                    ChangedFilesHeader(title: "140 files changed", linesAdded: 14_064, linesDeleted: 13_916)
+                    Hairline()
+                    ChangedFilesHeader(title: "28 of 140 files changed", linesAdded: 14_064, linesDeleted: 13_916)
+                    Hairline()
+                    ChangedFilesHeader(title: "1 file changed", linesAdded: 0, linesDeleted: 0)
+                }
+                .frame(width: width)
+                .background(Color(nsColor: Palette.pane))
+            }
+        }
+        .padding(Metrics.insetMedium)
+        capture(headers, named: "files-header", area: area)
     }
 
     @Test("the place: a pull request whose head isn't in the repository, Changes Not Available beside its overview")

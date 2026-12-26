@@ -640,34 +640,6 @@ private struct PullRequestFilesAndDiff: View {
     }
 }
 
-/// A changed file, as the pull request's lists show it.
-nonisolated struct ChangedFileRowContent: Sendable, Equatable, Identifiable {
-    var id: String
-    var path: String
-    var oldPath: String?
-    var status: FileStatusKind
-
-    init(id: String, path: String, oldPath: String? = nil, status: FileStatusKind) {
-        self.id = id
-        self.path = path
-        self.oldPath = oldPath
-        self.status = status
-    }
-
-    init(_ file: CommittedFileChange) {
-        self.init(id: file.id, path: file.path, oldPath: file.status.oldPath, status: FileStatusKind(file.status))
-    }
-
-    var fileName: String {
-        POSIXPath.basename(path)
-    }
-
-    var directory: String {
-        let directory = POSIXPath.dirname(path)
-        return directory == "." ? "" : directory
-    }
-}
-
 /// The files a pull request (or its preview) changes: the count and the
 /// lines added and removed, then the files matching the filter, with a
 /// file menu (Show in Finder, Open in the editor, Open with Default App,
@@ -702,34 +674,13 @@ struct ChangedFilesList: View {
                     CenteredMessage("No Matching Files", systemImage: "magnifyingglass", description: "No changed files match \u{201C}\(filter)\u{201D}.")
                         .fillingSpace()
                 } else {
-                    List(selection: Binding(
-                        get: { selection.file?.id },
-                        set: { id in
-                            select(id.flatMap { id in changeset.files.first { $0.id == id } })
-                        }
-                    )) {
-                        ForEach(files, id: \.id) { file in
-                            ChangedFileRow(content: ChangedFileRowContent(file))
-                                .selectableRow(isSelected: file.id == selection.file?.id)
-                                .contextMenuRow(file.id)
-                                .tag(file.id)
-                                .listRowInsets(Metrics.ListRow.insets(isFirst: file.id == files.first?.id, isLast: file.id == files.last?.id))
-                                .listRowSeparator(.hidden)
-                                .listRowBackground(Color.clear)
-                        }
-                    }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .unbouncedList(fadesEdges: true)
-                    .contextMenuCard(forSelectionType: String.self, selection: selection.file.map { [$0.id] } ?? []) { [context, menuContent] ids in
-                        if let menuContent, let id = ids.first, let file = changeset.files.first(where: { $0.id == id }) {
-                            CommittedFileContextMenu.content(menuContent(file), context: context)
-                        }
-                    } primaryAction: { ids in
-                        if let repositoryPath, let id = ids.first, let file = changeset.files.first(where: { $0.id == id }) {
-                            context.actions.perform(.openInEditor(path: POSIXPath.join(repositoryPath, file.path)))
-                        }
-                    }
+                    HistoryFileList(
+                        files: files.map { file in
+                            HistoryFileContent(file: CommittedFileRowContent(file), numberFormat: context.app.preferences.numberFormat)
+                        },
+                        selection: selection.file?.id,
+                        actions: actions(changeset)
+                    )
                 }
             } else if let error = selection.changeset.failure {
                 CenteredMessage(error.title(or: "Couldn't Load Changes"), systemImage: "exclamationmark.triangle", description: error.message, tint: Color(espalier: Palette.warningMark))
@@ -738,6 +689,29 @@ struct ChangedFilesList: View {
                 DelayedProgressView()
             }
         }
+    }
+
+    private func actions(_ changeset: ChangesetData) -> HistoryFilesActions {
+        func change(_ id: String) -> CommittedFileChange? {
+            changeset.files.first { $0.id == id }
+        }
+        return HistoryFilesActions(
+            select: { id in
+                select(id.flatMap(change))
+            },
+            open: repositoryPath.map { repositoryPath in
+                { id in
+                    if let file = change(id) {
+                        context.actions.perform(.openInEditor(path: POSIXPath.join(repositoryPath, file.path)))
+                    }
+                }
+            },
+            menu: menuContent.map { menuContent in
+                { id in
+                    change(id).map { CommittedFileContextMenu.content(menuContent($0), context: context) }
+                }
+            }
+        )
     }
 }
 
@@ -776,54 +750,52 @@ enum PullRequestFileMenus {
     }
 }
 
-/// "3 changed files", or "0 of 3 changed files" while the search hides
-/// some, and the lines added and removed ("+12 −4", zero counts left out).
+/// "3 files changed", or "0 of 3 files changed" while the search hides
+/// some, and the lines added and removed ("+12 −4", zero counts left out):
+/// on one line while both fit, else the counts under the title.
 struct ChangedFilesHeader: View {
     let title: String
     let linesAdded: Int
     let linesDeleted: Int
 
     var body: some View {
-        HStack(spacing: Metrics.insetSmall) {
-            Text(title)
-                .font(Typography.secondary)
-                .foregroundStyle(.text2)
-                .lineLimit(1)
-            Spacer(minLength: Metrics.grid)
+        Group {
             if linesAdded > 0 || linesDeleted > 0 {
                 // Pills while they fit, else plain.
                 ViewThatFits(in: .horizontal) {
-                    LineCountPills(added: linesAdded, deleted: linesDeleted)
-                    HistoryLineCounts(added: linesAdded, deleted: linesDeleted)
+                    line {
+                        LineCountPills(added: linesAdded, deleted: linesDeleted)
+                    }
+                    line {
+                        HistoryLineCounts(added: linesAdded, deleted: linesDeleted)
+                    }
+                    VStack(alignment: .leading, spacing: Metrics.grid) {
+                        titleText
+                        HistoryLineCounts(added: linesAdded, deleted: linesDeleted)
+                    }
                 }
+            } else {
+                titleText
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Metrics.insetMedium)
         .padding(.vertical, Metrics.insetSmall)
     }
-}
 
-/// One changed file: its status, name, and folder.
-struct ChangedFileRow: View {
-    let content: ChangedFileRowContent
+    private var titleText: some View {
+        Text(title)
+            .font(Typography.secondary)
+            .foregroundStyle(.text2)
+    }
 
-    var body: some View {
+    /// The title and the counts on one line.
+    private func line(@ViewBuilder counts: () -> some View) -> some View {
         HStack(spacing: Metrics.insetSmall) {
-            StatusGlyph(content.status)
-            Text(content.fileName)
-                .foregroundStyle(.text)
+            titleText
                 .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-            if !content.directory.isEmpty {
-                Text(content.directory)
-                    .font(Typography.subheadline)
-                    .foregroundStyle(.text2)
-                    .lineLimit(1)
-                    .truncationMode(.head)
-            }
+            Spacer(minLength: Metrics.grid)
+            counts()
         }
-        .tooltip(content.oldPath.map { "\($0) → \(content.path)" } ?? content.path)
-        .accessibilityElement(children: .combine)
     }
 }

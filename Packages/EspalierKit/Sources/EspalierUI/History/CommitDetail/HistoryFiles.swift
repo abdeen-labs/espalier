@@ -1,10 +1,11 @@
-// A commit's (or the working copy's) changed files in History's details: a
-// column of rows beside the diff, as desktop's commit view has, each with the
-// status badge, the name, its folder, and the lines added and removed. The
-// list is an `NSTableView`, so it works as any Mac list does: the arrow keys,
-// Home and End, Page Up and Page Down, and typing a name; Return or a double
-// click opens the file, and the files' context menu shows on a secondary
-// click, or on the selected file with ⇧F10 (`KeyboardContextMenu`).
+// A commit's (or the working copy's) changed files in History's details, and
+// a pull request's: a column of rows beside the diff, as desktop's commit view
+// has, each with the status badge, the name, its folder, and, in a commit's,
+// the lines added and removed. The list is an `NSTableView`, so it works as
+// any Mac list does: the arrow keys, Home and End, Page Up and Page Down, and
+// typing a name; Return or a double click opens the file, and the files'
+// context menu shows on a secondary click, or on the selected file with ⇧F10
+// (`KeyboardContextMenu`).
 
 import AppKit
 import EspalierSupport
