@@ -82,6 +82,7 @@ struct QueryPredicateTests {
         "/*** x */", "/**/", "/** a\nb */", "require", "console", "module", "window", "self", "it", "public", "private",
         "print", "len", "append", "abs", "zip", "x.y", "div", "my-tag", "Ä", "ÉX", "日本", "\u{1F600}", "A\u{0661}",
         "SCREAMING_CASE_1", "Mixed_Case", "arguments", "document", "ENCODING", "__ENCODING__", "list", "object",
+        "// lang=json", "/* language = json */", "//lang=json,strict", "// lang=jsonc", "// lang=js", "// slang=json",
     ]
 
     @Test("every grammar's regular expressions run on the simple matcher, agreeing with NSRegularExpression")
@@ -129,9 +130,15 @@ struct QueryPredicateTests {
         #expect(matches("^/[*][*][^*].*[*]/$", "/** a\nb */") == false)
         #expect(matches("b+c?$", "abbb") == true)
         #expect(matches("x", "abc") == false)
+        #expect(matches("\\bword\\b", "a word.") == true)
+        #expect(matches("\\bword\\b", "word") == true)
+        #expect(matches("\\bword\\b", "words") == false)
+        #expect(matches("\\bword\\b", "sword") == false)
         #expect(SimpleRegex("a{2}") == nil)
         #expect(SimpleRegex("(?i)a") == nil)
-        #expect(SimpleRegex("\\bword") == nil)
+        #expect(SimpleRegex("\\b+word") == nil)
+        #expect(SimpleRegex("\\Bword") == nil)
+        #expect(SimpleRegex("[\\b]") == nil)
         #expect(SimpleRegex("[[:alpha:]]") == nil)
         #expect(SimpleRegex("a*?") == nil)
     }

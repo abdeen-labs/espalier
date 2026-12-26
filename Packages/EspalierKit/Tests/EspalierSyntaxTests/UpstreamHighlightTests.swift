@@ -62,6 +62,16 @@ struct UpstreamHighlightTests {
         // in the theme.
         let reference = "references aren't colored as their definitions"
         return [
+            "baseline.cs:669:24 variable.parameter": reference,
+            "baseline.cs:676:44 variable.parameter": reference,
+            "baseline.cs:676:48 variable.parameter": reference,
+            "baseline.cs:963:13 variable.parameter": reference,
+            "locals.cs:6:21 variable.parameter": reference,
+            "locals.cs:9:13 variable.parameter": reference,
+            "locals.cs:11:36 variable.parameter": reference,
+            "locals.cs:11:43 variable.parameter": reference,
+            "locals.cs:19:43 variable.parameter": reference,
+            "members.cs:13:18 variable.parameter": reference,
             "classes.rb:12:11 variable.parameter": reference,
             "variables.rb:14:10 variable.parameter": reference,
             "variables.rb:27:10 variable.parameter": reference,

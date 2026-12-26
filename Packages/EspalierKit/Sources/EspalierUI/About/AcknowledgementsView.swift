@@ -104,7 +104,7 @@ extension Acknowledgement {
         Acknowledgement(
             id: "sparkle",
             name: "Sparkle",
-            version: "2.10.0",
+            version: "2.11.1",
             license: "MIT License",
             url: URL(string: "https://sparkle-project.org")!,
             note: "Espalier updates itself with Sparkle. Its license is followed by those of the code it includes.",
@@ -148,7 +148,7 @@ extension Acknowledgement {
     ]
 
     static let syntax: [Acknowledgement] = [
-        package("swift-tree-sitter", name: "SwiftTreeSitter", version: "0.25.0", license: "BSD 3-Clause License", url: "https://github.com/tree-sitter/swift-tree-sitter"),
+        package("swift-tree-sitter", name: "SwiftTreeSitter", version: "0.10.0", license: "BSD 3-Clause License", url: "https://github.com/tree-sitter/swift-tree-sitter"),
         package("tree-sitter", version: "0.25.10", url: "https://github.com/tree-sitter/tree-sitter"),
         Acknowledgement(
             id: "icu",
@@ -162,7 +162,7 @@ extension Acknowledgement {
         ),
         package("tree-sitter-bash", version: "0.25.1", url: "https://github.com/tree-sitter/tree-sitter-bash"),
         package("tree-sitter-c", version: "0.24.2", url: "https://github.com/tree-sitter/tree-sitter-c"),
-        package("tree-sitter-c-sharp", version: "0.23.5", url: "https://github.com/tree-sitter/tree-sitter-c-sharp"),
+        package("tree-sitter-c-sharp", version: "0.25.1", url: "https://github.com/tree-sitter/tree-sitter-c-sharp"),
         package("tree-sitter-cpp", version: "0.23.4", url: "https://github.com/tree-sitter/tree-sitter-cpp"),
         package("tree-sitter-css", version: "0.25.0", url: "https://github.com/tree-sitter/tree-sitter-css"),
         package("tree-sitter-go", version: "0.25.0", url: "https://github.com/tree-sitter/tree-sitter-go"),
@@ -172,9 +172,9 @@ extension Acknowledgement {
         package("tree-sitter-json", version: "0.24.8", url: "https://github.com/tree-sitter/tree-sitter-json"),
         package("tree-sitter-kotlin", version: "0.3.8", url: "https://github.com/fwcd/tree-sitter-kotlin"),
         package("tree-sitter-lua", version: "0.5.0", url: "https://github.com/tree-sitter-grammars/tree-sitter-lua"),
-        package("tree-sitter-markdown", version: "0.5.3", url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown"),
+        package("tree-sitter-markdown", version: "0.5.4", url: "https://github.com/tree-sitter-grammars/tree-sitter-markdown"),
         package("tree-sitter-objc", version: "3.0.2", url: "https://github.com/tree-sitter-grammars/tree-sitter-objc"),
-        package("tree-sitter-php", version: "0.25.1", url: "https://github.com/tree-sitter/tree-sitter-php"),
+        package("tree-sitter-php", version: "0.26.0", url: "https://github.com/tree-sitter/tree-sitter-php"),
         package("tree-sitter-python", version: "0.25.0", url: "https://github.com/tree-sitter/tree-sitter-python"),
         package("tree-sitter-ruby", version: "0.23.1", url: "https://github.com/tree-sitter/tree-sitter-ruby"),
         package("tree-sitter-rust", version: "0.24.2", url: "https://github.com/tree-sitter/tree-sitter-rust"),

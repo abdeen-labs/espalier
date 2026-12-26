@@ -328,9 +328,9 @@ struct QueryRegex: @unchecked Sendable {
 /// A backtracking matcher for a small regular expression language, over
 /// UTF-16 code units: literal characters and escapes, `.` (anything but a
 /// newline), classes (`[A-Z_]`, `[^/]`, `\d`, `\w`, `\s`), groups of
-/// alternatives (`(a|b)`), `*`, `+`, `?`, and the anchors `^` and `$` (the
-/// start and end of the text, as Rust's `regex` has them without the
-/// multi-line flag). Returns nil for anything else.
+/// alternatives (`(a|b)`), `*`, `+`, `?`, word boundaries (`\b`), and the
+/// anchors `^` and `$` (the start and end of the text, as Rust's `regex` has
+/// them without the multi-line flag). Returns nil for anything else.
 struct SimpleRegex {
     indirect enum Node {
         case unit(UInt16)
@@ -338,6 +338,7 @@ struct SimpleRegex {
         case set(UnitSet)
         case start
         case end
+        case wordBoundary
         case group([[Node]])
         case repeated(Node, min: Int, max: Int?)
     }
@@ -395,6 +396,10 @@ struct SimpleRegex {
             return position == 0 && then(position)
         case .end:
             return position == text.count && then(position)
+        case .wordBoundary:
+            let follows = position > 0 && UnitSet.isWord(text[position - 1])
+            let precedes = position < text.count && UnitSet.isWord(text[position])
+            return follows != precedes && then(position)
         case .group(let alternatives):
             for alternative in alternatives {
                 if match(alternative, 0, position, text, then) {
@@ -598,8 +603,11 @@ struct SimpleRegex {
                     if let lazy = current, [0x3F, 0x2A, 0x2B].contains(lazy) {
                         return nil // lazy or stacked quantifiers
                     }
-                    if case .repeated(let inner, _, _) = node, case .start = inner {
-                        return nil
+                    if case .repeated(let inner, _, _) = node {
+                        switch inner {
+                        case .start, .wordBoundary: return nil
+                        default: break
+                        }
                     }
                 }
                 sequence.append(node)
@@ -620,6 +628,7 @@ struct SimpleRegex {
             case 0x57: return .set(UnitSet(classes: [.notWord]))
             case 0x73: return .set(UnitSet(classes: [.space]))
             case 0x53: return .set(UnitSet(classes: [.notSpace]))
+            case 0x62: return .wordBoundary
             case 0x6E: return .unit(0x0A)
             case 0x74: return .unit(0x09)
             default:

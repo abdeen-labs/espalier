@@ -21,26 +21,25 @@ let approachable: [SwiftSetting] = common + [
 ]
 
 /// Grammars for syntax color in diffs, as SwiftPM packages:
-/// (repository, release, product).
-/// CSS, JavaScript, Lua, Python, and YAML are vendored instead
-/// (Vendor/Grammars/README.md).
+/// (repository, oldest release, product). Swift's is with the package's
+/// other dependencies below. CSS, JavaScript, Lua, Python, and YAML are
+/// vendored instead (Vendor/Grammars/README.md).
 let grammarPackages: [(url: String, version: Version, product: String)] = [
     ("https://github.com/tree-sitter/tree-sitter-bash", "0.25.1", "TreeSitterBash"),
     ("https://github.com/tree-sitter/tree-sitter-c", "0.24.2", "TreeSitterC"),
     ("https://github.com/tree-sitter/tree-sitter-cpp", "0.23.4", "TreeSitterCPP"),
-    ("https://github.com/tree-sitter/tree-sitter-c-sharp", "0.23.5", "TreeSitterCSharp"),
+    ("https://github.com/tree-sitter/tree-sitter-c-sharp", "0.25.1", "TreeSitterCSharp"),
     ("https://github.com/tree-sitter/tree-sitter-go", "0.25.0", "TreeSitterGo"),
     ("https://github.com/tree-sitter/tree-sitter-html", "0.23.2", "TreeSitterHTML"),
     ("https://github.com/tree-sitter/tree-sitter-java", "0.23.5", "TreeSitterJava"),
     ("https://github.com/tree-sitter/tree-sitter-json", "0.24.8", "TreeSitterJSON"),
     ("https://github.com/fwcd/tree-sitter-kotlin", "0.3.8", "TreeSitterKotlin"),
-    ("https://github.com/tree-sitter-grammars/tree-sitter-markdown", "0.5.3", "TreeSitterMarkdown"),
+    ("https://github.com/tree-sitter-grammars/tree-sitter-markdown", "0.5.4", "TreeSitterMarkdown"),
     ("https://github.com/tree-sitter-grammars/tree-sitter-objc", "3.0.2", "TreeSitterObjc"),
-    ("https://github.com/tree-sitter/tree-sitter-php", "0.25.1", "TreeSitterPHP"),
+    ("https://github.com/tree-sitter/tree-sitter-php", "0.26.0", "TreeSitterPHP"),
     ("https://github.com/tree-sitter/tree-sitter-ruby", "0.23.1", "TreeSitterRuby"),
     ("https://github.com/tree-sitter/tree-sitter-rust", "0.24.2", "TreeSitterRust"),
     ("https://github.com/tree-sitter-grammars/tree-sitter-svelte", "1.0.2", "TreeSitterSvelte"),
-    ("https://github.com/alex-pinkus/tree-sitter-swift", "0.7.4-with-generated-files", "TreeSitterSwift"),
     ("https://github.com/tree-sitter-grammars/tree-sitter-toml", "0.7.0", "TreeSitterTOML"),
     ("https://github.com/tree-sitter/tree-sitter-typescript", "0.23.2", "TreeSitterTypeScript"),
 ]
@@ -82,12 +81,17 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(url: "https://github.com/tree-sitter/swift-tree-sitter", exact: "0.25.0"),
-        // The C library SwiftTreeSitter wraps; EspalierSyntax imports it directly.
-        .package(url: "https://github.com/tree-sitter/tree-sitter", exact: "0.25.10"),
+        .package(url: "https://github.com/tree-sitter/swift-tree-sitter", from: "0.10.0"),
+        // The C library SwiftTreeSitter wraps; EspalierSyntax imports it
+        // directly. SwiftTreeSitter's own range keeps it on 0.25.
+        .package(url: "https://github.com/tree-sitter/tree-sitter", from: "0.25.10"),
+        // Exact, as no range resolves to a release that builds: only the
+        // `-with-generated-files` tags have the generated parser, and SemVer
+        // reads them as prereleases, older than the plain tags without it.
+        .package(url: "https://github.com/alex-pinkus/tree-sitter-swift", exact: "0.7.4-with-generated-files"),
         // App updates: the appcast at Info.plist's SUFeedURL.
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
-    ] + grammarPackages.map { .package(url: $0.url, exact: $0.version) },
+        .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.11.1"),
+    ] + grammarPackages.map { .package(url: $0.url, from: $0.version) },
     targets: [
         // Shared, dependency-free utilities: Keychain, logging, file helpers.
         .target(
@@ -142,6 +146,7 @@ let package = Package(
             dependencies: [
                 .product(name: "SwiftTreeSitter", package: "swift-tree-sitter"),
                 .product(name: "TreeSitter", package: "tree-sitter"),
+                .product(name: "TreeSitterSwift", package: "tree-sitter-swift"),
             ]
                 + grammarPackages.map { .product(name: $0.product, package: String($0.url.split(separator: "/").last!)) }
                 + vendoredGrammars.map { .target(name: $0) },

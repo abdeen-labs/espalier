@@ -1,13 +1,13 @@
 {
-  "originHash" : "c2f7e816f046ae6f6721d1671d6bc4f9e63bdfa31653e22dfcf7464b47a20084",
+  "originHash" : "8bc090f4d93df048483f026091dd767d2632837470c724b6ba31b87ac9964a6f",
   "pins" : [
     {
       "identity" : "sparkle",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/sparkle-project/Sparkle",
       "state" : {
-        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
-        "version" : "2.10.1"
+        "revision" : "7653e0fd5fedeac1951de8059ca891396f8b808c",
+        "version" : "2.11.1"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/swift-tree-sitter",
       "state" : {
-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
-        "version" : "0.25.0"
+        "revision" : "f97df585296977d8fcaf644cbde567151d1367b8",
+        "version" : "0.10.0"
       }
     },
     {
@@ -51,8 +51,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/tree-sitter-c-sharp",
       "state" : {
-        "revision" : "cac6d5fb595f5811a076336682d5d595ac1c9e85",
-        "version" : "0.23.5"
+        "revision" : "5d0a9d993d8b6d0c531979d3d27158c17a033679",
+        "version" : "0.25.1"
       }
     },
     {
@@ -114,8 +114,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter-grammars/tree-sitter-markdown",
       "state" : {
-        "revision" : "f969cd3ae3f9fbd4e43205431d0ae286014c05b5",
-        "version" : "0.5.3"
+        "revision" : "41ff24a6c775492c543b09228aeb98d1cd2b3a0f",
+        "version" : "0.5.4"
       }
     },
     {
@@ -132,8 +132,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/tree-sitter-php",
       "state" : {
-        "revision" : "58d5643086ae60e93a3746cca648363ee97c8761",
-        "version" : "0.25.1"
+        "revision" : "5c10d02ee7baab9c3dc3b269707bf8376b332b12",
+        "version" : "0.26.0"
       }
     },
     {
