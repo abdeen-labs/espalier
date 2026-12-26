@@ -16,6 +16,14 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.8.5] - 2026-12-26
+
+### Fixed
+
+- A pull request's file list could scroll past its first or last file and jump back, and so could the one in Preview Pull Request. Both stop at their ends now.
+- Over a pull request's files, large line counts cut the number of files short, as in "140 file…". The counts go under it when they don't both fit on one line.
+- In the toolbar, the pull request button touched the branch button. There's space between them now.
+
 ## [1.8.4] - 2026-12-23
 
 ### Fixed
@@ -406,7 +414,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.8.5...HEAD
+[1.8.5]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.8.5
 [1.8.4]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...v1.8.4
 [1.8.3]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...v1.8.3
 [1.8.2]: https://github.com/abdeen-labs/espalier/compare/v1.8.1...v1.8.2
