@@ -84,7 +84,7 @@ struct MenuBarItemRow: View {
     var body: some View {
         SettingsToggleRow(
             "Show Espalier in the menu bar",
-            description: "Espalier keeps running in the menu bar when you close its window or press \u{2318}Q. To quit completely, choose Quit Espalier there.",
+            description: "Keeps Espalier running when you close the window or press \u{2318}Q. Use Quit Espalier in the menu bar to quit completely.",
             isOn: $preferences.showsMenuBarItem
         )
     }

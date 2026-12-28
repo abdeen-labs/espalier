@@ -20,13 +20,13 @@ install the update.
 
 ### Changed
 
-- "Show Espalier in the menu bar" now decides whether Espalier keeps running. With it on, closing the window or pressing ⌘Q leaves Espalier in the menu bar, and Quit Espalier there quits completely. With it off, both quit, even while an iPhone is paired. It replaces "Keep running when quitting".
-- On iPhone, the Live Activity disappears as soon as your work goes quiet.
+- "Show Espalier in the menu bar" now controls background running, replacing "Keep running when quitting". When enabled, closing the window or pressing ⌘Q keeps Espalier in the menu bar (use Quit Espalier in the menu bar to quit completely). When disabled, both quit the app, even if an iPhone is paired.
+- On iPhone, the Live Activity is now dismissed immediately when changes stop.
 
 ### Fixed
 
-- On iPhone, Live Activities could pile up. There's only one at a time now. This also needs the latest Espalier for iPhone.
-- Opening Espalier again didn't bring its window back if you had closed it while it was minimized.
+- Fixed duplicate Live Activities appearing on iPhone. Requires the latest Espalier for iPhone.
+- Fixed reopening Espalier not restoring the main window if it was closed while minimized.
 
 ## [1.11.1] - 2026-12-28
 
