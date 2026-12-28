@@ -33,6 +33,7 @@ public struct WidgetGallery: View {
                 card(ActivityReading(content, isStale: true))
                 card(ActivityReading(nil, isStale: false))
                 expanded(live)
+                expanded(ActivityReading(content, isStale: true))
                 HStack(spacing: 14) {
                     compact(live)
                     PeachMark(isDark: true)
@@ -73,10 +74,15 @@ public struct WidgetGallery: View {
 
     private func expanded(_ state: ActivityReading) -> some View {
         VStack(spacing: 4) {
-            HStack {
+            HStack(spacing: 0) {
                 IslandTitle(state: state)
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                // The camera's place, which nothing can be in.
+                Capsule()
+                    .fill(.white.opacity(0.12))
+                    .frame(width: 104, height: 30)
                 IslandPlace(state: state)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
             ActivityRows(state: state, spacing: 7)
                 .padding(.horizontal, 4)

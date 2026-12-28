@@ -81,6 +81,16 @@ struct ActivityReading {
             : content.changingCount == 0 ? "All quiet" : "\(content.changingCount) changing now"
     }
 
+    /// The title in the few letters that fit beside the camera.
+    var shortTitle: String {
+        guard let content else {
+            return isStale ? "Changed" : "Changing"
+        }
+        return isStale
+            ? "\(content.changingCount) changed"
+            : content.changingCount == 0 ? "All quiet" : "\(content.changingCount) changing"
+    }
+
     /// Which Mac, or once it's out of date, when it was so.
     var place: String {
         guard let content else {
@@ -156,11 +166,12 @@ struct IslandTitle: View {
         HStack(spacing: 8) {
             PeachMark(isDark: true)
                 .frame(width: 24, height: 24)
-            Text(state.title)
+            Text(state.shortTitle)
                 .font(PhoneFonts.text(16, .bold))
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
-                .fixedSize()
+                .minimumScaleFactor(0.75)
+                .accessibilityLabel(state.title)
         }
         .padding(.leading, 4)
     }
@@ -175,6 +186,7 @@ struct IslandPlace: View {
             .font(PhoneFonts.text(14))
             .foregroundStyle(theme.text2)
             .lineLimit(1)
+            .minimumScaleFactor(0.75)
             .padding(.trailing, 4)
     }
 }
