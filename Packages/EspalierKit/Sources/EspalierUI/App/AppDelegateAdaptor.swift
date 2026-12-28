@@ -93,6 +93,10 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
     /// first window opens, and takes over the Apple events for links and
     /// folders before AppKit passes on the one Espalier was launched for.
     public func applicationWillFinishLaunching(_ notification: Notification) {
+        if LoginItem.shared.isOn {
+            // Logging in opens Espalier without a window.
+            WindowRestoration.skip()
+        }
         Log.startFileLog()
         let info = Bundle.main.infoDictionary
         let version = info?["CFBundleShortVersionString"] as? String ?? "?"

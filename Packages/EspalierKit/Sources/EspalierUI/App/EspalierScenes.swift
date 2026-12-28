@@ -37,9 +37,9 @@ public struct EspalierScenes: Scene {
             MainWindowScene(delegate: delegate)
         }
         // The delegate opens it once Espalier has launched, unless logging in
-        // launched it.
+        // launched it. It stays restorable: SwiftUI remembers the size and
+        // position of a restorable window only.
         .defaultLaunchBehavior(.suppressed)
-        .restorationBehavior(.disabled)
         .defaultSize(width: Metrics.Window.defaultWidth, height: Metrics.Window.defaultHeight)
         .windowResizability(.contentMinSize)
         .commands {

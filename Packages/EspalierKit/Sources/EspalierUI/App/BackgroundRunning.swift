@@ -35,6 +35,17 @@ enum DockPresence {
     }
 }
 
+/// The windows macOS reopens at launch, after a restart or while its
+/// "Close windows when quitting an application" setting is off.
+@MainActor
+enum WindowRestoration {
+    /// Keeps macOS from reopening any at this launch. Call before launch
+    /// finishes. Windows still open at their last size and position.
+    static func skip() {
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
+}
+
 /// What an Apple event that opened Espalier, or asked it to quit, says of
 /// who sent it.
 nonisolated enum AppEventSource {
