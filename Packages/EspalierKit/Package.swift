@@ -81,6 +81,11 @@ let package = Package(
         ),
         // What the iPhone app's extensions share with it.
         .library(name: "EspalierLink", targets: ["EspalierLink"]),
+        // The iPhone app, and what its extensions use: the widgets draw in
+        // its look and read what it keeps; the notifications only read.
+        .library(name: "EspalierPhone", targets: ["EspalierPhone"]),
+        .library(name: "EspalierPhoneWidgets", targets: ["EspalierPhoneWidgets"]),
+        .library(name: "EspalierPhoneData", targets: ["EspalierPhoneData"]),
     ],
     dependencies: [
         .package(url: "https://github.com/tree-sitter/swift-tree-sitter", from: "0.10.0"),
@@ -107,6 +112,40 @@ let package = Package(
         .target(
             name: "EspalierLink",
             swiftSettings: common
+        ),
+
+        // What the iPhone app shares with its extensions: the pairing in the
+        // Keychain, the board's summary, the Live Activity's attributes, and
+        // reading a push.
+        .target(
+            name: "EspalierPhoneData",
+            dependencies: ["EspalierLink"],
+            swiftSettings: common
+        ),
+
+        // The iPhone app's look: the Mac's palettes and background tints as
+        // plain values, the fonts, the mark, and the pills, for the app and
+        // its widgets. Resources/Fonts is a symlink to EspalierUI's.
+        .target(
+            name: "EspalierPhoneDesign",
+            dependencies: ["EspalierLink", "EspalierPhoneData"],
+            resources: [.copy("Resources/Fonts")],
+            swiftSettings: approachable + [.defaultIsolation(MainActor.self)]
+        ),
+
+        // The iPhone app's widget and Live Activity, for iOS alone.
+        .target(
+            name: "EspalierPhoneWidgets",
+            dependencies: ["EspalierLink", "EspalierPhoneData", "EspalierPhoneDesign"],
+            swiftSettings: approachable + [.defaultIsolation(MainActor.self)]
+        ),
+
+        // The iPhone app: its models, which build and are tested on the Mac,
+        // and its screens, for iOS alone.
+        .target(
+            name: "EspalierPhone",
+            dependencies: ["EspalierLink", "EspalierPhoneData", "EspalierPhoneDesign", "EspalierPhoneWidgets"],
+            swiftSettings: approachable + [.defaultIsolation(MainActor.self)]
         ),
 
         // Git: process runner over the bundled git, one file per git command,
@@ -209,6 +248,11 @@ let package = Package(
             name: "EspalierLinkTests",
             dependencies: ["EspalierLink", "TestSupport"],
             swiftSettings: common
+        ),
+        .testTarget(
+            name: "EspalierPhoneTests",
+            dependencies: ["EspalierPhone", "EspalierPhoneData", "EspalierLink", "TestSupport"],
+            swiftSettings: approachable
         ),
         .testTarget(
             name: "GitKitTests",

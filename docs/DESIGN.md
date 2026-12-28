@@ -139,3 +139,26 @@ token, `Motion`.
   slider's knob, dragged or stepped; navigating between repositories and
   places, and the reload after a branch switch; typing-driven updates;
   enabled ↔ disabled; paging; ticking times.
+
+## On the iPhone
+
+The iPhone app is the Mac's look at a phone's size: the same cream cards on
+oat, Allo and Maple Mono, candy pills, buttons on a lip, and the same
+palettes and background tints, picked in its own Settings. Light and dark
+follow the system.
+
+- **No tab bar.** Home is the list of work; everything else opens over it,
+  with a round back button. What a screen is for is one wide pillow button
+  at the bottom (Keep Reading, Mark Viewed).
+- **Home's title says what's going on** ("3 changing now"), and the first
+  card that's changing shows its latest files.
+- **The dot is the accent,** on work that changed since it was last opened
+  on this iPhone.
+- **The Mac's state is a word by its name;** when it's asleep, quit, or
+  can't be reached, a tinted card says so and what's below is as it was.
+- **The diff is one page:** a card a file, its header staying at the top,
+  long lines wrapped under their own indent, one column of line numbers.
+- **The mark** shows where the iPhone is paired, in the Live Activity, and
+  in the Dynamic Island.
+- **Text follows Dynamic Type.** At the accessibility sizes, what sat side
+  by side stacks, and times and counts give way to names.

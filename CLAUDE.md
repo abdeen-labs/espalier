@@ -17,11 +17,16 @@ still needed; plans, briefs, and instructions for finished work go.
 ## Repository layout
 
 ```
-Espalier.xcodeproj           App project. Shared scheme: Espalier.
+Espalier.xcodeproj           App project. Shared schemes: Espalier, and Espalier iOS.
 Espalier/                    App target (synchronized folder). A thin entry point that shows
                              EspalierUI's EspalierScenes, and espalier.sh, the command line tool.
 espalier-askpass/            Foundation-only helper that git runs as its askpass program.
-Packages/EspalierKit/        All real code, in one library product named EspalierKit.
+EspalierPhoneApp/            The iPhone app's target, a thin entry point that shows EspalierPhone.
+EspalierPhoneWidgets/        Its widget extension: the Live Activity and the widget, both from
+                             the package's EspalierPhoneWidgets.
+EspalierPhoneNotifications/  Its notification service extension, which opens a sealed alert.
+Packages/EspalierKit/        All real code. The Mac app links the EspalierKit product, the
+                             iPhone app EspalierPhone.
   Sources/EspalierSupport/   ChildProcess, POSIXPath, JSCompat, ExactString, Keychain, logging,
                              Scheduler. No dependencies.
   Sources/GitKit/            The git runner (`git()` in Core/Core.swift, `Dugite`) and ports of
@@ -35,6 +40,12 @@ Packages/EspalierKit/        All real code, in one library product named Espalie
                              paired iPhone sees (Phone/).
   Sources/EspalierSyntax/    Syntax color: tree-sitter grammars and which one a file uses.
   Sources/EspalierUI/        SwiftUI views, AppKit where needed.
+  Sources/EspalierPhone/     The iPhone app: its link to the Mac, screens, diff reader, and demo.
+                             It and the three below depend on EspalierLink only.
+  Sources/EspalierPhoneData/ What the iPhone app shares with its extensions: the pairing in the
+                             Keychain, the last board, opening a push.
+  Sources/EspalierPhoneDesign/  Its palettes, fonts (a link to EspalierUI's), and pills.
+  Sources/EspalierPhoneWidgets/ The Live Activity's and widget's views.
   Vendor/Grammars/           Five tree-sitter grammars vendored (see its README).
   Tests/TestSupport/         Test-only helpers and desktop's fixture repositories.
   Tests/<Module>Tests/       Swift Testing suites, many ported from desktop/app/test/unit.
@@ -100,6 +111,25 @@ bun run dev
 
 `RelayTests` in EspalierLinkTests runs the Swift client against a relay that's
 up: `ESPALIER_RELAY_URL=http://localhost:8080 swift test --filter RelayTests`.
+
+iPhone app build, for the simulator:
+
+```bash
+xcodebuild -project Espalier.xcodeproj -scheme "Espalier iOS" -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData build
+```
+
+`-demo <name>` opens a Debug build of it on sample data, with no Mac: a
+screen or state named in `Demo.swift`. `-demo tour` shows many in one launch,
+for screenshots (`DemoTour.swift`), and `-demo relay` pairs through a relay
+running on this Mac (`RelayMac.swift`). Use your own simulator and delete
+it after.
+
+```bash
+xcrun simctl create "Espalier" "iPhone 18 Pro"
+xcrun simctl install <udid> DerivedData/Build/Products/Debug-iphonesimulator/Espalier.app
+xcrun simctl launch <udid> dev.abdeen.espalier.ios.debug -demo home
+xcrun simctl io <udid> screenshot home.png
+```
 
 Performance tests are opt-in and need a large clone: clone microsoft/vscode
 into `/tmp/espalier-ref/vscode`, run `ESPALIER_PERF_REPO=/tmp/espalier-ref/vscode
@@ -275,7 +305,9 @@ My rule: rigor where a mistake hurts users, not everywhere.
     nonisolated `async` function always runs off the main actor. Process
     spawning and parsing large outputs run there, off the main thread.
   - EspalierCore and EspalierUI enable `NonisolatedNonsendingByDefault`.
-    EspalierUI also defaults to main-actor isolation.
+    EspalierUI also defaults to main-actor isolation, as do EspalierPhone,
+    EspalierPhoneDesign, and EspalierPhoneWidgets. All of those build on
+    macOS too, so UIKit and ActivityKit code is in `#if os(iOS)`.
 - Values crossing module boundaries are `Sendable` structs and enums.
 - Log with `Log.logger(category:)` from EspalierSupport. Never log tokens,
   keys, passwords, or file contents.

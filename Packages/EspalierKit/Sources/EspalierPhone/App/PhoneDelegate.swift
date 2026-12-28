@@ -1,0 +1,137 @@
+// The app's delegate: it has the model, as the system also starts the app in
+// the background for a push token, and passes on notifications and the Live
+// Activity's tokens.
+
+#if os(iOS)
+import ActivityKit
+import EspalierLink
+import EspalierPhoneData
+import EspalierPhoneDesign
+import UIKit
+import UserNotifications
+import WidgetKit
+
+public final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    let model: PhoneModel
+
+    public override init() {
+        PhoneFonts.register()
+        #if DEBUG
+        let services = Demo.name == nil ? PhoneServices.live { UIDevice.current.name } : Demo.services()
+        #else
+        let services = PhoneServices.live { UIDevice.current.name }
+        #endif
+        model = PhoneModel(services: services)
+        super.init()
+    }
+
+    public func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        model.push.readPermission = {
+            switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
+            case .notDetermined: return .undecided
+            case .denied: return .denied
+            default:
+                UIApplication.shared.registerForRemoteNotifications()
+                return .allowed
+            }
+        }
+        model.push.requestPermission = {
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        }
+        model.onSummaryChange = { WidgetCenter.shared.reloadAllTimelines() }
+        model.onUnpaired = {
+            UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+            Self.endActivities()
+        }
+        model.runInBackground = { work in
+            let task = UIApplication.shared.beginBackgroundTask()
+            Task {
+                await work()
+                UIApplication.shared.endBackgroundTask(task)
+            }
+        }
+        Task { await model.push.refresh() }
+        watchActivities()
+        return true
+    }
+
+    // MARK: Notifications
+
+    public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        model.push.setToken(token, for: .alert)
+    }
+
+    public func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+        model.push.setToken(nil, for: .alert)
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        let work = PushReading.work(notification.request.content.userInfo)
+        return await MainActor.run {
+            // What it's about is on screen already.
+            work != nil && model.path.last?.work == work ? [] : [.banner, .list, .sound]
+        }
+    }
+
+    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if let work = PushReading.work(response.notification.request.content.userInfo) {
+            await MainActor.run { model.show(work) }
+        }
+    }
+
+    // MARK: The Live Activity
+
+    private func watchActivities() {
+        Task {
+            for await token in Activity<WorkActivityAttributes>.pushToStartTokenUpdates {
+                model.push.setToken(token, for: .activityStart)
+            }
+        }
+        Task {
+            for await activity in Activity<WorkActivityAttributes>.activityUpdates {
+                watch(activity)
+            }
+        }
+    }
+
+    /// Gives the relay an activity's token until it's over.
+    private func watch(_ activity: Activity<WorkActivityAttributes>) {
+        guard model.link != nil else {
+            return Self.end([activity.id])
+        }
+        let tokens = Task {
+            var last: Data?
+            for await token in activity.pushTokenUpdates {
+                last = token
+                model.push.setToken(token, for: .activity)
+            }
+            return last
+        }
+        Task {
+            for await state in activity.activityStateUpdates where state == .ended || state == .dismissed {
+                break
+            }
+            tokens.cancel()
+            // One that started since has a token of its own there.
+            if let last = await tokens.value {
+                model.push.dropToken(last, for: .activity)
+            }
+        }
+    }
+
+    /// Ends the ones there are now, not one a later pairing starts.
+    private static func endActivities() {
+        end(Activity<WorkActivityAttributes>.activities.map(\.id))
+    }
+
+    private nonisolated static func end(_ ids: [String]) {
+        Task {
+            for activity in Activity<WorkActivityAttributes>.activities where ids.contains(activity.id) {
+                await activity.end(nil, dismissalPolicy: .immediate)
+            }
+        }
+    }
+}
+#endif
