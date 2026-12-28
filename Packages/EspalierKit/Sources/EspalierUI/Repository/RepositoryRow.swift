@@ -4,7 +4,8 @@
 // status indicators with their tooltips, and the hover tooltip (full name,
 // alias, path). The glyph column under the group's mark is empty but for a
 // missing repository's glyph, a clone's ring, and in Recent, where owners
-// mix, the owner's avatar.
+// mix, the owner's avatar. Recent mixes accounts too: a repository on a host
+// with several shows its account, as the other groups' headings do.
 
 import EspalierCore
 import EspalierSupport
@@ -34,8 +35,9 @@ nonisolated struct RepositoryRowContent: Sendable, Equatable, Identifiable {
     let id: RepositoryListEntryID
     /// The alias, or the name.
     var title: String
-    /// Where the title is ambiguous: the owner (GitHub), or the folder it's
-    /// in, at the row's trailing edge.
+    /// At the row's trailing edge: where the title is ambiguous, the owner
+    /// (GitHub) or the folder it's in; and in Recent, the account
+    /// ("@login") where the host has several.
     var subtitle: String?
     var icon: Icon
     /// In Recent, the glyph column shows where the repository is from: the
@@ -126,8 +128,8 @@ extension RepositoryRowContent {
     /// - Parameter showsOwner: A row in Recent: its owner's avatar leads it.
     @MainActor
     init(_ item: RepositoryListItem, selection: AppSelection?, availability: (RepositoryID) -> RepositoryAvailability?, showsStatus: Bool, disambiguates: Bool, showsOwner: Bool = false) {
-        // The item's texts are its title and, for a repository, its full
-        // name (owner/name, or its name).
+        // The item's texts start with its title and, for a repository, its
+        // full name (owner/name, or its name).
         let title = item.text.first ?? item.repository.displayTitle
         switch item.repository {
         case .repository(let record):
@@ -139,7 +141,10 @@ extension RepositoryRowContent {
             self.init(
                 id: item.id,
                 title: title,
-                subtitle: disambiguates ? Self.disambiguation(for: record) : nil,
+                subtitle: Self.subtitle(
+                    disambiguation: disambiguates ? Self.disambiguation(for: record) : nil,
+                    accountLogin: showsOwner ? item.accountLogin : nil
+                ),
                 icon: isMissing ? .missing : Self.icon(for: record),
                 showsOwner: showsOwner,
                 owner: showsOwner ? record.gitHubRepository.map { AvatarUser(owner: $0.owner) } : nil,
@@ -175,6 +180,12 @@ extension RepositoryRowContent {
             return .private
         }
         return gitHubRepository.fork ? .fork : .repository
+    }
+
+    /// "octo-org", "@work", or both: "octo-org · @work".
+    static func subtitle(disambiguation: String?, accountLogin: String?) -> String? {
+        let parts = [disambiguation, accountLogin.map { "@\($0)" }].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// What tells two repositories with one title apart: the owner of a

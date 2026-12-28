@@ -147,7 +147,7 @@ struct RepositoryCaptures {
         )
     }
 
-    @Test("the popover with two accounts on GitHub.com: each owner's repositories by account, then those with none")
+    @Test("the popover with two accounts on GitHub.com: Recent's with their accounts, then each owner's repositories by account, then those with none")
     func popoverAccounts() {
         typealias Row = RepositoryCaptureFixtures
         func group(_ owner: String, _ account: RepositoryListGroupAccount, _ rows: [RepositoryRowContent]) -> RepositoryPopoverContent.Group {
@@ -159,7 +159,16 @@ struct RepositoryCaptures {
                 rows: rows
             )
         }
+        func subtitle(_ owner: String?, _ login: String?) -> String? {
+            RepositoryRowContent.subtitle(disambiguation: owner, accountLogin: login)
+        }
         let groups = [
+            RepositoryPopoverContent.Group(id: "0:recent", title: "Recent", mark: .symbol("clock"), rows: [
+                Row.row("api", icon: .private, subtitle: subtitle(nil, "joe-work"), owner: "octo-org", ahead: 1),
+                Row.row("espalier", isCurrent: true, subtitle: subtitle(nil, "joe"), owner: "joe", changed: 3),
+                Row.row("handbook", owner: "octo-org"),
+                Row.row("website", icon: .private, subtitle: subtitle("octo-org", "joe"), owner: "octo-org"),
+            ]),
             group("joe", .login("joe"), [
                 Row.row("dotfiles", icon: .private),
                 Row.row("espalier", isCurrent: true, changed: 3),
@@ -181,7 +190,7 @@ struct RepositoryCaptures {
                 RepositoryPopoverView(
                     content: RepositoryPopoverContent(worktrees: [], groups: groups, hasRepositories: true),
                     filter: .constant(""),
-                    highlighted: .constant(.entry(groups[0].rows[1].id, group: groups[0].id)),
+                    highlighted: .constant(.entry(groups[1].rows[1].id, group: groups[1].id)),
                     maxHeight: maxHeight
                 )
             },

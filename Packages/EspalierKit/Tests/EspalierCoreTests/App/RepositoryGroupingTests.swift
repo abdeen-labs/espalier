@@ -254,6 +254,40 @@ struct RepositoryListGroupingTests {
         #expect(grouped[0].items.count == 2)
     }
 
+    @Test("the filter matches a repository's account where its host has several")
+    func filtersByAccount() {
+        let enterprise = "https://ghe.io/api/v3"
+        let entries = [
+            repository("a", owner: "o", account: "joe"),
+            repository("b", owner: "o", account: "work"),
+            repository("c", owner: "o", account: nil),
+            // The only account on its host.
+            repository("d", owner: "o", account: "work", endpoint: enterprise),
+        ]
+        let grouped = groupRepositories(entries, [:], [])
+        func matches(_ filter: String) -> [String] {
+            grouped.filtered(by: filter).flatMap(\.items).compactMap(path)
+        }
+
+        #expect(matches("work") == ["/r/b"])
+        #expect(matches("@WORK") == ["/r/b"])
+        #expect(matches("o/a") == ["/r/a"])
+    }
+
+    @Test("a recent repository names its account only where its host has several")
+    func recentAccounts() {
+        let records = [("a", "joe"), ("b", "work"), ("c", nil)].map { name, account in
+            RepositoryRecord(path: "/r/\(name)", gitHubRepository: gitHubRepoFixture(owner: "o", name: name), accountLogin: account)
+        }
+        let enterprise = RepositoryRecord(path: "/r/d", gitHubRepository: gitHubRepoFixture(owner: "o", name: "d", endpoint: "https://ghe.io/api/v3"), accountLogin: "joe")
+        let entries = (records + [enterprise]).map(RepositoryListEntry.repository) + (0..<4).map { repository("/s/\($0)") }
+
+        let recent = groupRepositories(entries, [:], records.map(\.id) + [enterprise.id])[0]
+
+        #expect(recent.identifier == .recent)
+        #expect(recent.items.map(\.accountLogin) == ["joe", "work", nil, nil])
+    }
+
     @Test("the app model splits a host's groups once it has two accounts signed in")
     @MainActor
     func appModelAccounts() async throws {

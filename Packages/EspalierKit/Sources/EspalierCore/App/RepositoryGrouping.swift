@@ -110,7 +110,8 @@ public enum RepositoryListEntryID: Hashable, Sendable {
 /// An item of the repository list.
 public struct RepositoryListItem: Equatable, Sendable, Identifiable {
     /// What the filter matches: the display title, and for a repository its
-    /// owner and name (`nameOf`).
+    /// owner and name (`nameOf`), then its account ("@login") where
+    /// `accountLogin` says one.
     public let text: [String]
     public let id: RepositoryListEntryID
     public let repository: RepositoryListEntry
@@ -118,6 +119,9 @@ public struct RepositoryListItem: Equatable, Sendable, Identifiable {
     /// Enterprise group, or, in the recent group, anywhere in the list. The
     /// UI shows the owner then.
     public let needsDisambiguation: Bool
+    /// The login of the account the repository is assigned to, where its
+    /// host has more than one account.
+    public let accountLogin: String?
     /// Where the repository's HEAD is; nil until its status has loaded.
     public let head: RepositoryIndicator.Head?
     public let aheadBehind: AheadBehind?
@@ -211,7 +215,7 @@ public func groupRepositories(
         .map { keyed in
             RepositoryListGroupItems(
                 identifier: keyed.group.group,
-                items: toSortedListItems(keyed.group.group, keyed.group.repositories, localRepositoryStateLookup, allNames: allNames)
+                items: toSortedListItems(keyed.group.group, keyed.group.repositories, localRepositoryStateLookup, allNames: allNames, multiAccountEndpoints: multiAccountEndpoints)
             )
         }
 }
@@ -267,7 +271,8 @@ private func toSortedListItems(
     _ group: RepositoryListGroup,
     _ repositories: [RepositoryListEntry],
     _ localRepositoryStateLookup: [RepositoryID: RepositoryIndicator],
-    allNames: [ExactString: Int]
+    allNames: [ExactString: Int],
+    multiAccountEndpoints: Set<String>
 ) -> [RepositoryListItem] {
     var groupNames: [ExactString: Int] = [:]
     if group != .recent {
@@ -290,7 +295,8 @@ private func toSortedListItems(
             title: title,
             localRepositoryStateLookup,
             needsDisambiguation: (groupNames[ExactString(title)] ?? 0) > 1 && isEnterprise
-                || (allNames[ExactString(title)] ?? 0) > 1 && group == .recent
+                || (allNames[ExactString(title)] ?? 0) > 1 && group == .recent,
+            multiAccountEndpoints: multiAccountEndpoints
         )
     }
     return sortedByTitle(items)
@@ -301,14 +307,19 @@ private func listItem(
     _ repository: RepositoryListEntry,
     title: String,
     _ localRepositoryStateLookup: [RepositoryID: RepositoryIndicator],
-    needsDisambiguation: Bool
+    needsDisambiguation: Bool,
+    multiAccountEndpoints: Set<String>
 ) -> RepositoryListItem {
     let repositoryState: RepositoryIndicator?
     let text: [String]
+    var accountLogin: String?
     switch repository {
     case .repository(let record):
         repositoryState = localRepositoryStateLookup[record.id]
-        text = [title, nameOf(record)]
+        if let endpoint = record.gitHubRepository?.endpoint, multiAccountEndpoints.contains(JSCompat.toLowerCase(endpoint)) {
+            accountLogin = record.accountLogin
+        }
+        text = [title, nameOf(record)] + (accountLogin.map { ["@\($0)"] } ?? [])
     case .clone:
         repositoryState = nil
         text = [title]
@@ -318,6 +329,7 @@ private func listItem(
         id: repository.id,
         repository: repository,
         needsDisambiguation: needsDisambiguation,
+        accountLogin: accountLogin,
         head: repositoryState?.head,
         aheadBehind: repositoryState?.aheadBehind,
         changedFilesCount: repositoryState?.changedFilesCount ?? 0,

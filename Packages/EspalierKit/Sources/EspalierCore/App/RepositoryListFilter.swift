@@ -7,8 +7,8 @@
 import Foundation
 
 extension Array where Element == RepositoryListGroupItems {
-    /// The groups with the items whose texts (title, and owner/name) match
-    /// `filter`, dropping the groups left empty; all of them for an empty
+    /// The groups with the items whose texts (title, owner/name, and account)
+    /// match `filter`, dropping the groups left empty; all of them for an empty
     /// filter.
     public func filtered(by filter: String) -> [RepositoryListGroupItems] {
         guard let query = FuzzyQuery(filter) else {
