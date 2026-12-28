@@ -357,6 +357,7 @@ struct PhoneFeedTests {
         #expect(try phone.activities().isEmpty)
         try await edit("a.txt", "1\n", in: worktree, fixture)
         #expect(try phone.activities().map(\.event) == [.start])
+        #expect(try phone.activities().first?.content.rows.first?.changes?.additions == 1)
         // The iPhone has started it.
         fixture.relay.setPushKinds([.activityStart, .activity], phone.pairing.channel)
         for index in 0..<4 {

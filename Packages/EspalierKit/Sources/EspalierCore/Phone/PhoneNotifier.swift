@@ -16,6 +16,9 @@ import Foundation
 @MainActor
 final class PhoneNotifier {
     static let activityInterval: Duration = .seconds(20)
+    /// The longest a Live Activity's start waits for its work's line counts,
+    /// which load once the work is known to be changing.
+    static let countsWait: Duration = .seconds(5)
     /// How long after the user last touched the Mac they've left it, even
     /// with Espalier still in front.
     private static let absence: TimeInterval = 5 * 60
@@ -65,6 +68,8 @@ final class PhoneNotifier {
         /// Whether it was started since something started changing: one the
         /// user dismissed stays away until the next time.
         var hasStarted = false
+        /// When its start began to wait for line counts.
+        var waitingSince: Date?
         var hasEnded = false
         var sent: ActivityContent?
         var sentAt: Date?
@@ -253,6 +258,15 @@ final class PhoneNotifier {
                 }
                 link.updateActivity(.update, dated)
             } else if link.pushKinds.contains(.activityStart), !activity.hasStarted {
+                if content.rows.contains(where: { $0.changes == nil }) {
+                    let since = activity.waitingSince ?? now
+                    activity.waitingSince = since
+                    let due = Self.countsWait - .seconds(now.timeIntervalSince(since))
+                    if due > .zero {
+                        wait = min(wait ?? due, due)
+                        continue
+                    }
+                }
                 activity.hasStarted = true
                 link.updateActivity(.start, dated)
             } else {
