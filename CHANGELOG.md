@@ -16,6 +16,26 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.10] - 2026-12-28
+
+### Added
+
+- Espalier for iPhone. Pair one in Settings ▸ iPhone, and it shows what's changing in your repositories and worktrees while you're away from your Mac, pushed or not: the files, the diffs, and the commits. It can tell you when work goes quiet or needs you, and it has a widget and a Live Activity. Files you mark as viewed there are viewed on your Mac too. Nothing on the iPhone changes a repository.
+- What your Mac sends an iPhone is encrypted between the two. The relay that passes it on can't read it, and there's no account to make.
+- Choose the SSH key a repository's remotes use, in Repository Settings ▸ Remotes. Git in Terminal uses it there too.
+- A remote on another GitHub server than its repository's can use the account you're signed in to there. With several accounts on that server, Espalier asks which one, once, and Repository Settings ▸ Remotes changes it.
+
+### Changed
+
+- While an iPhone is paired, closing the window leaves Espalier running, so the iPhone stays current.
+- With several accounts on one server, the repository filter finds repositories by account, and Recent shows each one's.
+
+### Fixed
+
+- With several accounts on one server, avatars and the private images in pull requests, reviews, and comments could load with the wrong account, or not at all. They use the repository's now.
+- Renaming your GitHub account left its repositories and its commit name and email on the old name. They follow it now.
+- Removing a repository, or giving it another account, left what Espalier had saved of its pull requests and issues on disk. It's deleted now.
+
 ## [1.9] - 2026-12-26
 
 ### Removed
@@ -418,7 +438,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.9...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10...HEAD
+[1.10]: https://github.com/abdeen-labs/espalier/compare/v1.9...v1.10
 [1.9]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.9
 [1.8.4]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...v1.8.4
 [1.8.3]: https://github.com/abdeen-labs/espalier/compare/v1.8.2...v1.8.3
