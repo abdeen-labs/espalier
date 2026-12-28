@@ -16,6 +16,18 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.2] - 2026-12-28
+
+### Changed
+
+- "Show Espalier in the menu bar" now decides whether Espalier keeps running. With it on, closing the window or pressing ⌘Q leaves Espalier in the menu bar, and Quit Espalier there quits completely. With it off, both quit, even while an iPhone is paired. It replaces "Keep running when quitting".
+- On iPhone, the Live Activity disappears as soon as your work goes quiet.
+
+### Fixed
+
+- On iPhone, Live Activities could pile up. There's only one at a time now. This also needs the latest Espalier for iPhone.
+- Opening Espalier again didn't bring its window back if you had closed it while it was minimized.
+
 ## [1.11.1] - 2026-12-28
 
 ### Fixed
@@ -474,7 +486,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...HEAD
+[1.11.2]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/abdeen-labs/espalier/compare/v1.11...v1.11.1
 [1.11]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...v1.11
 [1.10.2]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...v1.10.2
