@@ -27,6 +27,8 @@ Packages/EspalierKit/        All real code, in one library product named Espalie
   Sources/GitKit/            The git runner (`git()` in Core/Core.swift, `Dugite`) and ports of
                              desktop's lib/git, parsers, progress, models.
   Sources/GitHubKit/         GitHub API client, OAuth device flow, accounts.
+  Sources/EspalierLink/      What the Mac and the iPhone app share: messages, pairing, encryption, the
+                             relay connection (docs/RELAY.md). macOS and iOS, no dependencies.
   Sources/AIKit/             Bring-your-own-key providers, commit message and conflict prompts.
   Sources/EspalierCore/      The state layer: app and repository models, refresh, background
                              work, persistence, the askpass server, editors and shells.

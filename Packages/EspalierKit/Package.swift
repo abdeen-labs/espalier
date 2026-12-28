@@ -66,7 +66,7 @@ func vendoredGrammar(_ name: String, exclude: [String] = []) -> Target {
 
 let package = Package(
     name: "EspalierKit",
-    platforms: [.macOS(.v27)],
+    platforms: [.macOS(.v27), .iOS(.v27)],
     products: [
         .library(
             name: "EspalierKit",
@@ -79,6 +79,8 @@ let package = Package(
                 "EspalierUI",
             ]
         ),
+        // What the iPhone app's extensions share with it.
+        .library(name: "EspalierLink", targets: ["EspalierLink"]),
     ],
     dependencies: [
         .package(url: "https://github.com/tree-sitter/swift-tree-sitter", from: "0.10.0"),
@@ -96,6 +98,14 @@ let package = Package(
         // Shared, dependency-free utilities: Keychain, logging, file helpers.
         .target(
             name: "EspalierSupport",
+            swiftSettings: common
+        ),
+
+        // What the Mac and the iPhone app share: what they show and say,
+        // pairing, the encryption, and the relay connection. For macOS and
+        // iOS, on Foundation and CryptoKit alone.
+        .target(
+            name: "EspalierLink",
             swiftSettings: common
         ),
 
@@ -125,7 +135,7 @@ let package = Package(
         // persistence, askpass server.
         .target(
             name: "EspalierCore",
-            dependencies: ["EspalierSupport", "GitKit", "GitHubKit", "AIKit"],
+            dependencies: ["EspalierSupport", "EspalierLink", "GitKit", "GitHubKit", "AIKit"],
             swiftSettings: approachable
         ),
 
@@ -163,7 +173,7 @@ let package = Package(
         .target(
             name: "EspalierUI",
             dependencies: [
-                "EspalierSupport", "GitKit", "GitHubKit", "AIKit", "EspalierCore", "EspalierSyntax",
+                "EspalierSupport", "EspalierLink", "GitKit", "GitHubKit", "AIKit", "EspalierCore", "EspalierSyntax",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             resources: [.copy("Resources/Fonts")],
@@ -196,6 +206,11 @@ let package = Package(
             swiftSettings: common
         ),
         .testTarget(
+            name: "EspalierLinkTests",
+            dependencies: ["EspalierLink"],
+            swiftSettings: common
+        ),
+        .testTarget(
             name: "GitKitTests",
             dependencies: ["GitKit", "TestSupport"],
             swiftSettings: common
@@ -212,7 +227,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EspalierCoreTests",
-            dependencies: ["EspalierCore", "GitKit", "GitHubKit", "TestSupport", "EspalierCoreTestSupport", "EspalierAskpassHelper"],
+            dependencies: ["EspalierCore", "EspalierLink", "GitKit", "GitHubKit", "TestSupport", "EspalierCoreTestSupport", "EspalierAskpassHelper"],
             swiftSettings: approachable
         ),
         .testTarget(
