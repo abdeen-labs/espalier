@@ -67,4 +67,11 @@ public final class AccountsTrampolineProvider: TrampolineAccountsProvider {
         }
         return TrampolineAccount(endpoint: account.endpoint, login: account.login, token: account.token)
     }
+
+    public func promptForRemoteAccount(_ repository: TrampolineRepository, endpoint: String) async -> TrampolineAccount? {
+        guard let account = await app?.ensureRemoteAccount(repository.id, endpoint: endpoint) else {
+            return nil
+        }
+        return TrampolineAccount(endpoint: account.endpoint, login: account.login, token: account.token)
+    }
 }

@@ -71,8 +71,12 @@ public enum PromptAnswer: Sendable, Equatable {
 public struct RepositoryAccountRequest: Sendable, Equatable {
     /// The repository, as the list names it or `owner/name`.
     public let repositoryName: String
-    /// The API endpoint of the repository's GitHub repository.
+    /// The API endpoint of the repository's GitHub repository, or of its
+    /// remotes' server (`isForRemotes`).
     public let endpoint: String
+    /// Whether the account is for the repository's remotes on `endpoint`,
+    /// another server than its GitHub repository's.
+    public let isForRemotes: Bool
     /// The account assigned to the repository when it isn't signed in: the
     /// prompt offers to sign in to it again, or to choose another.
     public let signedOutLogin: String?
@@ -81,9 +85,10 @@ public struct RepositoryAccountRequest: Sendable, Equatable {
     /// for every account signed in to the endpoint.
     public let candidates: [AccountIdentity]?
 
-    public init(repositoryName: String, endpoint: String, signedOutLogin: String? = nil, candidates: [AccountIdentity]? = nil) {
+    public init(repositoryName: String, endpoint: String, isForRemotes: Bool = false, signedOutLogin: String? = nil, candidates: [AccountIdentity]? = nil) {
         self.repositoryName = repositoryName
         self.endpoint = endpoint
+        self.isForRemotes = isForRemotes
         self.signedOutLogin = signedOutLogin
         self.candidates = candidates
     }

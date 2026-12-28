@@ -4,6 +4,7 @@
 // git runs in: its assigned account, of several on one host, only on its
 // GitHub repository's exact origin; asking for one only for git commands the
 // user started; the fallback account of a clone; never another endpoint's.
+// Remotes on another GitHub server get an account of that server's.
 // The helper is driven directly with git's request, without a server.
 
 @testable import EspalierCore
@@ -145,6 +146,118 @@ struct TrampolineRepositoryAccountTests {
         #expect(output == nil)
         #expect(prompter.calls == [])
         #expect(accounts.promptedRepositories.isEmpty)
+    }
+
+    // MARK: Remotes on other servers
+
+    private static let ghes = "https://ghes.espalier.test:8443/api/v3"
+    private static let ghesRequest = "protocol=https\nhost=ghes.espalier.test:8443\n"
+    private static let ghesOne = TrampolineAccount(endpoint: ghes, login: "one", token: "one-token")
+    private static let ghesTwo = TrampolineAccount(endpoint: ghes, login: "two", token: "two-token")
+
+    /// A repository whose GitHub repository is on GitHub.com, or that has
+    /// none, with the account chosen for its remotes on the server.
+    private func repository(onDotCom: Bool = true, chosen: String?) -> TrampolineRepository {
+        TrampolineRepository(
+            id: RepositoryID(),
+            endpoint: onDotCom ? Self.dotCom : nil,
+            accountLogin: onDotCom ? "first" : nil,
+            remoteAccounts: chosen.map { [AccountIdentity(endpoint: Self.ghes, login: $0)] } ?? []
+        )
+    }
+
+    @Test("a remote on another GitHub server gets the only account there, in a background task too", arguments: [
+        NamedCase("on GitHub.com", true), NamedCase("without a GitHub repository", false),
+    ])
+    func onlyRemoteAccount(_ testCase: NamedCase<Bool>) async throws {
+        let accounts = TestAccounts([Self.first, Self.ghesOne], repositories: [Self.path: repository(onDotCom: testCase.value, chosen: nil)])
+
+        let output = try await get(Self.ghesRequest, accounts: accounts, background: true).output
+
+        #expect(output?.contains("username=one\n") == true)
+        #expect(output?.contains("password=one-token\n") == true)
+        #expect(output?.contains("first-token") == false)
+        #expect(accounts.promptedRemoteEndpoints.isEmpty)
+    }
+
+    @Test("a remote on another GitHub server gets the account chosen there, of several")
+    func chosenRemoteAccount() async throws {
+        let accounts = TestAccounts([Self.first, Self.ghesOne, Self.ghesTwo], repositories: [Self.path: repository(chosen: "TWO")])
+
+        let output = try await get(Self.ghesRequest, accounts: accounts, background: true).output
+
+        #expect(output?.contains("password=two-token\n") == true)
+        #expect(accounts.promptedRemoteEndpoints.isEmpty)
+    }
+
+    @Test("asks which of several accounts a remote on another GitHub server uses, or again when the chosen one is signed out", arguments: [
+        NamedCase("several, none chosen", (signedIn: [ghesOne, ghesTwo], chosen: String?.none)),
+        NamedCase("the chosen one is signed out", (signedIn: [ghesTwo], chosen: Optional("one"))),
+        NamedCase("the chosen one was the only one", (signedIn: [], chosen: Optional("one"))),
+    ])
+    func asksForRemoteAccount(_ testCase: NamedCase<(signedIn: [TrampolineAccount], chosen: String?)>) async throws {
+        let accounts = TestAccounts(
+            [Self.first] + testCase.value.signedIn,
+            repositories: [Self.path: repository(chosen: testCase.value.chosen)],
+            isGitHubHost: { _ in true },
+            remoteAccount: { _, _ in Self.ghesTwo }
+        )
+
+        let background = try await get(Self.ghesRequest, accounts: accounts, background: true).output
+        #expect(background == nil)
+        #expect(accounts.promptedRemoteEndpoints.isEmpty)
+
+        let output = try await get(Self.ghesRequest, accounts: accounts).output
+        #expect(output?.contains("password=two-token\n") == true)
+        #expect(accounts.promptedRemoteEndpoints == [Self.ghes])
+        #expect(accounts.promptedRepositories.isEmpty)
+    }
+
+    @Test("sends a remote's account only to its server's exact origin", arguments: [
+        NamedCase("the default port", "protocol=https\nhost=ghes.espalier.test\n"),
+        NamedCase("another port", "protocol=https\nhost=ghes.espalier.test:9443\n"),
+        NamedCase("plain HTTP", "protocol=http\nhost=ghes.espalier.test:8443\n"),
+    ])
+    func remoteOrigin(_ testCase: NamedCase<String>) async throws {
+        let accounts = TestAccounts(
+            [Self.first, Self.ghesOne],
+            repositories: [Self.path: repository(chosen: "one")],
+            isGitHubHost: { _ in true },
+            remoteAccount: { _, _ in Self.ghesOne }
+        )
+
+        let output = try await get(testCase.value, accounts: accounts).output
+
+        #expect(output?.contains("-token") != true)
+        #expect(accounts.promptedRemoteEndpoints.isEmpty)
+    }
+
+    @Test("a remote's account answered on another server isn't used")
+    func remoteAnswerElsewhere() async throws {
+        let accounts = TestAccounts(
+            [Self.first, Self.ghesOne, Self.ghesTwo],
+            repositories: [Self.path: repository(chosen: nil)],
+            remoteAccount: { _, _ in Self.first }
+        )
+
+        #expect(try await get(Self.ghesRequest, accounts: accounts).output == nil)
+    }
+
+    @Test("says a remote's account's token couldn't be read, without asking")
+    func unreadableRemoteAccount() async throws {
+        let accounts = TestAccounts(
+            [Self.first],
+            unreadable: [Self.ghes: "The keychain is locked."],
+            repositories: [Self.path: repository(chosen: "one")],
+            isGitHubHost: { _ in true },
+            remoteAccount: { _, _ in Self.ghesOne }
+        )
+
+        let (output, invocation) = try await get(Self.ghesRequest, accounts: accounts)
+
+        #expect(output == nil)
+        #expect(invocation.unreadableAccountMessage == "The keychain is locked.")
+        #expect(accounts.promptedRemoteEndpoints.isEmpty)
     }
 
     @Test("a repository on another host than its GitHub repository's uses the generic credentials there")

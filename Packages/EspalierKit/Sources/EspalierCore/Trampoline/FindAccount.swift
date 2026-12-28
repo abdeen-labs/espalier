@@ -43,11 +43,14 @@ public struct TrampolineRepository: Sendable, Equatable {
     public let endpoint: String?
     /// The login of its assigned account, nil without one.
     public let accountLogin: String?
+    /// The accounts chosen for remotes on other GitHub servers.
+    public let remoteAccounts: [AccountIdentity]
 
-    public init(id: RepositoryID, endpoint: String?, accountLogin: String?) {
+    public init(id: RepositoryID, endpoint: String?, accountLogin: String?, remoteAccounts: [AccountIdentity] = []) {
         self.id = id
         self.endpoint = endpoint
         self.accountLogin = accountLogin
+        self.remoteAccounts = remoteAccounts
     }
 
     /// The record's GitHub repository and account. A repository without a
@@ -55,7 +58,12 @@ public struct TrampolineRepository: Sendable, Equatable {
     /// that account lends no credentials.
     public init(_ record: RepositoryRecord) {
         let endpoint = record.gitHubRepository?.endpoint
-        self.init(id: record.id, endpoint: endpoint, accountLogin: endpoint == nil ? nil : record.accountLogin)
+        self.init(
+            id: record.id,
+            endpoint: endpoint,
+            accountLogin: endpoint == nil ? nil : record.accountLogin,
+            remoteAccounts: record.remoteAccounts.map(\.identity)
+        )
     }
 }
 
@@ -91,6 +99,12 @@ public protocol TrampolineAccountsProvider: Sendable {
     /// Returns the account, assigned to the repository, or nil when the user
     /// cancelled. Only for git commands the user started.
     func promptForRepositoryAccount(_ repository: TrampolineRepository) async -> TrampolineAccount?
+
+    /// Asks the user which account the repository's remotes on `endpoint`,
+    /// another GitHub server than its GitHub repository's, use, and
+    /// remembers it. Returns nil when the user cancelled. Only for git
+    /// commands the user started.
+    func promptForRemoteAccount(_ repository: TrampolineRepository, endpoint: String) async -> TrampolineAccount?
 }
 
 /// The username in `url`, percent-decoded, as git gives it and Espalier

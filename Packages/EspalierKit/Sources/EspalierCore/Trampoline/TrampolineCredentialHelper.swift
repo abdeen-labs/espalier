@@ -131,9 +131,11 @@ struct TrampolineCredentialHelper: Sendable {
     /// git command the user started asks for one, and a background task
     /// gets nothing. Where no repository is (a clone), the fallback account
     /// git was given, on its own origin, and only while it's signed in.
-    /// Other GitHub hosts get nothing: a repository's credentials are never
-    /// lent to another endpoint (a submodule on another server, a remote
-    /// over plain HTTP). Hosts that aren't GitHub's use the stored generic
+    /// A repository's request on another GitHub server (an `upstream` there,
+    /// a submodule) gets an account signed in to that server, on its exact
+    /// origin: a repository's own credentials are never lent to another
+    /// endpoint, or to a remote over plain HTTP. Other GitHub hosts get
+    /// nothing. Hosts that aren't GitHub's use the stored generic
     /// credentials, or the external helper.
     private func getCredential(_ cred: GitCredential) async throws -> GitCredential? {
         let credentialUrl = try getCredentialUrl(cred)
@@ -172,6 +174,9 @@ struct TrampolineCredentialHelper: Sendable {
         // GitHub.com/GHE creds are only stored internally, and never lent to
         // another endpoint.
         if try await endpointKind() != .generic {
+            if let repository {
+                return await getRemoteCredential(cred, repository: repository, url: credentialUrl)
+            }
             info("no matching account for \(endpoint)")
             return nil
         }
@@ -209,6 +214,44 @@ struct TrampolineCredentialHelper: Sendable {
         let account = await store.promptForRepositoryAccount(repository)
         info("prompt for the repository's account on \(endpoint): \(account != nil ? "completed" : "cancelled")")
         guard let account, JSCompat.strictEquals(account.endpoint, endpoint) else {
+            return nil
+        }
+        return credWithAccount(cred, account)
+    }
+
+    /// The credentials for a repository's request on another GitHub server
+    /// than its GitHub repository's: the account chosen for its remotes
+    /// there, or else the only one signed in to the server. With several,
+    /// or when the chosen one isn't signed in, a git command the user
+    /// started asks which (and the answer is remembered), and a background
+    /// task gets nothing. Without an account there, nothing.
+    private func getRemoteCredential(_ cred: GitCredential, repository: TrampolineRepository, url: JSURL) async -> GitCredential? {
+        let onServer = await store.getAll().filter { isSameOrigin(url, $0.endpoint) }
+        let chosen = repository.remoteAccounts.first { isSameOrigin(url, $0.endpoint) }
+        if let account = chosen == nil && onServer.count == 1 ? onServer.first : onServer.first(where: { $0.identity == chosen }) {
+            info("found an account on \(account.endpoint) for a remote")
+            return credWithAccount(cred, account)
+        }
+
+        let endpoint = chosen?.endpoint ?? onServer.first?.endpoint ?? getAPIEndpoint(url.href)
+        if isSameOrigin(url, endpoint), let message = await store.unreadableAccountMessage(endpoint: endpoint, login: chosen?.login) {
+            info("the token of the account on \(endpoint) couldn't be read from the keychain")
+            invocation.setUnreadableAccountMessage(message)
+            return nil
+        }
+
+        guard chosen != nil || !onServer.isEmpty else {
+            info("no matching account for \(url.href)")
+            return nil
+        }
+        if invocation.isBackgroundTask {
+            debug("background task environment, skipping prompt")
+            return nil
+        }
+
+        let account = await store.promptForRemoteAccount(repository, endpoint: endpoint)
+        info("prompt for the account of a remote on \(endpoint): \(account != nil ? "completed" : "cancelled")")
+        guard let account, isSameOrigin(url, account.endpoint) else {
             return nil
         }
         return credWithAccount(cred, account)

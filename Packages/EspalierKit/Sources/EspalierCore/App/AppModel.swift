@@ -145,7 +145,7 @@ public final class AppModel {
     /// The questions about a repository's account being asked, by
     /// repository (RepositoryAccounts.swift): asking again joins the one
     /// already asked.
-    @ObservationIgnored var repositoryAccountPrompts: [RepositoryID: Task<Account?, Never>] = [:]
+    @ObservationIgnored var repositoryAccountPrompts: [RepositoryAccountPromptKey: Task<Account?, Never>] = [:]
     /// The scan of the watched folders asked for last, while it or one
     /// before it runs: the next one waits for it.
     @ObservationIgnored var folderScan: Task<[RepositoryID], Never>?

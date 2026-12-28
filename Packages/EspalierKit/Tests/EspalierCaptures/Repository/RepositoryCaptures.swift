@@ -459,6 +459,31 @@ struct RepositoryCaptures {
         }
     }
 
+    @Test("Repository Settings: a remote on another GitHub server with two accounts signed in, one chosen for it")
+    func settingsRemoteServer() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let enterprise = AccountCaptureFixtures.enterprise
+            let second = Account(login: "joe-admin", endpoint: enterprise.endpoint, token: "", emails: [], avatarURL: "", id: 43, name: "Joe Bloggs")
+            let app = try await AccountCaptureFixtures.app(harness, signedIn: [AccountCaptureFixtures.dotCom, enterprise, second])
+            let fixture = try await setupTwoCommitRepo()
+            _ = try await runGit(["remote", "add", "origin", "https://github.com/joe/espalier.git"], fixture)
+            _ = try await runGit(["remote", "add", "upstream", "https://ghe.example.com/platform/espalier.git"], fixture)
+            let repository = try await harness.addAndSelect(fixture, to: app)
+            app.updateRecord(repository.id) { record in
+                record.gitHubRepository = ModelFixtures.gitHubRepository(owner: "joe", name: "espalier")
+                record.accountLogin = "joe"
+                record.remoteAccounts = [RemoteAccount(second)]
+            }
+
+            let model = RepositorySettingsModel(repository: repository, app: app)
+            await model.load()
+            model.pane = .remote
+            capture(RepositorySettingsForm(model: model), named: "settings-remote-otherServer", area: area)
+            await app.idle()
+        }
+    }
+
     @Test("Repository Settings: the remote and Git Config while the repository commits as its account")
     func settingsAccountIdentity() async throws {
         try await withIsolatedGitConfig { _ in

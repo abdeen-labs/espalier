@@ -142,6 +142,24 @@ struct GitHubCaptures {
         )
     }
 
+    @Test("the question about the account for a repository's remotes on another server")
+    func remoteAccount() {
+        let work = AccountCaptureFixtures.secondDotCom
+        let content = RepositoryAccountContent(
+            request: RepositoryAccountRequest(repositoryName: "platform/espalier", endpoint: getDotComAPIEndpoint(), isForRemotes: true),
+            accounts: [GitHubCaptureFixtures.octocat, work]
+        )
+        capture(
+            RepositoryAccountForm(
+                content: content,
+                selection: .constant(work.identity),
+                actions: RepositoryAccountActions(cancel: {}, use: { _ in }, signIn: { _ in }, chooseAnother: {})
+            ),
+            named: "repositoryAccount-remotes",
+            area: area
+        )
+    }
+
     @Test("the question about a repository's account while commits use the accounts' names and emails")
     func repositoryAccountCommits() {
         let work = AccountCaptureFixtures.secondDotCom

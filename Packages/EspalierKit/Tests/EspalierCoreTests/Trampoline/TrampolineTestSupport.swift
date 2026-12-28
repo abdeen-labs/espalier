@@ -178,7 +178,9 @@ nonisolated final class TestAccounts: TrampolineAccountsProvider, Sendable {
     private let repositories: Mutex<[String: TrampolineRepository]>
     private let associating: @Sendable (TrampolineRepository, String) -> TrampolineRepository
     private let repositoryAccount: @Sendable (TrampolineRepository) async -> TrampolineAccount?
+    private let remoteAccount: @Sendable (TrampolineRepository, String) async -> TrampolineAccount?
     private let prompted = Mutex<[TrampolineRepository]>([])
+    private let promptedRemotes = Mutex<[String]>([])
 
     /// - Parameters:
     ///   - unreadable: The message for each API endpoint whose account's
@@ -189,13 +191,16 @@ nonisolated final class TestAccounts: TrampolineAccountsProvider, Sendable {
     ///     with an endpoint; it stays as it is by default.
     ///   - repositoryAccount: Answers the question about a repository's
     ///     account; cancelled by default.
+    ///   - remoteAccount: Answers the question about the account for a
+    ///     repository's remotes on an endpoint; cancelled by default.
     init(
         _ accounts: [TrampolineAccount] = [],
         unreadable: [String: String] = [:],
         repositories: [String: TrampolineRepository] = [:],
         isGitHubHost: @escaping @Sendable (String) -> Bool? = { _ in false },
         associate: @escaping @Sendable (TrampolineRepository, String) -> TrampolineRepository = { repository, _ in repository },
-        repositoryAccount: @escaping @Sendable (TrampolineRepository) async -> TrampolineAccount? = { _ in nil }
+        repositoryAccount: @escaping @Sendable (TrampolineRepository) async -> TrampolineAccount? = { _ in nil },
+        remoteAccount: @escaping @Sendable (TrampolineRepository, String) async -> TrampolineAccount? = { _, _ in nil }
     ) {
         self.accounts = Mutex(accounts)
         self.unreadable = unreadable
@@ -203,6 +208,7 @@ nonisolated final class TestAccounts: TrampolineAccountsProvider, Sendable {
         gitHubHost = isGitHubHost
         associating = associate
         self.repositoryAccount = repositoryAccount
+        self.remoteAccount = remoteAccount
     }
 
     func add(_ account: TrampolineAccount) {
@@ -212,6 +218,11 @@ nonisolated final class TestAccounts: TrampolineAccountsProvider, Sendable {
     /// The repositories asked about, in order.
     var promptedRepositories: [TrampolineRepository] {
         prompted.withLock { $0 }
+    }
+
+    /// The endpoints whose remotes' account was asked about, in order.
+    var promptedRemoteEndpoints: [String] {
+        promptedRemotes.withLock { $0 }
     }
 
     func getAll() async -> [TrampolineAccount] {
@@ -243,6 +254,11 @@ nonisolated final class TestAccounts: TrampolineAccountsProvider, Sendable {
     func promptForRepositoryAccount(_ repository: TrampolineRepository) async -> TrampolineAccount? {
         prompted.withLock { $0.append(repository) }
         return await repositoryAccount(repository)
+    }
+
+    func promptForRemoteAccount(_ repository: TrampolineRepository, endpoint: String) async -> TrampolineAccount? {
+        promptedRemotes.withLock { $0.append(endpoint) }
+        return await remoteAccount(repository, endpoint)
     }
 }
 

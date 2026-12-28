@@ -29,6 +29,9 @@ nonisolated struct RepositoryAccountContent: Sendable, Equatable {
     /// The server's host: `github.com`.
     var host: String
     var endpoint: String
+    /// Whether the account is for the repository's remotes on the server,
+    /// another than its GitHub repository's.
+    var isForRemotes: Bool
     var step: Step
     /// The accounts to choose among.
     var accounts: [Account]
@@ -42,6 +45,7 @@ nonisolated struct RepositoryAccountContent: Sendable, Equatable {
         repositoryName = request.repositoryName
         host = request.host
         endpoint = request.endpoint
+        isForRemotes = request.isForRemotes
         let onServer = accounts.filter { JSCompat.strictEquals($0.endpoint, request.endpoint) }
         if let candidates = request.candidates {
             self.accounts = candidates.compactMap { identity in onServer.first { $0.identity == identity } }
@@ -61,6 +65,10 @@ nonisolated struct RepositoryAccountContent: Sendable, Equatable {
     /// The question.
     var message: String {
         switch step {
+        case .signInAgain(let login) where isForRemotes:
+            "\(repositoryName)'s remotes on \(host) use @\(login), which isn't signed in. Sign in to keep using this account."
+        case .choose where isForRemotes, .signIn where isForRemotes:
+            "Choose the account Espalier uses for \(repositoryName)'s remotes on \(host). You can change it in Repository Settings \u{25B8} Remotes."
         case .signInAgain(let login):
             "\(repositoryName) uses @\(login) on \(host), which isn't signed in. Sign in to keep using this account."
         case .choose, .signIn:

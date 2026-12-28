@@ -103,6 +103,8 @@ public struct StoredRepository: Codable, Sendable, Hashable {
     /// The endpoint of the account assigned to a repository without a
     /// GitHub repository (`RepositoryRecord.accountEndpoint`).
     public var accountEndpoint: String?
+    /// The accounts chosen for remotes on other GitHub servers.
+    public var remoteAccounts: [RemoteAccount]
     public var workflowPreferences: WorkflowPreferences
     public var isTutorialRepository: Bool
     public var tagsToPush: [String]
@@ -128,6 +130,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         accountLogin: String? = nil,
         accountID: Int? = nil,
         accountEndpoint: String? = nil,
+        remoteAccounts: [RemoteAccount] = [],
         workflowPreferences: WorkflowPreferences = WorkflowPreferences(),
         isTutorialRepository: Bool = false,
         tagsToPush: [String] = [],
@@ -146,6 +149,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         self.accountLogin = accountLogin
         self.accountID = accountID
         self.accountEndpoint = accountEndpoint
+        self.remoteAccounts = remoteAccounts
         self.workflowPreferences = workflowPreferences
         self.isTutorialRepository = isTutorialRepository
         self.tagsToPush = tagsToPush
@@ -168,6 +172,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
             accountLogin: record.accountLogin,
             accountID: record.accountID,
             accountEndpoint: record.accountEndpoint,
+            remoteAccounts: record.remoteAccounts,
             workflowPreferences: record.workflowPreferences,
             isTutorialRepository: record.isTutorialRepository,
             tagsToPush: record.tagsToPush,
@@ -179,7 +184,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, path, gitDir, mainWorktreePath, alias, missing, gitHubRepositoryID, accountLogin, accountID, accountEndpoint
+        case id, path, gitDir, mainWorktreePath, alias, missing, gitHubRepositoryID, accountLogin, accountID, accountEndpoint, remoteAccounts
         case workflowPreferences, isTutorialRepository, tagsToPush, ignoreExistingUpstreamRemote, rewrittenBranches, addedAt, historyScope
     }
 
@@ -197,6 +202,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         accountLogin = try container.decodeIfPresent(String.self, forKey: .accountLogin)
         accountID = try container.decodeIfPresent(Int.self, forKey: .accountID)
         accountEndpoint = try container.decodeIfPresent(String.self, forKey: .accountEndpoint)
+        remoteAccounts = try container.decodeIfPresent([RemoteAccount].self, forKey: .remoteAccounts) ?? []
         workflowPreferences = try container.decodeIfPresent(WorkflowPreferences.self, forKey: .workflowPreferences)
             ?? WorkflowPreferences()
         isTutorialRepository = try container.decodeIfPresent(Bool.self, forKey: .isTutorialRepository) ?? false
@@ -222,6 +228,7 @@ public struct StoredRepository: Codable, Sendable, Hashable {
         try container.encode(accountLogin, forKey: .accountLogin)
         try container.encode(accountID, forKey: .accountID)
         try container.encode(accountEndpoint, forKey: .accountEndpoint)
+        try container.encode(remoteAccounts, forKey: .remoteAccounts)
         try container.encode(workflowPreferences, forKey: .workflowPreferences)
         try container.encode(isTutorialRepository, forKey: .isTutorialRepository)
         try container.encode(tagsToPush, forKey: .tagsToPush)
@@ -619,6 +626,7 @@ extension RepositoryListDocument {
                 accountLogin: stored.accountLogin,
                 accountID: stored.accountID,
                 accountEndpoint: stored.accountEndpoint,
+                remoteAccounts: stored.remoteAccounts,
                 workflowPreferences: stored.workflowPreferences,
                 isTutorialRepository: stored.isTutorialRepository,
                 tagsToPush: stored.tagsToPush,

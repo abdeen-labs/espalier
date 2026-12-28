@@ -324,6 +324,47 @@ struct RepositoryAccountsTests {
         await settle(app, harness)
     }
 
+    // MARK: Remotes on other servers
+
+    @Test("asks once which account a repository's remotes on another server use, and remembers it across a rename until signing out clears it")
+    func remoteAccountIsRemembered() async throws {
+        let one = enterpriseAccount(login: "one", id: 21, token: "gho_one")
+        let two = enterpriseAccount(login: "two", id: 22, token: "gho_two")
+        let harness = try await harness(
+            [first],
+            answers: ["first": visible()],
+            responder: PromptResponder.answering([.repositoryAccount(two.identity)])
+        )
+        let app = await harness.loadedAppWithAccounts()
+        let id = try await add(try await repository(), to: app)
+        try await app.accounts.add(one)
+        try await app.accounts.add(two)
+
+        // Two requests at once ask one question.
+        async let earlier = app.ensureRemoteAccount(id, endpoint: enterpriseEndpoint)
+        async let later = app.ensureRemoteAccount(id, endpoint: enterpriseEndpoint)
+        #expect(await [earlier?.login, later?.login] == ["two", "two"])
+        #expect(await app.ensureRemoteAccount(id, endpoint: enterpriseEndpoint)?.login == "two")
+        #expect(harness.prompts.history.count == 1)
+        guard case .repositoryAccount(let request)? = harness.prompts.history.first else {
+            Issue.record("Expected the question about the account")
+            return
+        }
+        #expect(request.isForRemotes)
+        #expect(request.endpoint == enterpriseEndpoint)
+        // The repository's own account isn't touched.
+        #expect(app.record(id)?.accountLogin == "first")
+
+        try await app.accounts.signOut(two)
+        try await app.accounts.add(enterpriseAccount(login: "renamed", id: two.id, token: "gho_two"))
+        #expect(app.record(id)?.remoteAccount(on: enterpriseEndpoint)?.login == "renamed")
+
+        try await app.accounts.signOut(enterpriseAccount(login: "renamed", id: two.id, token: "gho_two"), clearingAssignments: true)
+        #expect(app.record(id)?.remoteAccounts == [])
+        #expect(app.record(id)?.accountLogin == "first")
+        await settle(app, harness)
+    }
+
     // MARK: Renamed logins
 
     @Test("a repository follows its account's renamed login, and keeps its commit identity")

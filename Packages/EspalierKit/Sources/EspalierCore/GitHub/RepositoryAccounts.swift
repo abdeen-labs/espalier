@@ -22,6 +22,14 @@ import os
 
 private let logger = Log.logger(category: "repository-accounts")
 
+/// A question about a repository's account: its own, or the one for its
+/// remotes on another server.
+struct RepositoryAccountPromptKey: Hashable {
+    let repository: RepositoryID
+    /// The other server's API endpoint; nil for the repository's account.
+    let remoteEndpoint: String?
+}
+
 extension AppModel {
     // MARK: Assigning
 
@@ -117,19 +125,29 @@ extension AppModel {
     /// repository's own account isn't signed in.
     func accountAssignmentsFollowAccounts() {
         for record in repositories {
-            guard let identity = record.accountIdentity else {
-                continue
-            }
-            let onServer = accounts.accounts.filter { JSCompat.caseInsensitiveEquals($0.endpoint, identity.endpoint) }
-            if let account = onServer.first(where: { $0.id == record.accountID }) {
+            if let identity = record.accountIdentity, let account = signedInAccount(id: record.accountID, identity) {
                 if account.identity != identity {
                     logger.info("The account of a repository is now \(account.login, privacy: .public)")
                     assignAccount(account.login, endpoint: account.endpoint, to: record.id)
+                } else {
+                    updateRecord(record.id) { $0.accountID = account.id }
                 }
-            } else if let account = onServer.first(where: { $0.identity == identity }) {
-                updateRecord(record.id) { $0.accountID = account.id }
+            }
+            if !record.remoteAccounts.isEmpty {
+                updateRecord(record.id) { record in
+                    record.remoteAccounts = record.remoteAccounts.map { chosen in
+                        signedInAccount(id: chosen.accountID, chosen.identity).map { RemoteAccount($0) } ?? chosen
+                    }
+                }
             }
         }
+    }
+
+    /// The signed-in account with the user ID `id` on `identity`'s server,
+    /// whatever its login is now, or else `identity`'s.
+    private func signedInAccount(id: Int?, _ identity: AccountIdentity) -> Account? {
+        accounts.accounts.first { $0.id == id && JSCompat.caseInsensitiveEquals($0.endpoint, identity.endpoint) }
+            ?? accounts.account(identity)
     }
 
     /// Clears the account of every repository assigned to `identity` (the
@@ -139,6 +157,9 @@ extension AppModel {
         for record in repositories where record.accountIdentity == identity {
             assignAccount(nil, to: record.id)
             models[record.id]?.gitHub.accountDidChange()
+        }
+        for record in repositories where record.remoteAccounts.contains(where: { $0.identity == identity }) {
+            updateRecord(record.id) { $0.remoteAccounts.removeAll { $0.identity == identity } }
         }
     }
 
@@ -187,16 +208,23 @@ extension AppModel {
         if let identity = record.accountIdentity, accounts.unreadableAccounts.contains(where: { $0.identity == identity }) {
             return nil
         }
+        return await joinAccountPrompt(RepositoryAccountPromptKey(repository: id, remoteEndpoint: nil)) {
+            await self.askForRepositoryAccount(id)
+        }
+    }
+
+    /// Asks with `ask`, or joins the question already asked for `key`.
+    private func joinAccountPrompt(_ key: RepositoryAccountPromptKey, _ ask: @escaping @MainActor () async -> Account?) async -> Account? {
         let task: Task<Account?, Never>
-        if let pending = repositoryAccountPrompts[id] {
+        if let pending = repositoryAccountPrompts[key] {
             task = pending
         } else {
-            task = Task { await self.askForRepositoryAccount(id) }
-            repositoryAccountPrompts[id] = task
+            task = Task { await ask() }
+            repositoryAccountPrompts[key] = task
             Task {
                 _ = await task.value
-                if self.repositoryAccountPrompts[id] == task {
-                    self.repositoryAccountPrompts[id] = nil
+                if self.repositoryAccountPrompts[key] == task {
+                    self.repositoryAccountPrompts[key] = nil
                 }
             }
         }
@@ -239,6 +267,77 @@ extension AppModel {
             }
         }
         return account
+    }
+
+    // MARK: Remotes on other servers
+
+    /// The account for the repository's remotes on `endpoint`, another
+    /// GitHub server than its GitHub repository's: the one chosen before
+    /// when it's signed in; otherwise the user is asked to choose among the
+    /// accounts there, or to sign in to the chosen one again, and the answer
+    /// is remembered. Nil when the user cancels. A question already asked
+    /// for these remotes is joined.
+    func ensureRemoteAccount(_ id: RepositoryID, endpoint: String) async -> Account? {
+        guard let record = record(id) else {
+            return nil
+        }
+        if let chosen = record.remoteAccount(on: endpoint), let account = accounts.account(chosen.identity) {
+            return account
+        }
+        return await joinAccountPrompt(RepositoryAccountPromptKey(repository: id, remoteEndpoint: endpoint)) {
+            await self.askForRemoteAccount(id, endpoint: endpoint)
+        }
+    }
+
+    private func askForRemoteAccount(_ id: RepositoryID, endpoint: String) async -> Account? {
+        guard let record = record(id) else {
+            return nil
+        }
+        let request = RepositoryAccountRequest(
+            repositoryName: nameOf(record),
+            endpoint: endpoint,
+            isForRemotes: true,
+            signedOutLogin: record.remoteAccount(on: endpoint)?.login
+        )
+        guard let identity = await prompts.promptForRepositoryAccount(request) else {
+            return nil
+        }
+        await accounts.reloadAccounts()
+        guard let account = accounts.account(AccountIdentity(endpoint: endpoint, login: identity.login)) else {
+            logger.error("The account chosen for a repository's remotes isn't signed in to \(endpoint, privacy: .public)")
+            return nil
+        }
+        setRemoteAccount(RemoteAccount(account), on: endpoint, for: id)
+        return account
+    }
+
+    /// Chooses the account the repository's remotes on `endpoint` use (nil:
+    /// the only one there, or the one the user picks when git next needs
+    /// it).
+    ///
+    /// - Throws: `.precondition` when the account isn't signed in.
+    public func updateRemoteAccount(_ id: RepositoryID, endpoint: String, login: String?) throws(OperationError) {
+        guard let login else {
+            setRemoteAccount(nil, on: endpoint, for: id)
+            return
+        }
+        guard let account = accounts.account(AccountIdentity(endpoint: endpoint, login: login)) else {
+            throw OperationError(
+                .precondition("@\(login) isn't signed in to \(friendlyHost(ofEndpoint: endpoint))."),
+                operation: .assignAccount,
+                repositoryID: id
+            )
+        }
+        setRemoteAccount(RemoteAccount(account), on: endpoint, for: id)
+    }
+
+    private func setRemoteAccount(_ account: RemoteAccount?, on endpoint: String, for id: RepositoryID) {
+        updateRecord(id) { record in
+            record.remoteAccounts.removeAll { JSCompat.caseInsensitiveEquals($0.endpoint, endpoint) }
+            if let account {
+                record.remoteAccounts.append(account)
+            }
+        }
     }
 
     // MARK: Choosing an account for a remote

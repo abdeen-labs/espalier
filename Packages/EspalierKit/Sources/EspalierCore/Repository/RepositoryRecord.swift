@@ -5,9 +5,36 @@
 // preferences, and the per-repository flags (tags to push, ignoring an
 // existing upstream remote).
 
+import EspalierSupport
 import Foundation
 import GitHubKit
 import GitKit
+
+/// The account a repository's HTTPS remotes on another GitHub server than
+/// its GitHub repository's authenticate with, chosen among several there.
+public struct RemoteAccount: Sendable, Hashable, Codable {
+    /// The server's API endpoint.
+    public var endpoint: String
+    /// The account's login.
+    public var login: String
+    /// The account's user ID on the server, by which the choice follows a
+    /// renamed login.
+    public var accountID: Int?
+
+    public init(endpoint: String, login: String, accountID: Int? = nil) {
+        self.endpoint = endpoint
+        self.login = login
+        self.accountID = accountID
+    }
+
+    public init(_ account: Account) {
+        self.init(endpoint: account.endpoint, login: account.login, accountID: account.id)
+    }
+
+    public var identity: AccountIdentity {
+        AccountIdentity(endpoint: endpoint, login: login)
+    }
+}
 
 /// A local repository in the repository list.
 ///
@@ -66,6 +93,10 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
     /// carries over to a GitHub repository on its endpoint.
     public var accountEndpoint: String?
 
+    /// The accounts chosen for remotes on other GitHub servers, at most one
+    /// for each server (`AppModel.ensureRemoteAccount(_:endpoint:)`).
+    public var remoteAccounts: [RemoteAccount]
+
     public var workflowPreferences: WorkflowPreferences
 
     /// True if the repository is a tutorial repository. Espalier has no
@@ -103,6 +134,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         accountLogin: String? = nil,
         accountID: Int? = nil,
         accountEndpoint: String? = nil,
+        remoteAccounts: [RemoteAccount] = [],
         workflowPreferences: WorkflowPreferences = WorkflowPreferences(),
         isTutorialRepository: Bool = false,
         tagsToPush: [String] = [],
@@ -121,6 +153,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         self.accountLogin = accountLogin
         self.accountID = accountID
         self.accountEndpoint = accountEndpoint
+        self.remoteAccounts = remoteAccounts
         self.workflowPreferences = workflowPreferences
         self.isTutorialRepository = isTutorialRepository
         self.tagsToPush = tagsToPush
@@ -155,6 +188,11 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
             return nil
         }
         return AccountIdentity(endpoint: endpoint, login: accountLogin)
+    }
+
+    /// The account chosen for remotes on `endpoint`, if one was.
+    public func remoteAccount(on endpoint: String) -> RemoteAccount? {
+        remoteAccounts.first { JSCompat.caseInsensitiveEquals($0.endpoint, endpoint) }
     }
 
     /// The resolved path to the .git directory for this repository.

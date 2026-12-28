@@ -2,10 +2,12 @@
 // GitHub repository's, of its server's accounts, or one without a GitHub
 // repository, of every server's), Ignored Files, Git Config, and Fork
 // Behavior for forks; one
-// Save that applies what changed in order (the account, the remotes
+// Save that applies what changed in order (the account, those of remotes
+// on other GitHub servers, the remotes
 // removed, the remotes' URLs, the remotes added, the .gitignore, the fork's
 // target, the author) and lists what failed, staying open then. Each write
-// is a state-layer intent: `updateRepositoryAccount`, `removeRemote`,
+// is a state-layer intent: `updateRepositoryAccount`,
+// `updateRemoteAccount`, `removeRemote`,
 // `setRemoteURL`, `addRemote`, `saveGitIgnore`,
 // `setForkContributionTarget`, and `saveGitAuthor`.
 
@@ -80,6 +82,10 @@ final class RepositorySettingsModel {
     var chosenAccount: AccountIdentity?
     /// The repository's account when the sheet opened.
     private let openingAccount: AccountIdentity?
+
+    /// The accounts chosen in the sheet for remotes on other GitHub servers,
+    /// by the server's endpoint (nil: ask next time).
+    var chosenRemoteAccounts: [String: AccountIdentity?] = [:]
 
     // MARK: Ignored files
 
@@ -207,6 +213,39 @@ final class RepositorySettingsModel {
         endpoint != nil || repository.record.accountIdentity != nil || !app.accounts.accounts.isEmpty
     }
 
+    /// The other GitHub servers the HTTPS remotes are on where the account
+    /// is the user's to choose: those with several accounts signed in, or
+    /// one chosen before.
+    var remoteServers: [RemoteServerAccounts] {
+        let record = repository.record
+        let known = app.accounts.accounts.map(\.endpoint) + record.remoteAccounts.map(\.endpoint)
+        var servers: [RemoteServerAccounts] = []
+        for remote in remotes {
+            guard let parsed = parseRemote(JSCompat.trim(remote.url)), parsed.protocol == .https,
+                  let server = known.first(where: { remoteMatchesEndpoint(parsed, $0) }),
+                  server != endpoint, !servers.contains(where: { $0.endpoint == server })
+            else {
+                continue
+            }
+            let accounts = app.accounts.accounts(onEndpoint: server)
+            let chosen = record.remoteAccount(on: server)?.identity
+            if accounts.count > 1 || chosen != nil {
+                servers.append(RemoteServerAccounts(
+                    endpoint: server,
+                    accounts: accounts,
+                    signedOut: chosen.flatMap { app.accounts.account($0) == nil ? $0 : nil }
+                ))
+            }
+        }
+        return servers
+    }
+
+    /// The account the remotes on `endpoint` use: as chosen in the sheet, or
+    /// else the repository's choice (nil: none yet).
+    func remoteAccount(on endpoint: String) -> AccountIdentity? {
+        chosenRemoteAccounts[endpoint] ?? repository.record.remoteAccount(on: endpoint)?.identity
+    }
+
     /// Whether another account than the repository's was chosen. One
     /// assigned elsewhere while the sheet is open stays unless the user
     /// chooses another.
@@ -307,6 +346,14 @@ final class RepositorySettingsModel {
                 try await app.updateRepositoryAccount(repository.id, login: chosenAccount?.login, endpoint: chosenAccount?.endpoint)
             } catch {
                 errors.append("Couldn't change the account: \(error.message)")
+            }
+        }
+
+        for (endpoint, account) in chosenRemoteAccounts where account != repository.record.remoteAccount(on: endpoint)?.identity {
+            do throws(OperationError) {
+                try app.updateRemoteAccount(repository.id, endpoint: endpoint, login: account?.login)
+            } catch {
+                errors.append("Couldn't change the account for \(friendlyHost(ofEndpoint: endpoint)): \(error.message)")
             }
         }
 
@@ -456,6 +503,10 @@ struct RepositorySettingsForm: View {
                             commitsAsAccount: model.app.commitIdentities.mode == .accounts,
                             selection: $model.chosenAccount
                         ),
+                        servers: model.remoteServers,
+                        serverAccount: { endpoint in
+                            Binding { model.remoteAccount(on: endpoint) } set: { model.chosenRemoteAccounts[endpoint] = .some($0) }
+                        },
                         add: { model.addRemote() },
                         remove: { model.removeRemote($0) },
                         publish: publish
