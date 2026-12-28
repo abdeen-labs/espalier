@@ -99,7 +99,7 @@ struct PhoneForm: View {
                 }
                 SettingsSection("Notifications") {
                     SettingsToggleRow(
-                        "When work goes quiet",
+                        "When changes stop",
                         description: "Notify when a worktree has had no changes for 10 minutes.",
                         isOn: $preferences.notifiesPhoneWhenQuiet
                     )

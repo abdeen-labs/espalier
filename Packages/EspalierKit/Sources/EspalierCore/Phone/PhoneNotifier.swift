@@ -152,7 +152,7 @@ final class PhoneNotifier {
         let title = Self.shortened(piece.title)
         if preferences.notifiesPhoneWhenQuiet, previous.isChanging, !now.isChanging, now.operation == nil, piece.changedFilesCount > 0,
            !PieceOfWork.isChangingNow(lastChanged: piece.lastChanged, at: scheduler.now) {
-            news.append(News(kind: "quiet", title: "\(title) went quiet", body: Self.quietBody(piece, detail)))
+            news.append(News(kind: "quiet", title: "No recent changes in \(title)", body: Self.quietBody(piece, detail)))
         }
         guard preferences.notifiesPhoneWhenNeeded else {
             return news
@@ -176,17 +176,16 @@ final class PhoneNotifier {
         return news
     }
 
-    /// "agent/nav: 9 files changed (+204 −37). No changes in 10 minutes."
+    /// "agent/nav: 9 files changed (+204 −37)."
     private static func quietBody(_ piece: PieceOfWork, _ detail: WorkDetail?) -> String {
         let prefix = switch piece.head {
         case .branch(let name)?, .unborn(let name)?: "\(shortened(name)): "
         case .detached?, nil: ""
         }
-        let minutes = Int(PieceOfWork.changingNowInterval / 60)
         guard let counts = detail?.counts, counts.files > 0 else {
-            return "\(prefix)\(files(piece.changedFilesCount)) changed. No changes in \(minutes) minutes."
+            return "\(prefix)\(files(piece.changedFilesCount)) changed."
         }
-        return "\(prefix)\(files(counts.files)) changed (+\(counts.additions.formatted()) \u{2212}\(counts.deletions.formatted())). No changes in \(minutes) minutes."
+        return "\(prefix)\(files(counts.files)) changed (+\(counts.additions.formatted()) \u{2212}\(counts.deletions.formatted()))."
     }
 
     /// "Rebase of agent/onboarding stopped with 2 conflicted files."
