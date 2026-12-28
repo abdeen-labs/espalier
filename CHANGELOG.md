@@ -16,6 +16,13 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.10.2] - 2026-12-28
+
+### Fixed
+
+- On iPhone, the Dynamic Island cut off how much is changing and your Mac's name. Both fit beside the camera now.
+- On iPhone, a Live Activity could start without its line counts. It starts with them now.
+
 ## [1.10.1] - 2026-12-28
 
 ### Changed
@@ -451,7 +458,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...HEAD
+[1.10.2]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/abdeen-labs/espalier/compare/v1.10...v1.10.1
 [1.10]: https://github.com/abdeen-labs/espalier/compare/v1.9...v1.10
 [1.9]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.9
