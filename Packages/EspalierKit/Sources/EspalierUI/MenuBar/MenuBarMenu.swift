@@ -162,11 +162,11 @@ struct MenuBarCard: View {
 
     private var emptyMessage: String {
         if content.isStatusOff {
-            "Turn on status icons in Settings \u{25B8} Advanced to see your work here."
+            "Turn on status icons in Settings \u{25B8} Advanced to see repository activity here."
         } else if content.isChecking {
-            "Checking your repositories\u{2026}"
+            "Checking repositories\u{2026}"
         } else {
-            "Nothing\u{2019}s changing."
+            "No current activity."
         }
     }
 
@@ -229,7 +229,7 @@ struct MenuBarCard: View {
     private func phoneStatus(_ phone: PairedPhone) -> String {
         switch phone.status {
         case .connected: "Connected"
-        case .away: "Not open"
+        case .away: "Not connected"
         case .macOffline: "Offline"
         }
     }

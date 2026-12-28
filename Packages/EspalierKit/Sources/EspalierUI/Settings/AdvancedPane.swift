@@ -46,7 +46,7 @@ struct AdvancedForm: View {
             SettingsSection("Running in the background") {
                 SettingsToggleRow(
                     "Show Espalier in the menu bar",
-                    description: "See what's changing without opening the window. While no window is open, Espalier leaves the Dock.",
+                    description: "Check active repositories from the menu bar. Hides the Dock icon when no windows are open.",
                     isOn: $preferences.showsMenuBarItem
                 )
                 KeepRunningRow(preferences: preferences)
@@ -88,10 +88,10 @@ struct KeepRunningRow: View {
 
     var body: some View {
         SettingsToggleRow(
-            "Keep running after you quit",
+            "Keep running when quitting",
             description: preferences.showsMenuBarItem
-                ? "\u{2318}Q closes the window and Espalier keeps running. To quit completely, choose Quit Espalier in the menu bar."
-                : "\u{2318}Q closes the window and Espalier keeps running. To quit completely, choose Quit from its Dock icon once the window is closed.",
+                ? "\u{2318}Q closes open windows instead of quitting. Use Quit Espalier in the menu bar to quit completely."
+                : "\u{2318}Q closes open windows instead of quitting. When no windows are open, choose Quit from the Dock icon to quit completely.",
             isOn: $preferences.keepsRunningAfterQuit
         )
     }
@@ -103,7 +103,7 @@ private struct LoginItemRow: View {
     @Bindable var loginItem: LoginItem
 
     var body: some View {
-        SettingsRow("Open at login", description: "Espalier opens in the background, without a window.", labelsControl: true) {
+        SettingsRow("Open at login", description: "Starts in the background without opening a window.", labelsControl: true) {
             Toggle("Open at login", isOn: $loginItem.isOn)
                 .toggleStyle(.capsuleSwitch)
                 .labelsHidden()
@@ -117,7 +117,7 @@ private struct LoginItemRow: View {
                     .settingsButton()
                 }
             } else if loginItem.hasFailed {
-                SettingsNote("macOS couldn\u{2019}t change this. Try again.")
+                SettingsNote("Couldn't update the login item setting. Try again.")
             }
         }
         .onAppear {

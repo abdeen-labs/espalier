@@ -20,7 +20,7 @@ install the update.
 
 ### Fixed
 
-- The window forgot its size and position when Espalier quit. It remembers them again.
+- Fixed the main window not saving its size and position when quitting.
 
 ## [1.11] - 2026-12-28
 
