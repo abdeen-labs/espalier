@@ -38,8 +38,10 @@ extension AppModel {
         } else {
             let endpoint = login == nil ? nil : endpoint
             updateRecord(id) { record in
+                let previous = record.accountIdentity
                 record.accountLogin = endpoint == nil ? nil : login
                 record.accountEndpoint = endpoint
+                record.accountID = accountID(of: record.accountIdentity, previous: previous, record.accountID)
             }
         }
         if commitIdentities.mode == .accounts {
@@ -96,6 +98,38 @@ extension AppModel {
         logger.info("Assigning \(assigned?.login ?? "no account", privacy: .public) to \(server, privacy: .public)")
         assignAccount(assigned?.login, endpoint: assigned?.endpoint, to: id)
         await repositoryAccountDidChange(id)
+    }
+
+    /// The user ID of the account being assigned: the signed-in account's.
+    /// One that isn't signed in keeps the ID known when it's the account
+    /// assigned `previous`ly.
+    func accountID(of identity: AccountIdentity?, previous: AccountIdentity?, _ previousID: Int?) -> Int? {
+        guard let identity else {
+            return nil
+        }
+        return accounts.account(identity)?.id ?? (identity == previous ? previousID : nil)
+    }
+
+    /// Repositories follow the accounts they're assigned: one whose login
+    /// was renamed on its server, known by its user ID, is assigned under
+    /// its new login, and an account assigned before its ID was known gives
+    /// it. A login another user has taken since is that user's only when the
+    /// repository's own account isn't signed in.
+    func accountAssignmentsFollowAccounts() {
+        for record in repositories {
+            guard let identity = record.accountIdentity else {
+                continue
+            }
+            let onServer = accounts.accounts.filter { JSCompat.caseInsensitiveEquals($0.endpoint, identity.endpoint) }
+            if let account = onServer.first(where: { $0.id == record.accountID }) {
+                if account.identity != identity {
+                    logger.info("The account of a repository is now \(account.login, privacy: .public)")
+                    assignAccount(account.login, endpoint: account.endpoint, to: record.id)
+                }
+            } else if let account = onServer.first(where: { $0.identity == identity }) {
+                updateRecord(record.id) { $0.accountID = account.id }
+            }
+        }
     }
 
     /// Clears the account of every repository assigned to `identity` (the

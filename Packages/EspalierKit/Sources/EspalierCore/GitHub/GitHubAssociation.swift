@@ -252,8 +252,10 @@ extension AppModel {
         }
         let scoped = scopedID.flatMap(gitHubRepositories.gitHubRepository(withID:)) ?? gitHubRepository
         updateRecord(id) { record in
+            let previous = record.accountIdentity
             record.gitHubRepository = scoped
             record.accountLogin = accountLogin
+            record.accountID = accountID(of: record.accountIdentity, previous: previous, record.accountID)
             // The GitHub repository's endpoint is the account's now.
             record.accountEndpoint = nil
         }
@@ -264,6 +266,7 @@ extension AppModel {
         updateRecord(id) { record in
             record.gitHubRepository = nil
             record.accountLogin = nil
+            record.accountID = nil
             record.accountEndpoint = nil
         }
     }

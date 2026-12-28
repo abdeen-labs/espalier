@@ -34,6 +34,9 @@ public struct AccountCommitIdentity: Sendable, Equatable, Codable, Identifiable 
     public var endpoint: String
     /// The account's login.
     public var login: String
+    /// The account's user ID on its server, by which the identity follows
+    /// a renamed login.
+    public var accountID: Int?
     public var name: String
     public var email: String
     /// Whether the user edited the name; until then it follows the
@@ -43,9 +46,18 @@ public struct AccountCommitIdentity: Sendable, Equatable, Codable, Identifiable 
     /// account's preferred address.
     public var emailOverridden: Bool
 
-    public init(endpoint: String, login: String, name: String, email: String, nameOverridden: Bool = false, emailOverridden: Bool = false) {
+    public init(
+        endpoint: String,
+        login: String,
+        accountID: Int? = nil,
+        name: String,
+        email: String,
+        nameOverridden: Bool = false,
+        emailOverridden: Bool = false
+    ) {
         self.endpoint = endpoint
         self.login = login
+        self.accountID = accountID
         self.name = name
         self.email = email
         self.nameOverridden = nameOverridden
@@ -81,15 +93,19 @@ public struct CommitIdentitySettings: Sendable, Equatable, Codable {
 /// `identities` with each of `accounts`' entries filled from its profile:
 /// the name and email follow it until the user edits them. A new account
 /// gets an entry; an account that isn't among `accounts` (signed out) keeps
-/// its own.
+/// its own. A renamed account keeps its entry, under its new login; one that
+/// took a login another user had gets an entry of its own in its place.
 public func refreshedCommitIdentities(_ identities: [AccountCommitIdentity], from accounts: [Account]) -> [AccountCommitIdentity] {
     var result = identities
     for account in accounts {
-        let index = result.firstIndex { $0.account == account.identity }
-        let previous = index.map { result[$0] }
+        let index = result.firstIndex { identity in
+            identity.accountID == account.id && JSCompat.caseInsensitiveEquals(identity.endpoint, account.endpoint)
+        } ?? result.firstIndex { $0.account == account.identity }
+        let previous = index.map { result[$0] }.flatMap { $0.accountID == nil || $0.accountID == account.id ? $0 : nil }
         let refreshed = AccountCommitIdentity(
             endpoint: account.endpoint,
             login: account.login,
+            accountID: account.id,
             name: previous?.nameOverridden == true ? previous?.name ?? "" : account.friendlyName,
             email: previous?.emailOverridden == true ? previous?.email ?? "" : lookupPreferredEmail(account),
             nameOverridden: previous?.nameOverridden ?? false,
@@ -97,6 +113,7 @@ public func refreshedCommitIdentities(_ identities: [AccountCommitIdentity], fro
         )
         if let index {
             result[index] = refreshed
+            result = result.enumerated().filter { $0.offset == index || $0.element.account != account.identity }.map(\.element)
         } else {
             result.append(refreshed)
         }

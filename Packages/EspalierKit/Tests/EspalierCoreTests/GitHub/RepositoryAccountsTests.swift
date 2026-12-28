@@ -323,6 +323,62 @@ struct RepositoryAccountsTests {
         #expect(app.accounts.account(for: try #require(app.record(id))) == nil)
         await settle(app, harness)
     }
+
+    // MARK: Renamed logins
+
+    @Test("a repository follows its account's renamed login, and keeps its commit identity")
+    func followsRename() async throws {
+        let harness = try await harness([first, second], answers: ["first": visible()])
+        let app = await harness.loadedAppWithAccounts()
+        let id = try await add(try await repository(), to: app)
+        #expect(app.record(id)?.accountID == first.id)
+        #expect(app.commitIdentities.update(first.identity, name: "Edited"))
+
+        harness.mockUsers([dotComAccount(login: "renamed", id: first.id, token: first.token), second])
+        await app.accounts.refresh()
+        await app.accounts.idle()
+
+        let record = try #require(app.record(id))
+        #expect(record.accountLogin == "renamed")
+        #expect(app.accounts.account(for: record)?.token == first.token)
+        #expect(app.gitHubRepositories[try #require(record.gitHubRepository?.dbID)]?.accountLogin == "renamed")
+        let renamed = AccountIdentity(endpoint: dotComEndpoint, login: "renamed")
+        #expect(app.commitIdentities.identity(for: renamed)?.name == "Edited")
+        #expect(app.commitIdentities.identity(for: first.identity) == nil)
+        await settle(app, harness)
+    }
+
+    @Test("a repository whose account was renamed while it was signed out follows it once it signs in again")
+    func followsRenameWhileSignedOut() async throws {
+        let harness = try await harness([first], answers: ["first": visible()])
+        let app = await harness.loadedAppWithAccounts()
+        let id = try await add(try await repository(), to: app)
+        try await app.accounts.signOut(first, confirmed: [.signOutAccount])
+
+        // Another account on the server isn't the repository's.
+        try await app.accounts.add(dotComAccount(login: "other", id: 99, token: "gho_other"))
+        #expect(app.record(id)?.accountLogin == "first")
+        try await app.accounts.add(dotComAccount(login: "renamed", id: first.id, token: "gho_renamed"))
+
+        #expect(app.record(id)?.accountLogin == "renamed")
+        #expect(app.record(id)?.accountID == first.id)
+        await settle(app, harness)
+    }
+
+    @Test("a repository without a GitHub repository follows its account's renamed login")
+    func localRepositoryFollowsRename() async throws {
+        let harness = try await harness([first])
+        let app = await harness.loadedAppWithAccounts()
+        let id = try await add(try setupEmptyRepository(), to: app)
+        try await app.updateRepositoryAccount(id, login: "first", endpoint: dotComEndpoint)
+
+        harness.mockUsers([dotComAccount(login: "renamed", id: first.id, token: first.token)])
+        await app.accounts.refresh()
+        await app.accounts.idle()
+
+        #expect(app.record(id)?.accountIdentity == AccountIdentity(endpoint: dotComEndpoint, login: "renamed"))
+        await settle(app, harness)
+    }
 }
 
 extension JSONDecoder {

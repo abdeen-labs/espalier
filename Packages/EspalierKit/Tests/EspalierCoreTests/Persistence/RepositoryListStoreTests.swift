@@ -184,7 +184,7 @@ struct RepositoryListStoreTests {
 
         let repository = try #require((json["repositories"] as? [[String: Any]])?.first)
         #expect(Set(repository.keys) == [
-            "id", "path", "gitDir", "mainWorktreePath", "alias", "missing", "gitHubRepositoryID", "accountLogin",
+            "id", "path", "gitDir", "mainWorktreePath", "alias", "missing", "gitHubRepositoryID", "accountLogin", "accountID",
             "accountEndpoint", "workflowPreferences", "isTutorialRepository", "tagsToPush", "ignoreExistingUpstreamRemote", "rewrittenBranches",
             "addedAt", "historyScope",
         ])

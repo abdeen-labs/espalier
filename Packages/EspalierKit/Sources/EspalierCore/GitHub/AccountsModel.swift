@@ -194,6 +194,7 @@ public final class AccountsModel {
             unreadableAccounts = unreadable
         }
         app?.commitIdentities.accountsDidChange(accounts)
+        app?.accountAssignmentsFollowAccounts()
         followStore()
         observeActivation()
     }
@@ -269,10 +270,12 @@ public final class AccountsModel {
     private func accountsDidChange(from previous: [Account]) {
         apiRepositories.accountsDidChange(accounts)
         app?.commitIdentities.accountsDidChange(accounts)
+        app?.accountAssignmentsFollowAccounts()
 
-        // An account signed in again replaces its signed-out entry.
+        // An account signed in again replaces its signed-out entry, whatever
+        // its login is now.
         invalidatedAccounts.removeAll { invalidated in
-            accounts.contains { $0.identity == invalidated.identity }
+            accounts.contains { $0.identity == invalidated.identity || accountEquals($0, invalidated) }
         }
 
         // Signing in or out, or a new token, can change which repositories

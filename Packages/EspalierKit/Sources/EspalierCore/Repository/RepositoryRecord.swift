@@ -52,6 +52,12 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
     /// the commit author.
     public var accountLogin: String?
 
+    /// The assigned account's user ID on its server, which stays the same
+    /// when the user renames their login there, so `accountLogin` can follow
+    /// (`AppModel.accountAssignmentsFollowAccounts()`). Nil without an
+    /// account, or until the account assigned is signed in.
+    public var accountID: Int?
+
     /// The API endpoint of the assigned account while the repository has no
     /// GitHub repository (created with an account, or given one in
     /// Repository Settings); nil otherwise, as a GitHub repository's
@@ -95,6 +101,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         isMissing: Bool = false,
         gitHubRepository: GitHubRepository? = nil,
         accountLogin: String? = nil,
+        accountID: Int? = nil,
         accountEndpoint: String? = nil,
         workflowPreferences: WorkflowPreferences = WorkflowPreferences(),
         isTutorialRepository: Bool = false,
@@ -112,6 +119,7 @@ public struct RepositoryRecord: Sendable, Hashable, Identifiable {
         self.isMissing = isMissing
         self.gitHubRepository = gitHubRepository
         self.accountLogin = accountLogin
+        self.accountID = accountID
         self.accountEndpoint = accountEndpoint
         self.workflowPreferences = workflowPreferences
         self.isTutorialRepository = isTutorialRepository

@@ -100,7 +100,7 @@ struct CommitIdentitiesTests {
             )
         }
         var identities = refreshedCommitIdentities([], from: [mona(name: "Mona", email: "mona@example.com")])
-        #expect(identities == [AccountCommitIdentity(endpoint: dotComEndpoint, login: "mona", name: "Mona", email: "mona@example.com")])
+        #expect(identities == [AccountCommitIdentity(endpoint: dotComEndpoint, login: "mona", accountID: 7, name: "Mona", email: "mona@example.com")])
 
         // The user edits the name; then the profile's name and address change.
         identities[0].name = "M. Lisa"
@@ -114,6 +114,22 @@ struct CommitIdentitiesTests {
         #expect(identities.map(\.login) == ["mona", "second"])
         #expect(identities[0].name == "M. Lisa")
         #expect(identities[0].email == "lisa@example.com")
+    }
+
+    @Test("a renamed account keeps its identity, and another user who takes its login gets their own")
+    func identitiesFollowRenames() {
+        let edited = AccountCommitIdentity(
+            endpoint: dotComEndpoint, login: "mona", accountID: 7, name: "M. Lisa", email: "mona@example.com", nameOverridden: true
+        )
+
+        let renamed = refreshedCommitIdentities([edited], from: [dotComAccount(login: "lisa", id: 7)])
+        #expect(renamed.map(\.login) == ["lisa"])
+        #expect(renamed.map(\.name) == ["M. Lisa"])
+
+        let taken = refreshedCommitIdentities([edited], from: [dotComAccount(login: "mona", id: 8)])
+        #expect(taken.map(\.accountID) == [8])
+        #expect(taken.map(\.name) == ["mona"])
+        #expect(taken.map(\.nameOverridden) == [false])
     }
 
     @Test("every signed-in account has an identity from its profile, and the choice and edits are stored")
