@@ -5,11 +5,11 @@
 // Save that applies what changed in order (the account, those of remotes
 // on other GitHub servers, the remotes
 // removed, the remotes' URLs, the remotes added, the .gitignore, the fork's
-// target, the author) and lists what failed, staying open then. Each write
+// target, the author, the SSH key) and lists what failed, staying open then. Each write
 // is a state-layer intent: `updateRepositoryAccount`,
 // `updateRemoteAccount`, `removeRemote`,
 // `setRemoteURL`, `addRemote`, `saveGitIgnore`,
-// `setForkContributionTarget`, and `saveGitAuthor`.
+// `setForkContributionTarget`, `saveGitAuthor`, and `saveSSHKey`.
 
 import EspalierCore
 import EspalierSupport
@@ -86,6 +86,12 @@ final class RepositorySettingsModel {
     /// The accounts chosen in the sheet for remotes on other GitHub servers,
     /// by the server's endpoint (nil: ask next time).
     var chosenRemoteAccounts: [String: AccountIdentity?] = [:]
+
+    /// The SSH key the repository's configuration chooses, as last read or
+    /// saved; nil until it's read.
+    private(set) var sshKey: RepositorySSHKey?
+    /// The SSH key's path being edited, empty for ssh's own choice.
+    var sshKeyPath = ""
 
     // MARK: Ignored files
 
@@ -240,6 +246,15 @@ final class RepositorySettingsModel {
         return servers
     }
 
+    /// Whether the SSH key shows: when a remote is reached over SSH, or the
+    /// repository has a key or command of its own.
+    var showsSSHKey: Bool {
+        guard let sshKey else {
+            return false
+        }
+        return sshKey != .standard || remotes.contains { isSSHRemoteURL(JSCompat.trim($0.url)) }
+    }
+
     /// The account the remotes on `endpoint` use: as chosen in the sheet, or
     /// else the repository's choice (nil: none yet).
     func remoteAccount(on endpoint: String) -> AccountIdentity? {
@@ -325,8 +340,24 @@ final class RepositorySettingsModel {
         } catch {
             errors.append(error.message)
         }
+        await loadSSHKey(&errors)
         self.errors = errors
         isLoaded = true
+    }
+
+    /// Reads the SSH key, its path shown with the home folder as `~`.
+    private func loadSSHKey(_ errors: inout [String]) async {
+        do throws(OperationError) {
+            let key = try await repository.loadSSHKey()
+            sshKey = key
+            if case .key(let path) = key {
+                sshKeyPath = RepositoryRowContent.abbreviatedPath(path)
+            } else {
+                sshKeyPath = ""
+            }
+        } catch {
+            errors.append("Couldn't read the SSH key: \(error.message)")
+        }
     }
 
     /// Saves what changed, in order. Returns whether everything was saved;
@@ -377,6 +408,15 @@ final class RepositorySettingsModel {
                 try await repository.saveGitAuthor(gitConfigLocation, name: authorName, email: authorEmail, loaded: gitAuthor)
             } catch {
                 errors.append(error.message)
+            }
+        }
+
+        if let sshKey {
+            do throws(OperationError) {
+                try await repository.saveSSHKey(sshKeyPath, loaded: sshKey)
+                await loadSSHKey(&errors)
+            } catch {
+                errors.append("Couldn't save the SSH key: \(error.message)")
             }
         }
 
@@ -507,6 +547,12 @@ struct RepositorySettingsForm: View {
                         serverAccount: { endpoint in
                             Binding { model.remoteAccount(on: endpoint) } set: { model.chosenRemoteAccounts[endpoint] = .some($0) }
                         },
+                        sshKey: !model.showsSSHKey ? nil : RemotePaneSSHKey(
+                            path: $model.sshKeyPath,
+                            otherCommand: {
+                                if case .command(let command)? = model.sshKey { command } else { nil }
+                            }()
+                        ),
                         add: { model.addRemote() },
                         remove: { model.removeRemote($0) },
                         publish: publish

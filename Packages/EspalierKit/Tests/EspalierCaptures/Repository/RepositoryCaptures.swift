@@ -484,6 +484,29 @@ struct RepositoryCaptures {
         }
     }
 
+    @Test("Repository Settings: an SSH remote's key, chosen, and with an ssh command of the repository's own")
+    func settingsSSHKey() async throws {
+        try await withIsolatedGitConfig { _ in
+            let harness = try AppHarness()
+            let app = try await AccountCaptureFixtures.app(harness)
+            let fixture = try await setupTwoCommitRepo()
+            _ = try await runGit(["remote", "add", "origin", "git@github.com:joe/espalier.git"], fixture)
+            let repository = try await harness.addAndSelect(fixture, to: app)
+            let commands = [
+                "key": "ssh -i '\(NSHomeDirectory())/.ssh/id_work' -o IdentitiesOnly=yes",
+                "command": "ssh -F ~/.ssh/work_config",
+            ]
+            for (name, command) in commands {
+                _ = try await runGit(["config", "core.sshCommand", command], fixture)
+                let model = RepositorySettingsModel(repository: repository, app: app)
+                await model.load()
+                model.pane = .remote
+                capture(RepositorySettingsForm(model: model), named: "settings-remote-ssh-\(name)", area: area)
+            }
+            await app.idle()
+        }
+    }
+
     @Test("Repository Settings: the remote and Git Config while the repository commits as its account")
     func settingsAccountIdentity() async throws {
         try await withIsolatedGitConfig { _ in

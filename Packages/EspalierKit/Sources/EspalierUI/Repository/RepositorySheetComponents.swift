@@ -108,6 +108,21 @@ enum FolderChooser {
         }
     }
 
+    /// An open panel for an SSH key, starting in `~/.ssh`, which the panel
+    /// shows with its hidden files.
+    static func chooseSSHKey(completion: @escaping (String) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.showsHiddenFiles = true
+        panel.prompt = "Choose"
+        panel.directoryURL = URL(filePath: POSIXPath.join(NSHomeDirectory(), ".ssh"), directoryHint: .isDirectory)
+        begin(panel) { url in
+            completion(url.path(percentEncoded: false))
+        }
+    }
+
     /// Clone's Choose…, a save panel: "Select", "Clone As:", the folder and
     /// name of `path`, folders can be made.
     static func chooseCloneDestination(_ path: String, completion: @escaping (String) -> Void) {

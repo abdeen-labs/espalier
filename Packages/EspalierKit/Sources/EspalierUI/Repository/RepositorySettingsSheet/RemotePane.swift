@@ -6,7 +6,7 @@
 // signed in to its server, or without one every signed-in account under its
 // host, each named with its host. A remote on another GitHub server with
 // several accounts signed in has a pop-up for the one its remotes there
-// use. Without a remote, Publish and Add Remote,
+// use, and SSH remotes a field for the key they use. Without a remote, Publish and Add Remote,
 // then the account. Nothing changes in the repository until Save.
 
 import EspalierCore
@@ -48,6 +48,15 @@ struct RemoteServerAccounts: Identifiable {
     }
 }
 
+/// The SSH key the remotes use, as the Remotes pane shows it.
+struct RemotePaneSSHKey {
+    /// The key's path, empty for ssh's own choice.
+    @Binding var path: String
+    /// The repository's own ssh command, when it isn't one that chooses a
+    /// key: a key chosen replaces it.
+    var otherCommand: String?
+}
+
 /// The Remotes pane.
 struct RemotePane: View {
     /// The remotes, and those being added.
@@ -62,6 +71,8 @@ struct RemotePane: View {
     /// The account chosen for the remotes on a server's endpoint (nil: git
     /// asks).
     var serverAccount: (String) -> Binding<AccountIdentity?> = { _ in .constant(nil) }
+    /// The SSH key, shown for SSH remotes.
+    var sshKey: RemotePaneSSHKey?
     var add: () -> Void = {}
     var remove: (RemoteDraft.ID) -> Void = { _ in }
     var publish: () -> Void = {}
@@ -127,6 +138,9 @@ struct RemotePane: View {
                 ForEach(servers) { server in
                     serverRows(server)
                 }
+                if let sshKey {
+                    sshKeyRows(sshKey)
+                }
             }
             .formStyle(.columns)
             .textFieldStyle(.capsule)
@@ -162,6 +176,20 @@ struct RemotePane: View {
         FieldMessage(
             "\(account.isOnGitHub ? "The account for GitHub's API and HTTPS Git." : "The account to publish with.") "
                 + (account.commitsAsAccount ? "Your commits here use its name and email." : "Your commits' author doesn't change."),
+            kind: .note
+        )
+    }
+
+    /// The SSH key's path, and what it's for.
+    @ViewBuilder
+    private func sshKeyRows(_ key: RemotePaneSSHKey) -> some View {
+        FolderField(label: "SSH Key", path: key.$path, prompt: "Default") {
+            FolderChooser.chooseSSHKey { key.path = RepositoryRowContent.abbreviatedPath($0) }
+        }
+        .autocorrectionDisabled(true)
+        FieldMessage(
+            key.otherCommand.map { "This repository uses its own SSH command, \u{201C}\($0)\u{201D}. A key you choose replaces it." }
+                ?? "The private key for this repository's SSH remotes. Leave it empty to use your default keys.",
             kind: .note
         )
     }
