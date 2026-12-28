@@ -77,7 +77,9 @@ Text frames are JSON control messages.
 ## Push Notifications
 
 Push payloads are encrypted by the Mac and decrypted on the iPhone by the
-notification service extension or widget extension. The alert text in the APNs
+notification service extension or widget extension. iOS blocks the Keychain
+while an extension draws a Live Activity, so the app keeps the key for what the
+Mac sends in its app group, out of backups, until it's unpaired. The alert text in the APNs
 payload is only a fallback shown if decryption fails:
 
 ```json

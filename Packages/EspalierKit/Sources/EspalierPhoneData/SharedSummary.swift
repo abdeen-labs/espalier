@@ -1,6 +1,6 @@
-// What the widgets show: a small summary of the last board and the look to
-// draw it in, in a file in the app group that the app writes and the
-// extensions read. Like the app's cache, it's readable once the iPhone was
+// What the widgets show: a small summary of the last board, the look to
+// draw it in, and the key to the Live Activity, in files in the app group
+// that the app writes and the extensions read. Like the app's cache, it's readable once the iPhone was
 // unlocked after a restart.
 
 import EspalierLink
@@ -76,6 +76,26 @@ public struct SharedStore: Sendable {
     public func setSummary(_ summary: SharedSummary?) {
         write(summary, "summary.json")
     }
+
+    /// What opens the Live Activity's pushes. It's here because iOS keeps an
+    /// extension from the Keychain while it draws a Live Activity, though
+    /// the simulator doesn't.
+    public func pushOpener() -> PushOpener? {
+        read(PushOpener.self, Self.pushOpenerName)
+    }
+
+    /// Keeps it out of backups, as the pairing is; nil removes it.
+    public func setPushOpener(_ opener: PushOpener?) {
+        write(opener, Self.pushOpenerName)
+        guard opener != nil, var file = directory?.appending(component: Self.pushOpenerName) else {
+            return
+        }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? file.setResourceValues(values)
+    }
+
+    private static let pushOpenerName = "push-key.json"
 
     /// The names of the palette and background tint the app draws in.
     public func look() -> SharedLook? {

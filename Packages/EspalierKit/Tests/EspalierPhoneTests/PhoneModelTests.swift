@@ -91,6 +91,7 @@ struct PhoneModelTests {
         let link = try #require(model.link)
         #expect(phone.exists(phone.folder(pairing)))
         #expect(phone.shared.summary() != nil)
+        #expect(phone.shared.pushOpener() != nil)
         var ended = 0
         model.onUnpaired = { ended += 1 }
 
@@ -99,6 +100,7 @@ struct PhoneModelTests {
         #expect(model.link == nil)
         #expect(phone.pairings.load() == nil)
         #expect(phone.shared.summary() == nil)
+        #expect(phone.shared.pushOpener() == nil)
         #expect(ended == 1)
         // The goodbye is out, and the relay says nothing.
         await waitUntilObserved { phone.sleeps.count(ChannelCloser.timeout) == 1 }
@@ -116,6 +118,7 @@ struct PhoneModelTests {
         #expect(link.board == nil)
         #expect(!phone.exists(phone.folder(pairing)))
         #expect(phone.shared.summary() == nil)
+        #expect(phone.shared.pushOpener() == nil)
         #expect(phone.mac.closed == [pairing.channel])
         #expect(phone.pairings.closings().isEmpty)
     }
@@ -182,6 +185,7 @@ struct PhoneModelTests {
         #expect(phone.pairings.load() == nil)
         #expect(!phone.exists(phone.folder(pairing)))
         #expect(phone.shared.summary() == nil)
+        #expect(phone.shared.pushOpener() == nil)
         #expect(phone.pairings.closings().isEmpty)
     }
 
@@ -205,6 +209,7 @@ struct PhoneModelTests {
         #expect(!phone.exists(phone.folder(first)))
         #expect(phone.exists(phone.folder(second)))
         #expect(phone.shared.summary()?.macName == "Laptop")
+        #expect(phone.shared.pushOpener() == PushOpener(second))
 
         phone.mac.hangsOnClose = false
         await phone.sleeps.finish(ChannelCloser.timeout)
@@ -215,6 +220,7 @@ struct PhoneModelTests {
         #expect(model.link?.board == other.board)
         #expect(phone.exists(phone.folder(second)))
         #expect(phone.shared.summary()?.macName == "Laptop")
+        #expect(phone.shared.pushOpener() == PushOpener(second))
     }
 
     // MARK: Opening the app
@@ -228,6 +234,7 @@ struct PhoneModelTests {
         #expect(model.link == nil)
         #expect(!phone.exists(phone.folder(pairing)))
         #expect(phone.shared.summary() == nil)
+        #expect(phone.shared.pushOpener() == nil)
     }
 
     /// Before the first unlock the Keychain says nothing about a pairing.
@@ -240,6 +247,7 @@ struct PhoneModelTests {
         #expect(model.link == nil)
         #expect(phone.exists(phone.folder(pairing)))
         #expect(phone.shared.summary() != nil)
+        #expect(phone.shared.pushOpener() != nil)
 
         phone.pairings.isLocked = false
         phone.mac.presence = .away(since: nil)

@@ -66,6 +66,10 @@ public struct LinkCipher: Sendable {
     }
 
     private func context(from side: LinkSide, _ purpose: FramePurpose) -> Data {
+        Self.context(channel, from: side, purpose)
+    }
+
+    fileprivate static func context(_ channel: ChannelID, from side: LinkSide, _ purpose: FramePurpose) -> Data {
         channel.data + Data("\(side.rawValue) \(purpose.rawValue)".utf8)
     }
 
@@ -79,6 +83,31 @@ public struct LinkCipher: Sendable {
     /// Opens a value `seal(_:as:)` sealed on the other side.
     public func open<Value: Decodable>(_ type: Value.Type, _ frame: Data, as purpose: FramePurpose) throws -> Value {
         try LinkPacking.unpack(type, open(frame, as: purpose))
+    }
+}
+
+/// Opens the Mac's pushes with the key for what the Mac sends, and no more
+/// of the pairing: it can't connect to the relay, or seal what an iPhone
+/// sends.
+public struct PushOpener: Sendable, Equatable, Codable {
+    private let channel: ChannelID
+    private let key: Data
+
+    public init(_ pairing: Pairing) {
+        channel = pairing.channel
+        key = LinkKeys.derive(pairing.root, salt: pairing.channel.data, "from \(LinkSide.mac.rawValue)").withUnsafeBytes { Data($0) }
+    }
+
+    public func open<Value: Decodable>(_ type: Value.Type, _ frame: Data) throws -> Value {
+        let plain: Data
+        do {
+            plain = try ChaChaPoly.open(
+                ChaChaPoly.SealedBox(combined: frame), using: SymmetricKey(data: key), authenticating: LinkCipher.context(channel, from: .mac, .push)
+            )
+        } catch {
+            throw LinkError.unreadable
+        }
+        return try LinkPacking.unpack(type, plain)
     }
 }
 

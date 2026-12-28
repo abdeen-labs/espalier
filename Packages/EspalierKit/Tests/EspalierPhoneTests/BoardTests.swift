@@ -89,4 +89,27 @@ import Testing
         #expect(PushReading.alert([PushReading.sealedKey: "not sealed"], pairing: phone) == nil)
         #expect(PushReading.alert([:], pairing: phone) == nil)
     }
+
+    /// The widget has only what the app left in the app group.
+    @Test func theLiveActivityOpensWithTheKeyInTheAppGroup() throws {
+        let (mac, phone) = try pair()
+        let folder = FileManager.default.temporaryDirectory.appending(component: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let shared = SharedStore(directory: folder)
+        let content = ActivityContent(
+            asOf: Date(timeIntervalSince1970: 1_800_000_000), macName: "Studio", changingCount: 1,
+            rows: [.init(id: WorkID(rawValue: "harbor"), title: "harbor", head: WorkHead(name: "main", tone: .blue), changes: nil)]
+        )
+        let cipher = LinkCipher(mac, side: .mac)
+        let sealed = try cipher.seal(content, as: .push).base64EncodedString()
+        #expect(PushReading.activity(sealed, opener: shared.pushOpener()) == nil)
+        shared.setPushOpener(PushOpener(phone))
+        #expect(PushReading.activity(sealed, opener: shared.pushOpener()) == content)
+        // Another pairing's, and what isn't a push.
+        #expect(PushReading.activity(sealed, opener: PushOpener(try pair().phone)) == nil)
+        #expect(PushReading.activity(try cipher.seal(content, as: .live).base64EncodedString(), opener: shared.pushOpener()) == nil)
+        shared.setPushOpener(nil)
+        #expect(shared.pushOpener() == nil)
+    }
 }
