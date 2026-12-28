@@ -207,6 +207,48 @@ public struct BrandMark: View {
     }
 }
 
+extension BrandMark {
+    /// The mark in one color, for the menu bar: the peach whole but for its
+    /// crease, with its stem and leaf. macOS colors it (a template image).
+    static func menuBarImage(size: CGFloat = 18) -> NSImage {
+        let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
+            guard let context = NSGraphicsContext.current?.cgContext else {
+                return false
+            }
+            // The mark fills the image: its canvas has room around it.
+            let unit = rect.height / 112
+            context.translateBy(x: rect.midX, y: rect.minY + 62 * unit)
+            context.scaleBy(x: unit, y: unit)
+            context.setFillColor(.black)
+            context.setStrokeColor(.black)
+            context.setLineCap(.round)
+            context.addPath(MarkGeometry.body.cgPath)
+            context.fillPath()
+            context.addPath(MarkGeometry.stem.cgPath)
+            context.setLineWidth(MarkGeometry.stemWidth)
+            context.strokePath()
+            let leaf = CGAffineTransform(translationX: MarkGeometry.leafFoot.x - 3, y: MarkGeometry.leafFoot.y - 5)
+                .rotated(by: MarkGeometry.leafTurn)
+                .scaledBy(x: MarkGeometry.leafScale, y: MarkGeometry.leafScale)
+            context.addPath(MarkGeometry.leaf.applying(leaf).cgPath)
+            context.setBlendMode(.clear)
+            context.setLineWidth(9)
+            context.strokePath()
+            context.setBlendMode(.normal)
+            context.addPath(MarkGeometry.leaf.applying(leaf).cgPath)
+            context.fillPath()
+            context.setBlendMode(.clear)
+            context.addPath(MarkGeometry.crease.cgPath)
+            context.setLineWidth(7)
+            context.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Espalier"
+        return image
+    }
+}
+
 /// A trellis: laths crossing on the diagonal, in diamonds `spacing` apart.
 public struct TrellisPattern: Shape {
     private let spacing: CGFloat

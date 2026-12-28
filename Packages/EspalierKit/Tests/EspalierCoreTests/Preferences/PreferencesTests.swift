@@ -42,6 +42,8 @@ struct PreferencesTests {
         \.alwaysShowWorktreeList,
         \.askToMoveToApplicationsFolder,
         \.hasShownWelcomeFlow,
+        \.showsMenuBarItem,
+        \.keepsRunningAfterQuit,
         \.useExternalCredentialHelper,
         \.hooksEnvEnabled,
         \.cacheHooksEnv,

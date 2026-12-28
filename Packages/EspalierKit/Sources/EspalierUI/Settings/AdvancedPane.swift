@@ -1,4 +1,5 @@
-// Settings ▸ Advanced: background updates, the Move to Applications prompt's
+// Settings ▸ Advanced: the menu bar item and running in the background,
+// background updates, the Move to Applications prompt's
 // setting, and the command line tool and logs, which go through the window's
 // actions.
 
@@ -24,12 +25,13 @@ public struct AdvancedPane: View {
     }
 }
 
-/// The Advanced pane: the Applications folder prompt, background updates,
-/// and the command line tool and logs.
+/// The Advanced pane: the Applications folder prompt, running in the
+/// background, background updates, and the command line tool and logs.
 struct AdvancedForm: View {
     @Bindable var preferences: Preferences
     /// The Settings window's actions: the command line tool and the logs.
     let actions: WindowActions?
+    var loginItem = LoginItem.shared
 
     var body: some View {
         SettingsPage {
@@ -39,6 +41,16 @@ struct AdvancedForm: View {
                     description: "When Espalier opens from somewhere else, like Downloads.",
                     isOn: $preferences.askToMoveToApplicationsFolder
                 )
+            }
+
+            SettingsSection("Running in the background") {
+                SettingsToggleRow(
+                    "Show Espalier in the menu bar",
+                    description: "See what's changing without opening the window. While no window is open, Espalier leaves the Dock.",
+                    isOn: $preferences.showsMenuBarItem
+                )
+                KeepRunningRow(preferences: preferences)
+                LoginItemRow(loginItem: loginItem)
             }
 
             SettingsSection("Background updates") {
@@ -66,5 +78,53 @@ struct AdvancedForm: View {
         }
         .settingsButton()
         .disabled(!(actions?.canPerform(action) ?? false))
+    }
+}
+
+/// Whether Espalier keeps running after Command-Q, here and in Settings ▸
+/// iPhone.
+struct KeepRunningRow: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        SettingsToggleRow(
+            "Keep running after you quit",
+            description: preferences.showsMenuBarItem
+                ? "\u{2318}Q closes the window and Espalier keeps running. To quit completely, choose Quit Espalier in the menu bar."
+                : "\u{2318}Q closes the window and Espalier keeps running. To quit completely, choose Quit from its Dock icon once the window is closed.",
+            isOn: $preferences.keepsRunningAfterQuit
+        )
+    }
+}
+
+/// Whether Espalier opens at login, and what to do when macOS needs the
+/// user to allow it.
+private struct LoginItemRow: View {
+    @Bindable var loginItem: LoginItem
+
+    var body: some View {
+        SettingsRow("Open at login", description: "Espalier opens in the background, without a window.", labelsControl: true) {
+            Toggle("Open at login", isOn: $loginItem.isOn)
+                .toggleStyle(.capsuleSwitch)
+                .labelsHidden()
+        } footer: {
+            if loginItem.status == .needsApproval {
+                HStack(spacing: Metrics.insetSmall) {
+                    SettingsNote("Allow Espalier in System Settings \u{25B8} General \u{25B8} Login Items.")
+                    Button("Open Login Items\u{2026}") {
+                        loginItem.openSystemSettings()
+                    }
+                    .settingsButton()
+                }
+            } else if loginItem.hasFailed {
+                SettingsNote("macOS couldn\u{2019}t change this. Try again.")
+            }
+        }
+        .onAppear {
+            loginItem.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            loginItem.refresh()
+        }
     }
 }

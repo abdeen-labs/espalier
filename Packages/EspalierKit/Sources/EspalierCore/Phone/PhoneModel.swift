@@ -199,7 +199,7 @@ public final class PhoneModel {
                 reason: "Syncing with paired iPhone"
             )
         }
-        app?.phonePairingsDidChange()
+        app?.shownElsewhereDidChange()
     }
 
     private func updatePhones() {

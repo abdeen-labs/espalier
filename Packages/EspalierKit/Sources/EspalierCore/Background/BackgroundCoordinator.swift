@@ -79,7 +79,7 @@ final class BackgroundCoordinator {
         guard let app, !isStopped, app.loadState == .ready else {
             return
         }
-        let isActive = app.isActive || app.phone.isPaired
+        let isActive = app.isActive || app.isShownElsewhere
         let isWatched = app.isWatched
 
         let selected = app.selectedRepository.flatMap { $0.record.isMissing ? nil : $0 }
@@ -140,7 +140,7 @@ final class BackgroundCoordinator {
                 let elapsed = Duration.seconds(scheduler.now.timeIntervalSince(launchDate))
                 indicators.start(after: max(.zero, Self.initialIndicatorDelay - elapsed))
             }
-            if app.phone.isPaired || (app.preferences.showsHome && app.isMainWindowVisible) {
+            if app.isShownElsewhere || (app.preferences.showsHome && app.isMainWindowVisible) {
                 startFirstIndicatorPassNow()
             }
             if isActive {
@@ -218,7 +218,8 @@ final class BackgroundCoordinator {
         branchPullRequests.stop()
     }
 
-    /// Calls `update()` whenever the indicator or Home setting changes.
+    /// Calls `update()` whenever the indicator, Home, or menu bar setting
+    /// changes.
     func observePreferences() {
         guard let app, !isStopped else {
             return
@@ -226,9 +227,10 @@ final class BackgroundCoordinator {
         withObservationTracking {
             _ = app.preferences.repositoryIndicatorsEnabled
             _ = app.preferences.showsHome
+            _ = app.preferences.showsMenuBarItem
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
-                self?.update()
+                self?.app?.shownElsewhereDidChange()
                 self?.observePreferences()
             }
         }

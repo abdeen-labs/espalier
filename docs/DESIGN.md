@@ -11,7 +11,8 @@ palette a new install opens in.
   (`Espalier/AppIcon.icon`), and `BrandMark`, which draws the same peach in
   the app.
 - **The mark shows on Welcome and About,** hanging from a trellis band (a
-  wash of peach under a lattice), and nowhere else in the app.
+  wash of peach under a lattice). The menu bar item is the peach in one
+  color. It shows nowhere else in the app.
 - **The name** is set in the theme's text font at its heaviest, drawn tight
   (`Wordmark`); Welcome's heading is as heavy.
 

@@ -66,6 +66,26 @@ struct BackgroundCoordinatorTests {
         #expect(indicators.startDelay == .zero)
     }
 
+    @Test("the menu bar item keeps the statuses current while Espalier is inactive with its window closed")
+    func menuBarItem() async throws {
+        let harness = try AppHarness(repositoryIndicators: true)
+        let app = await harness.loadedApp()
+        app.setActive(false)
+        app.setMainWindowVisible(false)
+        #expect(app.background.indicators.isPaused)
+        #expect(!app.isWatched)
+
+        app.preferences.showsMenuBarItem = true
+        await settle()
+        #expect(!app.background.indicators.isPaused)
+        #expect(app.isWatched)
+
+        app.preferences.showsMenuBarItem = false
+        await settle()
+        #expect(app.background.indicators.isPaused)
+        #expect(!app.isWatched)
+    }
+
     @Test("runs the branch pull request updater while active with the indicator setting on, and forgets its statuses with the setting off")
     func branchPullRequests() async throws {
         let harness = try AppHarness(repositoryIndicators: true, backgroundServices: .branchPullRequests)

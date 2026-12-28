@@ -61,9 +61,15 @@ public final class AppModel {
     /// visible until the window reports otherwise.
     public internal(set) var isMainWindowVisible = true
     /// Whether someone may be looking at the repositories: the user, in the
-    /// main window, or a paired iPhone.
+    /// main window, or what shows them without it.
     var isWatched: Bool {
-        isMainWindowVisible || phone.isPaired
+        isMainWindowVisible || isShownElsewhere
+    }
+    /// Whether the repositories show somewhere other than the main window,
+    /// so they stay current without it: on a paired iPhone, or in the menu
+    /// bar.
+    var isShownElsewhere: Bool {
+        phone.isPaired || preferences.showsMenuBarItem
     }
 
     // MARK: Repository list

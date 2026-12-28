@@ -15,6 +15,7 @@ public struct EspalierScenes: Scene {
     public static let acknowledgementsWindowID = "acknowledgements"
 
     private let delegate: EspalierAppDelegate
+    @Environment(\.openWindow) private var openWindow
 
     public init(delegate: EspalierAppDelegate) {
         self.delegate = delegate
@@ -23,16 +24,29 @@ public struct EspalierScenes: Scene {
     }
 
     public var body: some Scene {
+        // Here and not in the commands, whose bodies wait for a window.
+        let openWindow = openWindow
+        delegate.openMainWindow = {
+            openWindow(id: Self.mainWindowID)
+        }
+        return scenes
+    }
+
+    @SceneBuilder private var scenes: some Scene {
         Window("Espalier", id: Self.mainWindowID) {
             MainWindowScene(delegate: delegate)
         }
+        // The delegate opens it once Espalier has launched, unless logging in
+        // launched it.
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
         .defaultSize(width: Metrics.Window.defaultWidth, height: Metrics.Window.defaultHeight)
         .windowResizability(.contentMinSize)
         .commands {
             // With the main window minimized (no window key), the menus act
             // on the main window and bring it back.
             EspalierCommands(updater: delegate.updater, mainWindowContext: { [delegate] in delegate.mainWindowContext })
-            MainWindowOpener(delegate: delegate)
+            QuitCommand(delegate: delegate)
         }
 
         Settings {
@@ -77,18 +91,26 @@ private struct MainWindowScene: View {
     }
 }
 
-/// Gives the delegate a way to open the main window. The menus are built at
-/// launch, before any window, so it's there even when Espalier was launched
-/// to open a link or a folder and the main window hasn't appeared.
-private struct MainWindowOpener: Commands {
+/// Quit Espalier, or while Settings keeps Espalier running, Close and Keep
+/// Running.
+private struct QuitCommand: Commands {
     let delegate: EspalierAppDelegate
-    @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        let openWindow = openWindow
-        delegate.openMainWindow = {
-            openWindow(id: EspalierScenes.mainWindowID)
+        CommandGroup(replacing: .appTermination) {
+            QuitButton(delegate: delegate)
         }
-        return EmptyCommands()
+    }
+}
+
+/// The item. A view, so its title follows the setting.
+private struct QuitButton: View {
+    let delegate: EspalierAppDelegate
+
+    var body: some View {
+        Button(delegate.staysAfterQuit ? "Close and Keep Running" : "Quit Espalier") {
+            delegate.quitFromMenu()
+        }
+        .keyboardShortcut("q")
     }
 }

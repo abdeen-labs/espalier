@@ -90,6 +90,7 @@ struct PhoneForm: View {
                     SettingsMessageRow {
                         SettingsNote("Pairings inactive for 30 days are automatically removed, along with any cached data on the relay.")
                     }
+                    KeepRunningRow(preferences: preferences)
                     if isAvailable {
                         SettingsButtonRow {
                             Button("Pair Another iPhone\u{2026}", action: pair)

@@ -103,8 +103,9 @@ extension AppModel {
     }
 
     /// The main window became visible or hidden: the selected repository is
-    /// watched only while it's visible or an iPhone is paired, and refreshes
-    /// its status when it becomes visible.
+    /// watched only while it's visible or shows elsewhere
+    /// (`isShownElsewhere`), and refreshes its status when it becomes
+    /// visible.
     public func setMainWindowVisible(_ visible: Bool) {
         guard visible != isMainWindowVisible else {
             return
@@ -119,9 +120,9 @@ extension AppModel {
         background.update()
     }
 
-    /// An iPhone was paired, or the last one unpaired: what pauses while
-    /// nobody's looking runs all the same while one is.
-    func phonePairingsDidChange() {
+    /// `isShownElsewhere` may have changed: what pauses while nobody's
+    /// looking runs all the same while it's true.
+    func shownElsewhereDidChange() {
         selectedRepository?.setWatching(isWatched)
         background.update()
     }

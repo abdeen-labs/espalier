@@ -30,6 +30,11 @@ public final class WindowContext {
     /// environment.
     @ObservationIgnored public var openWindow: OpenWindowAction?
     @ObservationIgnored public var openSettingsAction: OpenSettingsAction?
+    /// Whether the window is closed with Espalier still running. Unlike
+    /// `isWindowHidden`, it stays false while Command-H hides the app.
+    @ObservationIgnored var isWindowClosed = false
+    /// Told once the window has closed with Espalier still running.
+    @ObservationIgnored var windowDidClose: (() -> Void)?
     /// Which Settings pane opens.
     @ObservationIgnored public let settingsNavigation: SettingsNavigation
 
@@ -181,8 +186,8 @@ public final class WindowContext {
         }
     }
 
-    /// Whether the window was closed while Espalier stayed open for a paired
-    /// iPhone (`MainWindowDelegateProxy`).
+    /// Whether the window was closed while Espalier kept running
+    /// (`MainWindowDelegateProxy`).
     var isWindowHidden: Bool {
         modals.window.map { !$0.isVisible && !$0.isMiniaturized } ?? false
     }
@@ -196,6 +201,8 @@ public final class WindowContext {
         if window.isMiniaturized {
             window.deminiaturize(nil)
         }
+        isWindowClosed = false
+        DockPresence.showIcon()
         window.makeKeyAndOrderFront(nil)
     }
 
