@@ -195,7 +195,7 @@ let package = Package(
         // shared by EspalierCore's and EspalierUI's tests.
         .target(
             name: "EspalierCoreTestSupport",
-            dependencies: ["EspalierCore", "EspalierSupport", "GitKit", "GitHubKit", "AIKit", "TestSupport"],
+            dependencies: ["EspalierCore", "EspalierLink", "EspalierSupport", "GitKit", "GitHubKit", "AIKit", "TestSupport"],
             path: "Tests/EspalierCoreTestSupport",
             swiftSettings: approachable
         ),
@@ -237,14 +237,14 @@ let package = Package(
         ),
         .testTarget(
             name: "EspalierUITests",
-            dependencies: ["EspalierUI", "EspalierCore", "TestSupport", "EspalierCoreTestSupport"],
+            dependencies: ["EspalierUI", "EspalierCore", "EspalierLink", "TestSupport", "EspalierCoreTestSupport"],
             swiftSettings: approachable
         ),
         // Captures: views drawn to PNGs to look at, never compared. They run
         // only when ESPALIER_CAPTURES names a folder (scripts/capture.sh).
         .testTarget(
             name: "EspalierCaptures",
-            dependencies: ["EspalierUI", "EspalierCore", "GitKit", "GitHubKit", "AIKit", "TestSupport", "EspalierCoreTestSupport"],
+            dependencies: ["EspalierUI", "EspalierCore", "EspalierLink", "GitKit", "GitHubKit", "AIKit", "TestSupport", "EspalierCoreTestSupport"],
             swiftSettings: approachable
         ),
     ]

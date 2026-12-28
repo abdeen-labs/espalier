@@ -8,6 +8,7 @@
 
 import AppKit
 import EspalierCore
+import EspalierLink
 import GitKit
 import EspalierSupport
 import Foundation
@@ -77,7 +78,9 @@ public final class ExternalEventsBridge {
     public func deliver(_ action: ExternalAction) {
         switch action {
         case .url(let url):
-            logger.info("Received a \(url.scheme ?? "", privacy: .public) link: \(url.absoluteString, privacy: .private)")
+            // A pairing code's link holds its secret.
+            let link = PairingCode.isPairingLink(url) ? "a pairing code" : url.absoluteString
+            logger.info("Received a \(url.scheme ?? "", privacy: .public) link: \(link, privacy: .private)")
         case .folders(let paths):
             logger.info("Received \(paths.count) folders to open")
         case .clone:

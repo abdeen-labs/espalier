@@ -111,6 +111,14 @@ public actor RelayConnection {
         }
     }
 
+    /// Waits until the relay has everything sent before, by a ping it
+    /// answers after them: `stop()` can lose what was sent just before it.
+    public func flush() async throws {
+        guard isReady, let socket, await Self.ping(socket) else {
+            throw LinkError.notConnected
+        }
+    }
+
     private func sendBinary(_ kind: RelayFrameKind, _ sealed: Data) async throws {
         guard sealed.count < Self.maximumMessageSize else {
             throw LinkError.tooLarge

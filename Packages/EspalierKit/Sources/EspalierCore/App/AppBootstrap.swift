@@ -35,7 +35,13 @@ public enum AppBootstrap {
     /// - Parameters:
     ///   - bundle: The app bundle (git and espalier-askpass are inside it).
     ///   - defaults: Where settings, accounts, and endpoint versions are kept.
-    public static func launch(bundle: Bundle = .main, defaults: UserDefaults = .standard) async throws -> LaunchedApp {
+    ///   - phonePresentation: What the UI makes of the work, for a paired
+    ///     iPhone.
+    public static func launch(
+        bundle: Bundle = .main,
+        defaults: UserDefaults = .standard,
+        phonePresentation: any PhonePresentation = PlainPhonePresentation()
+    ) async throws -> LaunchedApp {
         // 0. The user's shell environment, when the app didn't start from a
         // terminal: git needs the shell's `PATH` to find tools such as `gpg`
         // for signing commits, and variables such as an SSH agent's socket.
@@ -136,7 +142,8 @@ public enum AppBootstrap {
             urlSchemeHandlers: LaunchServicesURLSchemeHandlers(bundle: bundle),
             aiSession: defaultAIURLSession,
             appVersion: appVersion,
-            skew: AppEnvironment.liveSkew
+            skew: AppEnvironment.liveSkew,
+            phone: .live(bundle: bundle, presentation: phonePresentation)
         )
 
         // 7. The model, which the credential helper finds repositories in.

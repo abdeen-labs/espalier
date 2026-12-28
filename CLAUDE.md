@@ -31,7 +31,8 @@ Packages/EspalierKit/        All real code, in one library product named Espalie
                              relay connection (docs/RELAY.md). macOS and iOS, no dependencies.
   Sources/AIKit/             Bring-your-own-key providers, commit message and conflict prompts.
   Sources/EspalierCore/      The state layer: app and repository models, refresh, background
-                             work, persistence, the askpass server, editors and shells.
+                             work, persistence, the askpass server, editors and shells, and what a
+                             paired iPhone sees (Phone/).
   Sources/EspalierSyntax/    Syntax color: tree-sitter grammars and which one a file uses.
   Sources/EspalierUI/        SwiftUI views, AppKit where needed.
   Vendor/Grammars/           Five tree-sitter grammars vendored (see its README).

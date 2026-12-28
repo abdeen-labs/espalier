@@ -88,7 +88,7 @@ public final class RepositoryModel: Identifiable {
     @ObservationIgnored private(set) var networkLaneKey: String
 
     @ObservationIgnored private(set) var isActive = false
-    @ObservationIgnored private var wantsWatching = false
+    @ObservationIgnored private(set) var wantsWatching = false
 
     @ObservationIgnored var operationsInFlight = 0
     @ObservationIgnored private var operationWaiters: [CheckedContinuation<Void, Never>] = []
@@ -243,7 +243,8 @@ public final class RepositoryModel: Identifiable {
         }
     }
 
-    /// Watches the repository while it is selected and the window is visible.
+    /// Watches the repository while it is selected and someone may be
+    /// looking (`AppModel.isWatched`).
     func setWatching(_ watching: Bool) {
         wantsWatching = watching && isActive && !record.isMissing
         if wantsWatching, let watchedPaths {
@@ -292,7 +293,7 @@ public final class RepositoryModel: Identifiable {
             pathDidChange(keepingSharedState: keepingSharedState)
         }
         if wantsWatching || (isActive && old.isMissing && !newRecord.isMissing) {
-            setWatching(app?.isMainWindowVisible ?? true)
+            setWatching(app?.isWatched ?? true)
         }
     }
 
@@ -308,7 +309,7 @@ public final class RepositoryModel: Identifiable {
             feature.repositoryPathDidChange(keepingSharedState: keepingSharedState)
         }
         if isActive {
-            setWatching(app?.isMainWindowVisible ?? true)
+            setWatching(app?.isWatched ?? true)
         }
         requestRefresh(.full, reason: .user)
     }

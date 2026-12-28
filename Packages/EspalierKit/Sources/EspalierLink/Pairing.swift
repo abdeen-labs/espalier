@@ -85,6 +85,11 @@ public struct PairingCode: Sendable, Equatable {
         return url
     }
 
+    /// Whether a link is a pairing code's, of whatever version.
+    public static func isPairingLink(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "espalier" && url.host()?.lowercased() == "pair"
+    }
+
     /// Reads a link; nil when it isn't a pairing code of this version, or
     /// names a relay that isn't encrypted (`isAllowedRelay`).
     public init?(url: URL) {
@@ -228,6 +233,12 @@ public struct Pairing: Sendable, Equatable, Codable, Identifiable {
         self.root = root
         self.peerName = peerName
         self.pairedAt = pairedAt
+    }
+
+    /// A name for the relay and Apple to tell something by, the same each
+    /// time, that says nothing of what it is.
+    public func opaqueName(_ name: String) -> String {
+        LinkKeys.derive(root, salt: Data(name.utf8), "name").withUnsafeBytes { Data($0.prefix(16)) }.base64URL
     }
 }
 

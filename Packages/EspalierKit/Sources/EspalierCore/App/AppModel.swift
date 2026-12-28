@@ -60,6 +60,11 @@ public final class AppModel {
     /// Whether the main window is visible (not occluded). It counts as
     /// visible until the window reports otherwise.
     public internal(set) var isMainWindowVisible = true
+    /// Whether someone may be looking at the repositories: the user, in the
+    /// main window, or a paired iPhone.
+    var isWatched: Bool {
+        isMainWindowVisible || phone.isPaired
+    }
 
     // MARK: Repository list
 
@@ -118,6 +123,8 @@ public final class AppModel {
     @ObservationIgnored public let workClock: WorkClock
     /// All Work's viewed marks, every worktree's.
     @ObservationIgnored public let viewedMarks: ViewedMarksStore
+    /// The paired iPhones, and what they're sent.
+    @ObservationIgnored public private(set) var phone: PhoneModel!
 
     // MARK: Unsolicited facts
 
@@ -179,6 +186,7 @@ public final class AppModel {
         let scheduler = environment.scheduler
         listStore = RepositoryListStore(fileURL: environment.directories.repositoryList, now: { scheduler.now })
         background = BackgroundCoordinator(app: self, environment: environment)
+        phone = PhoneModel(app: self, environment: environment)
         clones.app = self
         worktreeActivity.app = self
         workClock.app = self

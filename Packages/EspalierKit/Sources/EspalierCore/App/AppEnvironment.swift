@@ -49,6 +49,8 @@ public struct AppEnvironment: Sendable {
     /// The background services that start on their own: all of them in the
     /// app; tests start only the ones they check.
     public var backgroundServices: BackgroundServices
+    /// The relay to paired iPhones, and what else they need.
+    public var phone: PhoneEnvironment
 
     public init(
         git: GitRuntime,
@@ -73,7 +75,8 @@ public struct AppEnvironment: Sendable {
         homeDirectory: String = NSHomeDirectory(),
         writesCommitGraphs: Bool = true,
         checksGitLFS: Bool = true,
-        backgroundServices: BackgroundServices = .all
+        backgroundServices: BackgroundServices = .all,
+        phone: PhoneEnvironment = .unavailable
     ) {
         // The runtime's own resolver (the app's, which the configured
         // runtime shares), else a new one.
@@ -104,6 +107,7 @@ public struct AppEnvironment: Sendable {
         self.writesCommitGraphs = writesCommitGraphs
         self.checksGitLFS = checksGitLFS
         self.backgroundServices = backgroundServices
+        self.phone = phone
     }
 
     /// Runs `body` with this environment's git and GitHub runtimes as the

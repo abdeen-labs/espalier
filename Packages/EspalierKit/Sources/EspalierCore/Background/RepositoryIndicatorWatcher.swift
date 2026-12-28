@@ -77,7 +77,7 @@ final class RepositoryIndicatorWatcher {
     private let fileWatcher: SharedFileWatcher
     /// One status at a time, between the repositories here and the
     /// worktrees.
-    private let turns: SerialTurns
+    let turns: SerialTurns
 
     private var watches: [RepositoryID: Watch] = [:]
     /// The repositories whose status is due, in the order they changed.

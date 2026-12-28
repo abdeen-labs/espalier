@@ -75,6 +75,9 @@ public final class NotificationRouter: NSObject {
         activate: @MainActor () -> Void = { NSApp?.activate() }
     ) async {
         activate()
+        if context.isWindowHidden {
+            context.revealWindow()
+        }
         let app = context.app
         guard app.repository(route.repositoryID) != nil else {
             logger.info("A notification's repository is no longer in the list")

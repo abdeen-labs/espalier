@@ -16,6 +16,7 @@ nonisolated public enum TileColor {
     public static var leaf: NSColor { PlaceIdentity.worktrees.color }
     public static var slate: NSColor { PlaceIdentity.remotes.color }
     public static let tomato = NSColor.espalierDynamic(light: .hex(0xE0533D), dark: .hex(0xC8432F))
+    public static let sky = NSColor.espalierDynamic(light: .hex(0x2E9BDB), dark: .hex(0x2783BC))
 }
 
 /// What a badge says happened, which picks its color.

@@ -564,6 +564,22 @@ func loadBranches(_ repository: Repository, record: RepositoryRecord, defaultRem
     )
 }
 
+/// The branches that tell what a branch's work is compared with
+/// (`allWorkBase`): every branch, the default ones, and the upstreams, as
+/// `loadBranches` finds them, with git run one process at a time.
+@concurrent
+func loadComparisonBranches(_ repository: Repository, record: RepositoryRecord) async throws -> BranchesSnapshot {
+    let branches = try await getBranches(repository)
+    let defaultRemoteName = findDefaultRemote(try await getRemotes(repository))?.name
+    let allBranches = mergeRemoteAndLocalBranches(branches)
+    return BranchesSnapshot(
+        all: allBranches,
+        defaultBranch: try? await findDefaultBranch(record, branches, defaultRemoteName),
+        upstreamDefaultBranch: await findUpstreamDefaultBranch(repository, record: record, branches: allBranches),
+        upstreams: trackedUpstreams(branches)
+    )
+}
+
 @concurrent
 private func finishBranches(
     _ repository: Repository,

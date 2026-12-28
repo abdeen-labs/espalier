@@ -50,6 +50,7 @@ extension AppModel {
             select(.repository(first.id))
         }
 
+        await phone.load()
         externalCommitIdentities.start()
         self.accounts.applicationDidLaunch()
         integrations.applicationDidLaunch()
@@ -102,19 +103,26 @@ extension AppModel {
     }
 
     /// The main window became visible or hidden: the selected repository is
-    /// watched only while it's visible, and refreshes its status when it
-    /// becomes visible.
+    /// watched only while it's visible or an iPhone is paired, and refreshes
+    /// its status when it becomes visible.
     public func setMainWindowVisible(_ visible: Bool) {
         guard visible != isMainWindowVisible else {
             return
         }
         isMainWindowVisible = visible
         if let selected = selectedRepository {
-            selected.setWatching(visible)
+            selected.setWatching(isWatched)
             if visible, !selected.record.isMissing {
                 selected.requestRefresh(.status, reason: .windowBecameVisible)
             }
         }
+        background.update()
+    }
+
+    /// An iPhone was paired, or the last one unpaired: what pauses while
+    /// nobody's looking runs all the same while one is.
+    func phonePairingsDidChange() {
+        selectedRepository?.setWatching(isWatched)
         background.update()
     }
 
@@ -137,12 +145,14 @@ extension AppModel {
         }
     }
 
-    /// Prepares to quit: takes what the pieces of work are made of, for
+    /// Prepares to quit: leaves the paired iPhones what they'll show
+    /// meanwhile, for a few seconds at most; takes what the pieces of work are made of, for
     /// the next launch to show; stops the background services and watchers;
     /// cancels view loads and clones (removing what they cloned); and writes
     /// the repository list and the worktrees' activity. Running operations
     /// are left to finish.
     public func prepareForTermination() async {
+        await phone.quit()
         worktreeActivity.takeWorkForTermination()
         background.stopAll()
         workClock.stop()

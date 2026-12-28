@@ -48,7 +48,7 @@ extension AppModel {
                 if model.record.isMissing {
                     Task { await self.recoverMissingRepository(id) }
                 } else {
-                    model.becomeActive(watching: isMainWindowVisible)
+                    model.becomeActive(watching: isWatched)
                     model.gitHub.repositoryDidBecomeSelected()
                     Task { await self.refreshGitHubAssociation(id) }
                 }

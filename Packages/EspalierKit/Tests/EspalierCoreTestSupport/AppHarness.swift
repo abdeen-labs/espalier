@@ -81,6 +81,8 @@ public final class AppHarness {
     ///   - backgroundServices: The background services that start on their
     ///     own. None by default, so no fetch, prune, or poll lands in a test
     ///     that didn't ask for it (their first runs start at once).
+    ///   - phone: The relay to paired iPhones, and what they need
+    ///     (`PhoneEnvironment.test`); none by default.
     ///   - historyStyle: The History style stored in the defaults: the
     ///     graph, which most History tests check; nil stores none, so the
     ///     app's default (simple) applies.
@@ -94,6 +96,7 @@ public final class AppHarness {
         writesCommitGraphs: Bool = false,
         checksGitLFS: Bool = false,
         backgroundServices: BackgroundServices = [],
+        phone: PhoneEnvironment = .unavailable,
         historyStyle: HistoryStyle? = .graph
     ) throws {
         TestEnvironment.bootstrap()
@@ -144,7 +147,8 @@ public final class AppHarness {
             homeDirectory: root,
             writesCommitGraphs: writesCommitGraphs,
             checksGitLFS: checksGitLFS,
-            backgroundServices: backgroundServices
+            backgroundServices: backgroundServices,
+            phone: phone
         )
     }
 

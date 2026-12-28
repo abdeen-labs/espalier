@@ -1,8 +1,9 @@
 // Connects the main window's `NSWindow` to the app. Window occlusion goes to
 // `AppModel.setMainWindowVisible` (the watcher runs only while the window is
 // visible); closing the window quits Espalier after the quit guard, so
-// Cancel keeps the window open; modals attach to the window; a click away
-// from a text field ends its editing (`ClickAwayFocus`).
+// Cancel keeps the window open, or only hides it while an iPhone is paired;
+// modals attach to the window; a click away from a text field ends its
+// editing (`ClickAwayFocus`).
 
 import AppKit
 import EspalierCore
@@ -71,6 +72,9 @@ enum MainWindowConnection {
         init(window: NSWindow, context: WindowContext) {
             self.window = window
             self.context = context
+            proxy.staysOpen = { [weak context] in
+                context?.app.phone.isPaired == true
+            }
         }
 
         /// Connects the window. This runs while SwiftUI lays the window out,
@@ -128,13 +132,21 @@ enum MainWindowConnection {
 }
 
 /// The main window's delegate: closing the window quits Espalier, so the
-/// quit guard runs first and Cancel keeps the window open. Every other
-/// delegate message goes to the delegate SwiftUI installed.
+/// quit guard runs first and Cancel keeps the window open. While Espalier
+/// stays open for a paired iPhone, closing hides the window, and the Dock
+/// icon shows it again as it was. Every other delegate message goes to the
+/// delegate SwiftUI installed.
 final class MainWindowDelegateProxy: NSObject, NSWindowDelegate {
     /// SwiftUI's delegate. Set and read on the main thread only; the
     /// Objective-C runtime asks `responds(to:)` and `forwardingTarget(for:)`
     /// there too, for window delegate messages.
     nonisolated(unsafe) weak var original: (any NSWindowDelegate)?
+    /// Whether Espalier stays open without its window.
+    var staysOpen: () -> Bool = { false }
+    /// Quits Espalier (tests leave the app alone).
+    var quit: () -> Void = { AppTermination.quit() }
+    /// Waits for the window to leave full screen before it hides.
+    private var fullScreenExit: (any NSObjectProtocol)?
 
     nonisolated override func responds(to selector: Selector!) -> Bool {
         super.responds(to: selector) || (original?.responds(to: selector) ?? false)
@@ -152,11 +164,39 @@ final class MainWindowDelegateProxy: NSObject, NSWindowDelegate {
            original.windowShouldClose?(sender) == false {
             return false
         }
+        if staysOpen() {
+            hide(sender)
+            return false
+        }
         // Quitting asks first when work would be lost
         // (`applicationShouldTerminate`), and closes the window when it
         // goes ahead; the window stays open meanwhile.
-        AppTermination.quit()
+        quit()
         return false
+    }
+
+    /// Hides the window. One in full screen leaves it first: hidden there,
+    /// it would leave its empty space behind.
+    private func hide(_ window: NSWindow) {
+        guard window.styleMask.contains(.fullScreen) else {
+            window.orderOut(nil)
+            return
+        }
+        guard fullScreenExit == nil else {
+            return
+        }
+        let center = NotificationCenter.default
+        fullScreenExit = center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self, weak window] _ in
+            MainActor.assumeIsolated {
+                guard let self, let exit = self.fullScreenExit else {
+                    return
+                }
+                NotificationCenter.default.removeObserver(exit)
+                self.fullScreenExit = nil
+                window?.orderOut(nil)
+            }
+        }
+        window.toggleFullScreen(nil)
     }
 }
 

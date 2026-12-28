@@ -105,8 +105,13 @@ extension AppModel {
 
     /// What Home shows (`makeBoard`).
     public var board: WorkBoard {
+        board(of: piecesOfWork)
+    }
+
+    /// What Home shows of `work`, the pieces of work now.
+    func board(of work: [PieceOfWork]) -> WorkBoard {
         makeBoard(
-            piecesOfWork,
+            work,
             pinned: worktreeActivity.pinnedRepositoryIDs,
             isStatusOff: !preferences.repositoryIndicatorsEnabled
         )

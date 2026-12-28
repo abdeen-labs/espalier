@@ -81,6 +81,17 @@ public enum PreferenceKey {
         "needs-you-\(reason.rawValue)"
     }
 
+    // Paired iPhones.
+    /// The channels of the paired iPhones, whose pairings are in the
+    /// Keychain (`PhoneModel`).
+    static let pairedPhones = "paired-iphones"
+    /// The channels of unpaired iPhones that the relay is still to forget
+    /// (`PhoneClosings`).
+    static let closingPhones = "unpaired-iphones"
+    public static let notifiesPhoneWhenQuiet = "notify-iphone-when-quiet"
+    public static let notifiesPhoneWhenNeeded = "notify-iphone-when-needed"
+    public static let showsPhoneLiveActivity = "show-iphone-live-activity"
+
     // Diffs.
     public static let imageDiffType = "image-diff-type"
     public static let hideWhitespaceInChangesDiff = "hide-whitespace-in-changes-diff"
@@ -304,6 +315,10 @@ public final class Preferences {
             store.getBoolean(PreferenceKey.needsYou(reason), reason.isOnByDefault)
         })
 
+        notifiesPhoneWhenQuiet = store.getBoolean(PreferenceKey.notifiesPhoneWhenQuiet, true)
+        notifiesPhoneWhenNeeded = store.getBoolean(PreferenceKey.notifiesPhoneWhenNeeded, true)
+        showsPhoneLiveActivity = store.getBoolean(PreferenceKey.showsPhoneLiveActivity, true)
+
         imageDiffType = store.getNumber(PreferenceKey.imageDiffType).flatMap(ImageDiffType.init(rawValue:)) ?? .twoUp
         hideWhitespaceInChangesDiff = store.getBoolean(PreferenceKey.hideWhitespaceInChangesDiff, false)
         hideWhitespaceInHistoryDiff = store.getBoolean(PreferenceKey.hideWhitespaceInHistoryDiff, false)
@@ -418,6 +433,24 @@ public final class Preferences {
     /// (`high-signal-notifications-enabled`).
     public var highSignalNotificationsEnabled: Bool {
         didSet { write(PreferenceKey.highSignalNotificationsEnabled, highSignalNotificationsEnabled, oldValue) }
+    }
+
+    /// Notify the paired iPhones when work that was changing stops
+    /// (`notify-iphone-when-quiet`).
+    public var notifiesPhoneWhenQuiet: Bool {
+        didSet { write(PreferenceKey.notifiesPhoneWhenQuiet, notifiesPhoneWhenQuiet, oldValue) }
+    }
+
+    /// Notify the paired iPhones when an operation stops, checks fail, or a
+    /// review asks for changes (`notify-iphone-when-needed`).
+    public var notifiesPhoneWhenNeeded: Bool {
+        didSet { write(PreferenceKey.notifiesPhoneWhenNeeded, notifiesPhoneWhenNeeded, oldValue) }
+    }
+
+    /// Show what's changing now in a Live Activity on the paired iPhones
+    /// (`show-iphone-live-activity`).
+    public var showsPhoneLiveActivity: Bool {
+        didSet { write(PreferenceKey.showsPhoneLiveActivity, showsPhoneLiveActivity, oldValue) }
     }
 
     /// Show the worktree list even without linked worktrees

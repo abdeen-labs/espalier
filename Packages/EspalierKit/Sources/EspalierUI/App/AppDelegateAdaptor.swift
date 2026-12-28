@@ -83,7 +83,7 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         SyntaxHighlighting.defaultHighlighter = TreeSitterHighlighter()
         Task {
             do {
-                let launched = try await AppBootstrap.launch()
+                let launched = try await AppBootstrap.launch(phonePresentation: PhonePresenter())
                 themeApplier = ThemeApplier(preferences: launched.model.preferences, target: NSApplication.shared)
                 lookApplier = LookApplier(preferences: launched.model.preferences)
                 self.launched = launched
@@ -134,8 +134,13 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Clicking the Dock icon with no window open shows the main window.
+    /// Clicking the Dock icon with no window open shows the main window,
+    /// and brings it back when it was closed while an iPhone is paired.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if let context = mainWindowContext, context.isWindowHidden {
+            context.revealWindow()
+            return false
+        }
         if !hasVisibleWindows {
             openMainWindow?()
         }
@@ -146,9 +151,10 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Closing the main window quits (its delegate asks for termination, so
     /// this guard runs first); if it ever closes another way, quitting
-    /// follows.
+    /// follows. While an iPhone is paired, Espalier stays open without a
+    /// window.
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        launched?.model.phone.isPaired != true
     }
 
     /// Asks first when an operation the user started runs or a commit

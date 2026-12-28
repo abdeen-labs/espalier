@@ -21,8 +21,11 @@ protocol SelectionScopedService: AnyObject {
 /// | WorktreeStatusWatcher (the indicator watcher's `worktrees`) | every repository that isn't missing: its worktree list, and each worktree no repository's indicator covers | with the indicator watcher | with the indicator watcher | with the indicator watcher |
 /// | BranchPullRequestUpdater | every repository on GitHub with an account | at launch if enabled; activation; when the setting turns on | inactive, setting off (its statuses go), quit | — |
 ///
-/// `update()` is idempotent; selection, activation, window visibility, and
-/// the indicator and Home settings call it. The first three and the last start only
+/// A paired iPhone may be looking whatever the app and its window do, so
+/// while one is paired nothing pauses for them.
+///
+/// `update()` is idempotent; selection, activation, window visibility, the
+/// pairing of iPhones, and the indicator and Home settings call it. The first three and the last start only
 /// when the environment's `backgroundServices` include them (always in the
 /// app).
 /// The indicator watcher and the worktree watcher also follow the list
@@ -76,6 +79,8 @@ final class BackgroundCoordinator {
         guard let app, !isStopped, app.loadState == .ready else {
             return
         }
+        let isActive = app.isActive || app.phone.isPaired
+        let isWatched = app.isWatched
 
         let selected = app.selectedRepository.flatMap { $0.record.isMissing ? nil : $0 }
         if selected?.id != selectionRepositoryID {
@@ -118,7 +123,7 @@ final class BackgroundCoordinator {
 
         // Pull requests while the app is active, for a GitHub repository
         // with an account.
-        if let selected, services.contains(.pullRequests), app.isActive, selected.record.gitHubRepository != nil,
+        if let selected, services.contains(.pullRequests), isActive, selected.record.gitHubRepository != nil,
            app.accounts.account(for: selected.record) != nil {
             if pullRequests.repositoryID != selected.id {
                 pullRequests.start(for: selected, isFirstSelectionSinceLaunch: false)
@@ -135,10 +140,10 @@ final class BackgroundCoordinator {
                 let elapsed = Duration.seconds(scheduler.now.timeIntervalSince(launchDate))
                 indicators.start(after: max(.zero, Self.initialIndicatorDelay - elapsed))
             }
-            if app.preferences.showsHome, app.isMainWindowVisible {
+            if app.phone.isPaired || (app.preferences.showsHome && app.isMainWindowVisible) {
                 startFirstIndicatorPassNow()
             }
-            if app.isActive {
+            if isActive {
                 indicators.resume()
             } else {
                 indicators.pause()
@@ -153,7 +158,7 @@ final class BackgroundCoordinator {
         // window isn't visible. (Visible behind another app, the list stays
         // live.)
         if app.preferences.repositoryIndicatorsEnabled {
-            if app.isMainWindowVisible {
+            if isWatched {
                 indicatorWatcher.resume()
             } else {
                 indicatorWatcher.pause()
@@ -169,7 +174,7 @@ final class BackgroundCoordinator {
         if services.contains(.branchPullRequests) {
             if !app.preferences.repositoryIndicatorsEnabled {
                 branchPullRequests.reset()
-            } else if app.isActive {
+            } else if isActive {
                 branchPullRequests.start()
             } else {
                 branchPullRequests.stop()

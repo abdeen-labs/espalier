@@ -83,9 +83,8 @@ public final class DiffContentsLoader {
     /// Loads a file changed in a commit (or a range, or a pull request): its
     /// contents at the parent and at the commit.
     public func load(_ file: CommittedFileChange) {
-        let old: ContentsSource? = isAdded(file) ? nil : .blob(commitish: file.parentCommitish, path: getOldPathOrDefault(file))
-        let new: ContentsSource? = file.status.kind == .deleted ? nil : .blob(commitish: file.commitish, path: file.path)
-        load(fileID: file.id, source: "\(file.parentCommitish)..\(file.commitish)", old: old, new: new)
+        let sources = committedContentsSources(file)
+        load(fileID: file.id, source: "\(file.parentCommitish)..\(file.commitish)", old: sources.old, new: sources.new)
     }
 
     /// Loads a file changed in the working directory: its contents at HEAD
@@ -111,11 +110,8 @@ public final class DiffContentsLoader {
         guard let repository else {
             return
         }
-        let old: ContentsSource? = isAdded(file) ? nil : .blob(commitish: file.parentCommitish, path: getOldPathOrDefault(file))
-        let new: ContentsSource? = file.status.kind == .deleted
-            ? nil
-            : .file(POSIXPath.join(repository.gitRepository.path, file.path))
-        load(fileID: file.id, source: "\(file.parentCommitish)..working directory", old: old, new: new)
+        let sources = workingTreeContentsSources(file, in: repository.gitRepository)
+        load(fileID: file.id, source: "\(file.parentCommitish)..working directory", old: sources.old, new: sources.new)
     }
 
     /// Forgets the contents and stops the load in flight.
@@ -165,6 +161,27 @@ enum ContentsSource: Sendable, Equatable {
     case blob(commitish: String, path: String)
     /// A file on disk.
     case file(String)
+    /// The same, but nothing when it isn't a regular file: a symbolic link
+    /// isn't followed.
+    case regularFile(String)
+}
+
+/// Where the sides of a file changed in a commit are: at its parent and at
+/// the commit.
+func committedContentsSources(_ file: CommittedFileChange) -> (old: ContentsSource?, new: ContentsSource?) {
+    (
+        isAdded(file) ? nil : .blob(commitish: file.parentCommitish, path: getOldPathOrDefault(file)),
+        file.status.kind == .deleted ? nil : .blob(commitish: file.commitish, path: file.path)
+    )
+}
+
+/// Where the sides of a file All Work lists are: at the merge base (the
+/// change's `parentCommitish`) and on disk.
+func workingTreeContentsSources(_ file: CommittedFileChange, in repository: Repository) -> (old: ContentsSource?, new: ContentsSource?) {
+    (
+        isAdded(file) ? nil : .blob(commitish: file.parentCommitish, path: getOldPathOrDefault(file)),
+        file.status.kind == .deleted ? nil : .file(POSIXPath.join(repository.path, file.path))
+    )
 }
 
 /// Loads both sides of a file: each side up to `maxHighlightContentLength`
@@ -201,6 +218,8 @@ private func readContents(_ repository: Repository, _ source: ContentsSource?, s
                 .map { $0.prefix(maxHighlightContentLength) }
         case .file(let path):
             return try readFilePrefix(path, maxHighlightContentLength)
+        case .regularFile(let path):
+            return try readRegularFile(atPath: path, upTo: maxHighlightContentLength)
         }
     } catch {
         logger.error("Could not load \(side, privacy: .public) contents for syntax highlighting: \(error.localizedDescription, privacy: .public)")

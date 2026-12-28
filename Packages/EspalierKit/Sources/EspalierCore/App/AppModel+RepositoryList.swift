@@ -581,7 +581,7 @@ extension AppModel {
             return
         }
         if selection == .repository(id) {
-            model.becomeActive(watching: isMainWindowVisible)
+            model.becomeActive(watching: isWatched)
             model.gitHub.repositoryDidBecomeSelected()
             Task { await self.refreshGitHubAssociation(id) }
             background.update()

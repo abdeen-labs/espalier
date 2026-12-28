@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>ApplicationDescription</key>
-	<string>Espalier is a Git client for the Mac. It connects to your repositories' Git servers, to GitHub when you sign in, and to an AI provider only if you set one up. It has no telemetry or analytics.</string>
+	<string>Espalier is a Git client for the Mac. It connects to your repositories' Git servers, to GitHub when you sign in, to an AI provider only if you set one up, and to a relay only if you pair an iPhone. It has no telemetry or analytics.</string>
 	<key>Website</key>
 	<string>https://espalier.abdeen.dev</string>
 	<key>Connections</key>
@@ -84,7 +84,7 @@
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
 			<key>Purpose</key>
-			<string>Connects to servers you choose: your repositories' remotes, to clone, fetch, pull, and push over HTTPS, SSH, or the Git protocol, including Git LFS files; a GitHub Enterprise server you sign in to; images in pull request descriptions; an OpenAI-compatible or Azure provider you set up; and a proxy configuration file your network settings name. Espalier's bundled Git, Git LFS, and Git Credential Manager make the Git connections, and Espalier fetches in the background to keep branch indicators current.</string>
+			<string>Connects to servers you choose: your repositories' remotes, to clone, fetch, pull, and push over HTTPS, SSH, or the Git protocol, including Git LFS files; a GitHub Enterprise server you sign in to; images in pull request descriptions; an OpenAI-compatible or Azure provider you set up; the relay that passes what a paired iPhone shows on to it, only if you pair one, and encrypted so only the iPhone can read it; and a proxy configuration file your network settings name. Espalier's bundled Git, Git LFS, and Git Credential Manager make the Git connections, and Espalier fetches in the background to keep branch indicators current.</string>
 			<key>DenyConsequences</key>
 			<string>If you deny these connections, Espalier can't clone, fetch, pull, or push with these servers, or reach the others listed. Your local repositories keep working.</string>
 		</dict>

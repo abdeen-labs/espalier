@@ -5,9 +5,9 @@ import EspalierCore
 import GitKit
 import Observation
 
-/// The nine Settings panes, in the sidebar's order.
+/// The Settings panes, in the sidebar's order.
 nonisolated public enum SettingsTab: String, CaseIterable, Sendable, Hashable {
-    case accounts, git, integrations, home, appearance, notifications, prompts, ai, advanced
+    case accounts, git, integrations, home, appearance, notifications, phone, prompts, ai, advanced
 
     /// The pane for one of the state layer's panes (Appearance for any pane
     /// the Settings scene doesn't have).
@@ -23,6 +23,7 @@ nonisolated public enum SettingsTab: String, CaseIterable, Sendable, Hashable {
         case .home: "Home"
         case .appearance: "Appearance"
         case .notifications: "Notifications"
+        case .phone: "iPhone"
         case .prompts: "Prompts"
         case .ai: "AI"
         case .advanced: "Advanced"
@@ -37,6 +38,7 @@ nonisolated public enum SettingsTab: String, CaseIterable, Sendable, Hashable {
         case .home: "house"
         case .appearance: "paintbrush"
         case .notifications: "bell"
+        case .phone: "iphone"
         case .prompts: "text.bubble"
         case .ai: "sparkles"
         case .advanced: "gearshape"

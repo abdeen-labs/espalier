@@ -7,6 +7,7 @@
 // viewed marks, kept per worktree in `ViewedMarksStore` with the content
 // each file had when marked.
 
+import CryptoKit
 import EspalierSupport
 import Foundation
 import GitKit
@@ -391,28 +392,22 @@ public final class AllWorkModel: RepositoryFeature {
         select(selected)
     }
 
-    /// The base the current branch's work is compared with: the default
-    /// branch its work goes to, as Preview Pull Request picks it
-    /// (`findContributionTargetDefaultBranch`); on that branch itself, its
-    /// upstream. Nil on a detached HEAD, an unborn branch, or without one.
+    /// The base the current branch's work is compared with (`allWorkBase`).
+    /// Nil on a detached HEAD, an unborn branch, or without one.
     static func base(for repository: RepositoryModel) -> AllWorkBase? {
         guard case .valid(let current) = repository.gitState.tip else {
             return nil
         }
-        let branches = repository.gitState.branches
-        guard let target = findContributionTargetDefaultBranch(repository.record, branches) else {
-            return nil
+        return allWorkBase(of: current, record: repository.record, branches: repository.gitState.branches)
+    }
+
+    /// The marks changed in the store from elsewhere (an iPhone): shows
+    /// them.
+    func viewedMarksDidChange() {
+        guard let repository, let marks = repository.app?.viewedMarks.marks(for: repository.record.path), marks != viewedMarks else {
+            return
         }
-        guard JSCompat.strictEquals(target.ref, current.ref) else {
-            return AllWorkBase(name: target.name, ref: target.ref)
-        }
-        if let upstream = branches.upstreams[ExactString(current.ref)] {
-            return AllWorkBase(name: upstream.name, ref: upstream.ref)
-        }
-        guard let upstream = current.upstream else {
-            return nil
-        }
-        return AllWorkBase(name: upstream, ref: "refs/remotes/\(upstream)")
+        viewedMarks = marks
     }
 
     // MARK: The diff
@@ -509,6 +504,26 @@ public final class AllWorkModel: RepositoryFeature {
     }
 }
 
+/// The base the work on `current`, a repository's branch, is compared with:
+/// the default branch its work goes to, as Preview Pull Request picks it
+/// (`findContributionTargetDefaultBranch`); on that branch itself, its
+/// upstream. Nil without one.
+func allWorkBase(of current: Branch, record: RepositoryRecord, branches: BranchesSnapshot) -> AllWorkBase? {
+    guard let target = findContributionTargetDefaultBranch(record, branches) else {
+        return nil
+    }
+    guard JSCompat.strictEquals(target.ref, current.ref) else {
+        return AllWorkBase(name: target.name, ref: target.ref)
+    }
+    if let upstream = branches.upstreams[ExactString(current.ref)] {
+        return AllWorkBase(name: upstream.name, ref: upstream.ref)
+    }
+    guard let upstream = current.upstream else {
+        return nil
+    }
+    return AllWorkBase(name: upstream, ref: "refs/remotes/\(upstream)")
+}
+
 /// What a diff load is for: the same key is the same diff.
 struct AllWorkDiffKey: Hashable, Sendable {
     let fileID: ExactString
@@ -554,10 +569,20 @@ func loadAllWork(_ request: AllWorkRequest) async throws -> AllWorkLoaded? {
     guard request.wantsFiles, commitCount > 0 else {
         return AllWorkLoaded(comparison: comparison, files: nil)
     }
+    return AllWorkLoaded(
+        comparison: comparison,
+        files: try await loadAllWorkFiles(repository, since: mergeBase, untracked: request.untracked)
+    )
+}
+
+/// The files changed from `mergeBase` to the working tree, with the
+/// untracked files, sorted by path, and their content IDs.
+@concurrent
+func loadAllWorkFiles(_ repository: Repository, since mergeBase: String, untracked: [WorkingDirectoryFileChange]) async throws -> [AllWorkFile] {
     let changeset = try await getWorkingTreeChangedFiles(repository, since: mergeBase)
     var changes = changeset.files
     var listed = Set(changes.map { ExactString($0.path) })
-    for file in request.untracked where listed.insert(ExactString(file.path)).inserted {
+    for file in untracked where listed.insert(ExactString(file.path)).inserted {
         changes.append(CommittedFileChange(path: file.path, status: file.status, commitish: mergeBase, parentCommitish: mergeBase))
     }
     let sorted = changes.enumerated()
@@ -567,14 +592,13 @@ func loadAllWork(_ request: AllWorkRequest) async throws -> AllWorkLoaded? {
         }
         .map(\.element)
     let contentIDs = try await getContentIDs(repository, sorted)
-    let files = sorted.map { change in
+    return sorted.map { change in
         AllWorkFile(
             change: change,
             lineCount: changeset.lineCounts[change.id],
             contentID: contentIDs[ExactString(change.path)] ?? deletedContentID
         )
     }
-    return AllWorkLoaded(comparison: comparison, files: files)
 }
 
 /// The content IDs of `files` on disk, by path: git's hash of each file's
@@ -591,8 +615,13 @@ func getContentIDs(_ repository: Repository, _ files: [CommittedFileChange]) asy
             continue
         }
         switch info.st_mode & S_IFMT {
-        case S_IFREG, S_IFLNK:
+        case S_IFREG:
             paths.append(file.path)
+        case S_IFLNK:
+            // A link's content is where it leads, as git has it.
+            // `hash-object` would read what's there, or fail when nothing
+            // is.
+            ids[ExactString(file.path)] = linkContentID(fullPath)
         case S_IFDIR:
             // A submodule: its checked-out commit.
             let result = try await git(
@@ -621,4 +650,14 @@ func getContentIDs(_ repository: Repository, _ files: [CommittedFileChange]) asy
         }
     }
     return ids
+}
+
+/// The content ID of the symbolic link at `path`; nil when it can't be read.
+private func linkContentID(_ path: String) -> String? {
+    var destination = [UInt8](repeating: 0, count: Int(PATH_MAX))
+    let count = readlink(path, &destination, destination.count)
+    guard count >= 0 else {
+        return nil
+    }
+    return "link:" + SHA256.hash(data: destination.prefix(count)).map { String($0, radix: 16) }.joined(separator: ".")
 }

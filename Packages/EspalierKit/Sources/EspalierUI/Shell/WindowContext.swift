@@ -181,6 +181,12 @@ public final class WindowContext {
         }
     }
 
+    /// Whether the window was closed while Espalier stayed open for a paired
+    /// iPhone (`MainWindowDelegateProxy`).
+    var isWindowHidden: Bool {
+        modals.window.map { !$0.isVisible && !$0.isMiniaturized } ?? false
+    }
+
     /// Brings the window back: out of the Dock if it's minimized, then to
     /// the front as the key window.
     public func revealWindow() {

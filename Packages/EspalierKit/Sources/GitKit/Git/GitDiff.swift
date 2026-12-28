@@ -15,7 +15,7 @@ let MaxReasonableDiffSize = MaxDiffBufferSize / 16 // ~4.375MB in decimal
 
 /// The longest line length we should try to display. If a diff has a line longer
 /// than this, we probably shouldn't attempt it
-let MaxCharactersPerLine = 5000
+public let MaxCharactersPerLine = 5000
 
 /// The size limits the diff functions apply. A test can lower them for its
 /// task.
@@ -420,7 +420,8 @@ public func getWorkingTreeDiff(
     _ repository: Repository,
     _ file: CommittedFileChange,
     since mergeBase: String,
-    hideWhitespaceInDiff: Bool = false
+    hideWhitespaceInDiff: Bool = false,
+    imageLimit: Int? = nil
 ) async throws -> Diff {
     var args = ["--no-optional-locks", "diff"] + (hideWhitespaceInDiff ? ["-w"] : []) + [
         "--no-ext-diff",
@@ -472,7 +473,14 @@ public func getWorkingTreeDiff(
             return .binary
         }
         let kind = file.status.kind
-        let current = kind == .deleted ? nil : try await getWorkingDirectoryImage(repository, file)
+        let current: DiffImage?
+        if kind == .deleted {
+            current = nil
+        } else if let imageLimit {
+            current = try getRegularWorkingDirectoryImage(repository, file, limit: imageLimit)
+        } else {
+            current = try await getWorkingDirectoryImage(repository, file)
+        }
         let previous = kind == .new || kind == .untracked
             ? nil
             : try await getBlobImage(repository, getOldPathOrDefault(file), mergeBase)
@@ -1028,6 +1036,16 @@ public func getBlobImage(_ repository: Repository, _ path: String, _ commitish: 
 /// computes their base64 encoding, for data URIs).
 public func getWorkingDirectoryImage(_ repository: Repository, _ file: some FileChange) async throws -> DiffImage {
     let contents = try Data(contentsOf: URL(filePath: POSIXPath.join(repository.path, file.path)))
+    return DiffImage(rawContents: contents, mediaType: getMediaType(POSIXPath.extname(file.path)), bytes: contents.count)
+}
+
+/// `getWorkingDirectoryImage` for an image that's a regular file of at most
+/// `limit` bytes: nil for a larger one, and for anything else, a symbolic
+/// link included.
+private func getRegularWorkingDirectoryImage(_ repository: Repository, _ file: some FileChange, limit: Int) throws -> DiffImage? {
+    guard let contents = try readRegularFile(atPath: POSIXPath.join(repository.path, file.path), upTo: limit + 1), contents.count <= limit else {
+        return nil
+    }
     return DiffImage(rawContents: contents, mediaType: getMediaType(POSIXPath.extname(file.path)), bytes: contents.count)
 }
 

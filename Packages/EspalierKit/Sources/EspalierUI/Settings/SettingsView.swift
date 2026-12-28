@@ -1,5 +1,5 @@
 // The Settings scene. Not the system's settings window: a sidebar lists the
-// nine panes, as the main window's sidebar lists its places, and the pane
+// panes, as the main window's sidebar lists its places, and the pane
 // shows beside it under a header band with its name. Changes apply
 // immediately, and invalid values are never written. The window has its own
 // context (SettingsWindowContext.swift), so a pane's alerts and sheets
@@ -10,7 +10,7 @@ import EspalierCore
 import GitKit
 import SwiftUI
 
-/// Settings: nine panes.
+/// Settings: its panes in a window.
 public struct SettingsView: View {
     private let model: AppModel?
     @Environment(SettingsNavigation.self) private var navigation
@@ -73,6 +73,7 @@ struct SettingsPanes: View {
             case .home: HomePane(model: model)
             case .appearance: AppearancePane(model: model)
             case .notifications: NotificationsPane(model: model)
+            case .phone: PhonePane(model: model)
             case .prompts: PromptsPane(model: model)
             case .ai: AIPane(model: model)
             case .advanced: AdvancedPane(model: model)
@@ -138,7 +139,7 @@ struct SettingsHeader: View {
     }
 }
 
-/// The sidebar: the nine panes as System Settings lists its own, each a
+/// The sidebar: the panes as System Settings lists its own, each a
 /// symbol on its colored tile beside the name. The selected one is in the
 /// sidebar's selection. It's one stop in the key view loop: the up and down
 /// arrows choose a pane. Like the main window's sidebar, it draws no ring
@@ -242,6 +243,7 @@ extension SettingsTab {
         case .home: TileColor.leaf
         case .appearance: TileColor.plum
         case .notifications: TileColor.tomato
+        case .phone: TileColor.sky
         case .prompts: TileColor.teal
         case .ai: TileColor.grape
         case .advanced: TileColor.slate
@@ -258,6 +260,7 @@ extension SettingsTab {
         case .home: "house.fill"
         case .appearance: "paintbrush.fill"
         case .notifications: "bell.fill"
+        case .phone: systemImage
         case .prompts: "text.bubble.fill"
         case .ai: systemImage
         case .advanced: "gearshape.fill"

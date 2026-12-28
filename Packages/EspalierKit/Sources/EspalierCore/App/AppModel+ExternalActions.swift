@@ -1,4 +1,5 @@
 import Darwin
+import EspalierLink
 import EspalierSupport
 import Foundation
 import GitHubKit
@@ -154,6 +155,8 @@ extension AppModel {
         }
         await waitUntilLoaded()
         switch action {
+        case .url(let url) where PairingCode.isPairingLink(url):
+            return .ignored("This link pairs an iPhone with a Mac. Open it on your iPhone.")
         case .url(let url):
             switch parseAppURL(url.absoluteString) {
             case .openRepositoryFromURL(let action):

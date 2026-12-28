@@ -4,22 +4,25 @@
 
 import EspalierSupport
 import Foundation
+import Observation
 import os
 
 private let logger = Log.logger(category: "persistence")
 
 /// The viewed marks of every worktree, read from their file the first time
 /// they're asked for and written after each change, off the main actor.
-@MainActor
+@MainActor @Observable
 public final class ViewedMarksStore {
-    public nonisolated let fileURL: URL
+    /// How often marks have changed, for whoever follows them.
+    public private(set) var changes: UInt64 = 0
+    @ObservationIgnored public nonisolated let fileURL: URL
     /// Each worktree's marks, by its path: each marked file's content ID,
     /// by its path. Nil until read.
-    private var worktrees: [ExactString: [ExactString: String]]?
-    private let writer: ViewedMarksWriter
-    private var revision: UInt64 = 0
+    @ObservationIgnored private var worktrees: [ExactString: [ExactString: String]]?
+    @ObservationIgnored private let writer: ViewedMarksWriter
+    @ObservationIgnored private var revision: UInt64 = 0
     /// The last save, for `idle()`.
-    private var lastSave: Task<Void, Never>?
+    @ObservationIgnored private var lastSave: Task<Void, Never>?
 
     /// - Parameter fileURL: The marks' file (`AppDirectories.viewedMarks`).
     public init(fileURL: URL) {
@@ -43,6 +46,7 @@ public final class ViewedMarksStore {
         }
         worktrees[key] = marks.isEmpty ? nil : marks
         self.worktrees = worktrees
+        changes &+= 1
         revision &+= 1
         let document = ViewedMarksDocument(worktrees)
         let revision = revision
