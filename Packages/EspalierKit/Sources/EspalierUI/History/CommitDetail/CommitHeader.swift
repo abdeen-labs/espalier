@@ -23,6 +23,8 @@ nonisolated struct CommitHeaderContent: Sendable, Equatable {
     /// The GitHub endpoint the avatar loads from (nil: GitHub.com's, by
     /// email).
     var avatarEndpoint: String?
+    /// The account avatars load through: the repository's.
+    var avatarAccount: AccountIdentity?
     var date: Date
     /// The tags on the commit, after "HEAD" when HEAD is detached at it.
     /// Its branches aren't repeated here: its row shows them.
@@ -38,7 +40,7 @@ nonisolated struct CommitHeaderContent: Sendable, Equatable {
     }
 
     var avatarUser: AvatarUser {
-        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint)
+        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint, account: avatarAccount)
     }
 
     /// The summary with emoji and links.
@@ -75,6 +77,7 @@ extension CommitHeaderContent {
             authorName: commit.author.name,
             authorEmail: commit.author.email,
             avatarEndpoint: repository.record.gitHubRepository?.endpoint,
+            avatarAccount: repository.record.accountIdentity,
             date: commit.author.date,
             tags: tags,
             gitHubRepository: getNonForkGitHubRepository(repository.record),

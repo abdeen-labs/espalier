@@ -9,6 +9,7 @@
 import AppKit
 import EspalierCore
 import EspalierSupport
+import GitHubKit
 import GitKit
 import UniformTypeIdentifiers
 
@@ -23,6 +24,8 @@ struct SimpleListPresentation: Equatable {
     var headSHA: String?
     /// The GitHub endpoint avatars load from.
     var avatarEndpoint: String?
+    /// The account avatars load through: the repository's.
+    var avatarAccount: AccountIdentity?
     /// Whether commits can be dragged out (to cherry-pick).
     var allowsDragging = true
     /// The history's `decorationsGeneration`: tags or unpushed marks
@@ -720,6 +723,7 @@ final class SimpleListController: NSObject, NSTableViewDataSource, NSTableViewDe
             isCurrentTip: commit.sha == presentation.headSHA,
             isDimmed: isDimmed,
             avatarEndpoint: presentation.avatarEndpoint,
+            avatarAccount: presentation.avatarAccount,
             numberFormat: numberFormat
         )
         return (content, rail, kind == .mergedCommit)

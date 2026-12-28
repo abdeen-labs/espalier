@@ -128,6 +128,9 @@ nonisolated struct PullRequestOverviewContent: Sendable, Equatable {
     var url: URL?
     /// "View on GitHub", or "View on GitHub Enterprise".
     var viewOnGitHubTitle: String
+    /// The account the author's avatar and the description's images load
+    /// through: the repository's.
+    var account: AccountIdentity?
 
     init(
         number: Int,
@@ -141,7 +144,8 @@ nonisolated struct PullRequestOverviewContent: Sendable, Equatable {
         head: String,
         isCurrentBranch: Bool,
         url: URL?,
-        viewOnGitHubTitle: String = "View on GitHub"
+        viewOnGitHubTitle: String = "View on GitHub",
+        account: AccountIdentity? = nil
     ) {
         self.number = number
         self.title = title
@@ -155,6 +159,7 @@ nonisolated struct PullRequestOverviewContent: Sendable, Equatable {
         self.isCurrentBranch = isCurrentBranch
         self.url = url
         self.viewOnGitHubTitle = viewOnGitHubTitle
+        self.account = account
     }
 
     /// The author's avatar: the API's avatar URL, then the login's noreply
@@ -166,11 +171,12 @@ nonisolated struct PullRequestOverviewContent: Sendable, Equatable {
             email: authorEndpoint.map { getLegacyStealthEmailForUser(author, $0) } ?? "",
             avatarURL: authorAvatarURL,
             name: author,
-            endpoint: authorEndpoint
+            endpoint: authorEndpoint,
+            account: account
         )
     }
 
-    init(_ pullRequest: PullRequest, isCurrentBranch: Bool) {
+    init(_ pullRequest: PullRequest, isCurrentBranch: Bool, account: AccountIdentity? = nil) {
         let baseRepository = pullRequest.base.gitHubRepository
         let headRepository = pullRequest.head.gitHubRepository
         let isFromFork = headRepository.fullName != baseRepository.fullName
@@ -186,7 +192,8 @@ nonisolated struct PullRequestOverviewContent: Sendable, Equatable {
             head: isFromFork ? "\(headRepository.owner.login):\(pullRequest.head.ref)" : pullRequest.head.ref,
             isCurrentBranch: isCurrentBranch,
             url: GitHubWebURLs.pullRequest(pullRequest),
-            viewOnGitHubTitle: isDotCom(baseRepository.endpoint) ? "View on GitHub" : "View on GitHub Enterprise"
+            viewOnGitHubTitle: isDotCom(baseRepository.endpoint) ? "View on GitHub" : "View on GitHub Enterprise",
+            account: account
         )
     }
 }
@@ -216,7 +223,8 @@ struct PullRequestOverview: View {
         PullRequestOverviewView(
             content: PullRequestOverviewContent(
                 pullRequest,
-                isCurrentBranch: gitHub.currentPullRequest?.pullRequestNumber == pullRequest.pullRequestNumber
+                isCurrentBranch: gitHub.currentPullRequest?.pullRequestNumber == pullRequest.pullRequestNumber,
+                account: repository.record.accountIdentity
             ),
             checks: ChecksContent(
                 check: gitHub.checks(for: pullRequest),
@@ -462,7 +470,7 @@ struct PullRequestOverviewView: View {
                     Text("No description provided.")
                         .foregroundStyle(.text2)
                 } else {
-                    MarkdownView(document: description)
+                    MarkdownView(document: description, account: content.account)
                 }
             }
         }

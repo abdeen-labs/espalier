@@ -32,11 +32,16 @@ public struct AvatarUser: Sendable, Hashable {
     /// repositories hosted on non-GitHub services.
     public var endpoint: String?
 
-    public init(email: String, avatarURL: String?, name: String, endpoint: String?) {
+    /// The account that loads the avatar where its server asks for one: the
+    /// repository's. When nil, any account signed in to the server does.
+    public var account: AccountIdentity?
+
+    public init(email: String, avatarURL: String?, name: String, endpoint: String?, account: AccountIdentity? = nil) {
         self.email = email
         self.avatarURL = avatarURL
         self.name = name
         self.endpoint = endpoint
+        self.account = account
     }
 }
 

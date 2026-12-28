@@ -8,16 +8,15 @@
 //   Server, where it sits behind private mode.
 // - Bots: GitHub.com's known bots by their apps' avatars, matched by their
 //   noreply addresses; any other `[bot]` noreply login through the API's
-//   user lookup, with an account signed in at the repository's endpoint,
-//   kept per endpoint and email (ghe.com's for 50 minutes). On ghe.com every
+//   user lookup, with the repository's account, kept per account, endpoint,
+//   and email (ghe.com's for 50 minutes). On ghe.com every
 //   noreply login resolves this way: its email form needs an avatar token
 //   Espalier can't get.
 // - By email: GitHub.com's (a noreply address with a user ID by that ID),
 //   also for repositories with no GitHub host (`endpoint ??
 //   getDotComAPIEndpoint()`), so GitHub sees the emails of the authors whose
 //   commits are browsed; an Enterprise Server 3.0 or later through its
-//   avatars API, with the token of an account signed in at its origin, or
-//   without one (servers outside private mode answer). Older servers have no
+//   avatars API, with the token of the repository's account, or without one (servers outside private mode answer). Older servers have no
 //   such API.
 // GitHub's stand-in for an email it doesn't know (one generated image, the
 // same for everyone) isn't an avatar: the monogram shows, and the answer is
@@ -193,39 +192,84 @@ nonisolated enum GitHubAvatarStandIn {
 
 // MARK: Tokens
 
-/// Which image requests carry a token: GitHub Enterprise's avatars API and
-/// repository assets, with the token of the account signed in at the
-/// request's own origin.
-nonisolated enum ImageAuthorization {
-    /// The signed-in accounts' tokens by origin, GitHub.com's API token for
-    /// github.com too, where private images live.
-    static func tokens(for accounts: [Account]) -> [String: String] {
-        var tokens: [String: String] = [:]
-        for account in accounts where !account.token.isEmpty {
-            if let origin = origin(of: account.endpoint) {
-                tokens[origin] = account.token
-            }
-        }
-        // If we have a token for api.github.com, add another entry with the
-        // same token for github.com. This is necessary for private image
-        // URLs.
-        if let apiOrigin = origin(of: getDotComAPIEndpoint()), let token = tokens[apiOrigin],
-           let htmlOrigin = origin(of: getHTMLURL(getDotComAPIEndpoint())) {
-            tokens[htmlOrigin] = token
-        }
-        return tokens
+/// The signed-in accounts' tokens, for image requests. A request goes
+/// through one account: the one asked for (the repository's), or without
+/// one, the first signed in to the server. An account asked for that isn't
+/// signed in to that server gives no token, never another account's.
+nonisolated struct ImageTokens: Sendable, Equatable {
+    /// An account and its token.
+    struct Credential: Sendable, Equatable {
+        var account: AccountIdentity
+        var token: String
     }
 
-    /// The `Authorization` header for a request to `url`, if it gets one.
-    static func header(for url: URL, tokens: [String: String]) -> String? {
-        guard let origin = origin(of: url.absoluteString), let token = tokens[origin] else {
+    private struct Entry: Sendable, Equatable {
+        var credential: Credential
+        /// Where its token may go.
+        var origins: [String]
+    }
+
+    private let entries: [Entry]
+
+    init(_ accounts: [Account] = []) {
+        entries = accounts.filter { !$0.token.isEmpty }.map {
+            Entry(credential: Credential(account: $0.identity, token: $0.token), origins: Self.origins(ofEndpoint: $0.endpoint))
+        }
+    }
+
+    /// The account, and its token, for a request to `url`; nil when the
+    /// request carries no token.
+    func credential(for url: URL, account: AccountIdentity?) -> Credential? {
+        guard !entries.isEmpty, ImageAuthorization.isPrivatePath(url.path(percentEncoded: true)),
+              let origin = ImageAuthorization.origin(of: url.absoluteString)
+        else {
             return nil
         }
-        let path = url.path(percentEncoded: true)
-        guard isEnterpriseAvatarPath(path) || isGitHubRepoAssetPath(path) else {
+        return credential(origin: origin, account: account)
+    }
+
+    /// The account, and its token, for the API at `endpoint`.
+    func credential(endpoint: String, account: AccountIdentity?) -> Credential? {
+        guard !entries.isEmpty, let origin = ImageAuthorization.origin(of: endpoint) else {
             return nil
         }
-        return "token \(token)"
+        return credential(origin: origin, account: account)
+    }
+
+    private func credential(origin: String, account: AccountIdentity?) -> Credential? {
+        // An image on another server than the account's (one linked in a
+        // description) goes through an account of that server.
+        if let account, Self.origins(ofEndpoint: account.endpoint).contains(origin) {
+            return entries.first { $0.credential.account == account }?.credential
+        }
+        return entries.first { $0.origins.contains(origin) }?.credential
+    }
+
+    /// The origins a token for `endpoint` may go to: its own, and for
+    /// GitHub.com's API github.com too, where private images live.
+    private static func origins(ofEndpoint endpoint: String) -> [String] {
+        guard let origin = ImageAuthorization.origin(of: endpoint) else {
+            return []
+        }
+        guard isDotCom(endpoint), let htmlOrigin = ImageAuthorization.origin(of: getHTMLURL(endpoint)) else {
+            return [origin]
+        }
+        return [origin, htmlOrigin]
+    }
+}
+
+/// An image as the loaders keep it: its URL, and the account whose token
+/// loaded it, so what one account may see never shows for another.
+nonisolated struct ImageKey: Hashable, Sendable {
+    var url: URL
+    var account: AccountIdentity?
+}
+
+/// Which image requests carry a token: GitHub Enterprise's avatars API and
+/// repository assets.
+nonisolated enum ImageAuthorization {
+    static func isPrivatePath(_ path: String) -> Bool {
+        isEnterpriseAvatarPath(path) || (path.contains("/assets/") && isGitHubRepoAssetPath(path))
     }
 
     static func isEnterpriseAvatarPath(_ pathname: String) -> Bool {
@@ -399,6 +443,12 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
     /// How long a ghe.com user lookup is kept.
     static let gheLookupLifetime: TimeInterval = 50 * 60
 
+    /// A user lookup: `avatarLookupKey`, and the account that asked.
+    private struct LookupKey: Hashable, Sendable {
+        var user: String
+        var account: AccountIdentity
+    }
+
     private struct Lookup {
         var avatarURL: String
         /// When it's looked up again (ghe.com's); nil: never.
@@ -406,27 +456,26 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
     }
 
     private struct State {
-        /// Tokens by origin, for the Enterprise avatars API.
-        var tokens: [String: String] = [:]
-        /// Tokens by endpoint, for the API's user lookup.
-        var endpointTokens: [String: String] = [:]
-        /// When each avatar URL last failed.
-        var failures: [URL: Date] = [:]
-        /// Avatar URLs the user lookup gave, by lookup key.
-        var lookups: [String: Lookup] = [:]
+        /// The accounts' tokens, for the Enterprise avatars API and the
+        /// API's user lookup.
+        var tokens = ImageTokens()
+        /// When each avatar last failed.
+        var failures: [ImageKey: Date] = [:]
+        /// Avatar URLs the user lookup gave.
+        var lookups: [LookupKey: Lookup] = [:]
         /// When each lookup last failed.
-        var failedLookups: [String: Date] = [:]
+        var failedLookups: [LookupKey: Date] = [:]
     }
 
     private let session: URLSession
     private let runtime: GitHubRuntime?
     private let now: @Sendable () -> Date
     private let supportsAvatarsAPI: @Sendable (String) -> Bool
-    /// Loaded images by URL; an empty box is GitHub's stand-in.
+    /// Loaded images; an empty box is GitHub's stand-in.
     private let images: any ImageCache
     private let state = Mutex(State())
-    private let fetches = InFlightLoads<URL, AvatarFetch>()
-    private let userLookups = InFlightLoads<String, String?>()
+    private let fetches = InFlightLoads<ImageKey, AvatarFetch>()
+    private let userLookups = InFlightLoads<LookupKey, String?>()
     private var networkRegistration: NetworkReturnRegistration?
 
     /// - Parameters:
@@ -462,21 +511,17 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
 
     // MARK: Accounts
 
-    /// Uses `accounts`' tokens from now on: each for its own origin's
-    /// Enterprise avatars, and for the user lookup on its endpoint. Images
-    /// loaded with the old tokens and failures are forgotten.
+    /// Uses `accounts`' tokens from now on, each for its own server's
+    /// Enterprise avatars and user lookup. Images loaded with the old
+    /// tokens, lookups, and failures are forgotten.
     public func setAccounts(_ accounts: [Account]) {
-        let tokens = ImageAuthorization.tokens(for: accounts)
-        var endpointTokens: [String: String] = [:]
-        for account in accounts where !account.token.isEmpty && endpointTokens[account.endpoint] == nil {
-            endpointTokens[account.endpoint] = account.token
-        }
+        let tokens = ImageTokens(accounts)
         let changed = state.withLock { state -> Bool in
-            guard state.tokens != tokens || state.endpointTokens != endpointTokens else {
+            guard state.tokens != tokens else {
                 return false
             }
             state.tokens = tokens
-            state.endpointTokens = endpointTokens
+            state.lookups.removeAll()
             state.failures.removeAll()
             state.failedLookups.removeAll()
             return true
@@ -502,14 +547,15 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
         let user = knownUser(identity, includingExpired: true)
         let now = now()
         for url in candidates(for: user, size: size) {
-            if let box = images.object(forKey: url) {
+            let key = ImageKey(url: url, account: credential(for: url, identity)?.account)
+            if let box = images.object(forKey: key) {
                 if let image = box.image {
                     return image
                 }
                 // GitHub's stand-in: no avatar here.
                 continue
             }
-            if hasFailedRecently(url, at: now) {
+            if hasFailedRecently(key, at: now) {
                 continue
             }
             // Not loaded yet.
@@ -522,28 +568,29 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
         let size = Self.pixels(pointSize, scale)
         let user = await resolvedUser(identity)
         for url in candidates(for: user, size: size) {
-            if let box = images.object(forKey: url) {
+            let credential = credential(for: url, identity)
+            let key = ImageKey(url: url, account: credential?.account)
+            if let box = images.object(forKey: key) {
                 if let image = box.image {
                     return image
                 }
                 continue
             }
-            if hasFailedRecently(url, at: now()) {
+            if hasFailedRecently(key, at: now()) {
                 continue
             }
-            let authorization = state.withLock { ImageAuthorization.header(for: url, tokens: $0.tokens) }
-            let fetched = await fetches.load(url) { [session] in
-                await Self.fetch(url, authorization: authorization, session: session, maximumPixels: size)
+            let fetched = await fetches.load(key) { [session] in
+                await Self.fetch(url, token: credential?.token, session: session, maximumPixels: size)
             }
             switch fetched {
             case .image(let box):
-                images.setObject(box, forKey: url)
+                images.setObject(box, forKey: key)
                 return box.image
             case .standIn:
-                images.setObject(CGImageBox(nil), forKey: url)
+                images.setObject(CGImageBox(nil), forKey: key)
             case .failure:
                 let failedAt = now()
-                state.withLock { $0.failures[url] = failedAt }
+                state.withLock { $0.failures[key] = failedAt }
             }
         }
         return nil
@@ -558,17 +605,23 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
         avatarURLCandidates(for: user, size: size, supportsAvatarsAPI: supportsAvatarsAPI(user.endpoint ?? getDotComAPIEndpoint()))
     }
 
-    /// Whether `url` failed less than `retryInterval` ago; older failures
+    /// The account and token a request for `url`, one of `user`'s avatars,
+    /// carries.
+    private func credential(for url: URL, _ user: AvatarUser) -> ImageTokens.Credential? {
+        state.withLock { $0.tokens }.credential(for: url, account: user.account)
+    }
+
+    /// Whether the image failed less than `retryInterval` ago; older failures
     /// are pruned.
-    private func hasFailedRecently(_ url: URL, at now: Date) -> Bool {
+    private func hasFailedRecently(_ key: ImageKey, at now: Date) -> Bool {
         state.withLock { state in
-            guard let failed = state.failures[url] else {
+            guard let failed = state.failures[key] else {
                 return false
             }
             if now.timeIntervalSince(failed) < Self.retryInterval {
                 return true
             }
-            state.failures[url] = nil
+            state.failures[key] = nil
             return false
         }
     }
@@ -586,8 +639,16 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
         if let avatarURL = knownBotAvatarURLs[key] {
             return Self.user(identity, avatarURL: avatarURL)
         }
+        guard let endpoint = identity.endpoint, avatarLookupLogin(for: identity) != nil else {
+            return identity
+        }
         let now = now()
-        guard let lookup = state.withLock({ $0.lookups[key] }),
+        let found = state.withLock { state in
+            state.tokens.credential(endpoint: endpoint, account: identity.account).flatMap {
+                state.lookups[LookupKey(user: key, account: $0.account)]
+            }
+        }
+        guard let lookup = found,
               includingExpired || lookup.expires.map({ now < $0 }) ?? true
         else {
             return identity
@@ -596,22 +657,22 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
     }
 
     /// `identity` with its avatar URL, asking GitHub's user lookup for a
-    /// bot's (or a ghe.com user's) when an account is signed in at its
-    /// endpoint.
+    /// bot's (or a ghe.com user's) through the account it loads with.
     private func resolvedUser(_ identity: AvatarUser) async -> AvatarUser {
         let known = knownUser(identity, includingExpired: false)
         guard known.avatarURL == nil, let endpoint = identity.endpoint, let login = avatarLookupLogin(for: identity) else {
             return known
         }
-        let key = avatarLookupKey(identity)
-        let started = now()
-        let token = state.withLock { state -> String? in
-            if let failed = state.failedLookups[key], started.timeIntervalSince(failed) < Self.retryInterval {
-                return nil
-            }
-            return state.endpointTokens[endpoint]
+        guard let credential = state.withLock({ $0.tokens }).credential(endpoint: endpoint, account: identity.account) else {
+            return known
         }
-        guard let token else {
+        let key = LookupKey(user: avatarLookupKey(identity), account: credential.account)
+        let token = credential.token
+        let started = now()
+        let recentlyFailed = state.withLock { state in
+            state.failedLookups[key].map { started.timeIntervalSince($0) < Self.retryInterval } ?? false
+        }
+        guard !recentlyFailed else {
             return known
         }
         let runtime = runtime ?? .current
@@ -665,11 +726,11 @@ nonisolated public final class GitHubAvatarLoader: AvatarLoading, @unchecked Sen
     /// Downloads and decodes an avatar, off the main actor. The token goes
     /// only to the URL's own origin.
     @concurrent
-    private static func fetch(_ url: URL, authorization: String?, session: URLSession, maximumPixels: Int) async -> AvatarFetch {
+    private static func fetch(_ url: URL, token: String?, session: URLSession, maximumPixels: Int) async -> AvatarFetch {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
-        if let authorization {
-            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        if let token {
+            request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
         }
         do {
             let (data, response) = try await session.data(for: request, delegate: SameOriginAuthorization())
@@ -714,32 +775,38 @@ nonisolated final class CGImageBox: @unchecked Sendable {
     }
 }
 
-/// Where an image loader keeps the images it loaded, by URL.
+/// Where an image loader keeps the images it loaded.
 nonisolated protocol ImageCache: Sendable {
-    func object(forKey url: URL) -> CGImageBox?
-    func setObject(_ box: CGImageBox, forKey url: URL)
+    func object(forKey key: ImageKey) -> CGImageBox?
+    func setObject(_ box: CGImageBox, forKey key: ImageKey)
     func removeAllObjects()
 }
 
 /// The loaders' cache in the app: an `NSCache` of at most `countLimit`
 /// images, which lets them go when memory runs low (they load again).
 nonisolated final class EvictingImageCache: ImageCache, @unchecked Sendable {
-    private let cache = NSCache<NSURL, CGImageBox>()
+    /// Keyed by the URL, after the account's key and a space when it has one.
+    private let cache = NSCache<NSString, CGImageBox>()
 
     init(countLimit: Int) {
         cache.countLimit = countLimit
     }
 
-    func object(forKey url: URL) -> CGImageBox? {
-        cache.object(forKey: url as NSURL)
+    func object(forKey key: ImageKey) -> CGImageBox? {
+        cache.object(forKey: Self.string(key))
     }
 
-    func setObject(_ box: CGImageBox, forKey url: URL) {
-        cache.setObject(box, forKey: url as NSURL)
+    func setObject(_ box: CGImageBox, forKey key: ImageKey) {
+        cache.setObject(box, forKey: Self.string(key))
     }
 
     func removeAllObjects() {
         cache.removeAllObjects()
+    }
+
+    private static func string(_ key: ImageKey) -> NSString {
+        let url = key.url.absoluteString
+        return (key.account.map { "\($0.key) \(url)" } ?? url) as NSString
     }
 }
 

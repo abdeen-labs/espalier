@@ -3,6 +3,7 @@
 
 import AppKit
 import EspalierCore
+import GitHubKit
 import GitKit
 
 /// The repository state a graph's rows show besides the history: HEAD,
@@ -31,6 +32,8 @@ struct GraphPresentation: Equatable {
     var focusedSHA: String?
     /// The GitHub endpoint avatars load from.
     var avatarEndpoint: String?
+    /// The account avatars load through: the repository's.
+    var avatarAccount: AccountIdentity?
     /// Whether commits can be dragged out (to cherry-pick).
     var allowsDragging = true
     /// The history's `decorationsGeneration`: when the refs or the local

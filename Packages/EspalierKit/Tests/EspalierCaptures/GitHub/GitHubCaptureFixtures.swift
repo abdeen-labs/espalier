@@ -414,11 +414,11 @@ nonisolated struct PictureImageLoader: AvatarLoading, RemoteImageLoading {
         nil
     }
 
-    func cachedImage(at url: URL, maximumPixels: Int) -> CGImage? {
+    func cachedImage(at url: URL, account: AccountIdentity?, maximumPixels: Int) -> CGImage? {
         nil
     }
 
-    func image(at url: URL, maximumPixels: Int) async -> CGImage? {
+    func image(at url: URL, account: AccountIdentity?, maximumPixels: Int) async -> CGImage? {
         Self.picture
     }
 

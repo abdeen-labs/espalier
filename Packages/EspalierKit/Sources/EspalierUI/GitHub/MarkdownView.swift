@@ -4,11 +4,14 @@
 // can't (trying again when the network comes back).
 
 import EspalierCore
+import GitHubKit
 import SwiftUI
 
 /// A parsed Markdown document.
 struct MarkdownView: View {
     let document: MarkdownDocument
+    /// The account its private images load through: the repository's.
+    var account: AccountIdentity?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Metrics.insetSmall) {
@@ -16,6 +19,7 @@ struct MarkdownView: View {
                 MarkdownBlockView(block: block)
             }
         }
+        .environment(\.markdownImageAccount, account)
         .textSelection(.enabled)
         .tint(Color(espalier: Palette.link))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -154,6 +158,7 @@ struct MarkdownImageView: View {
 
     let image: MarkdownImage
     @Environment(\.avatarLoader) private var loader
+    @Environment(\.markdownImageAccount) private var account
     @Environment(\.motion) private var motion
     @State private var loaded: CGImage?
     @State private var failed = false
@@ -186,15 +191,15 @@ struct MarkdownImageView: View {
                     .transition(motion.animates ? .opacity : .identity)
             }
         }
-        .task(id: ImageKey(url: image.url, retries: retries)) {
+        .task(id: TaskKey(url: image.url, account: account, retries: retries)) {
             guard let remote else {
                 return
             }
-            if let cached = remote.cachedImage(at: image.url, maximumPixels: Self.maximumPixels) {
+            if let cached = remote.cachedImage(at: image.url, account: account, maximumPixels: Self.maximumPixels) {
                 loaded = cached
                 return
             }
-            let result = await remote.image(at: image.url, maximumPixels: Self.maximumPixels)
+            let result = await remote.image(at: image.url, account: account, maximumPixels: Self.maximumPixels)
             guard !Task.isCancelled else {
                 return
             }
@@ -215,10 +220,16 @@ struct MarkdownImageView: View {
         loader as? any RemoteImageLoading
     }
 
-    private struct ImageKey: Hashable {
+    private struct TaskKey: Hashable {
         let url: URL
+        let account: AccountIdentity?
         let retries: Int
     }
+}
+
+extension EnvironmentValues {
+    /// The account a Markdown document's images load through.
+    @Entry fileprivate var markdownImageAccount: AccountIdentity?
 }
 
 extension Metrics {

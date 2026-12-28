@@ -51,6 +51,8 @@ nonisolated struct SimpleRowContent: Sendable, Equatable {
     var isDimmed = false
     /// The GitHub endpoint avatars load from.
     var avatarEndpoint: String?
+    /// The account avatars load through: the repository's.
+    var avatarAccount: AccountIdentity?
     /// The format the files' count shows in.
     var numberFormat = defaultNumberFormat
 
@@ -108,7 +110,7 @@ nonisolated struct SimpleRowContent: Sendable, Equatable {
     }
 
     var avatarUser: AvatarUser {
-        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint)
+        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint, account: avatarAccount)
     }
 
     /// What VoiceOver reads: the title, who and when, the files, and

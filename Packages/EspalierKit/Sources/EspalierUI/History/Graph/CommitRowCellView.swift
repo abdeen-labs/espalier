@@ -73,6 +73,8 @@ nonisolated public struct CommitRowContent: Sendable, Equatable {
     public var isDimmed: Bool
     /// The GitHub endpoint avatars load from (nil: GitHub.com's, by email).
     public var avatarEndpoint: String?
+    /// The account avatars load through: the repository's.
+    public var avatarAccount: AccountIdentity?
     /// A merge commit: its summary is quieter.
     public var isMerge: Bool
     /// The current tip (HEAD's commit): its summary is semibold.
@@ -94,6 +96,7 @@ nonisolated public struct CommitRowContent: Sendable, Equatable {
         unpushedTooltip: String? = nil,
         isDimmed: Bool = false,
         avatarEndpoint: String? = nil,
+        avatarAccount: AccountIdentity? = nil,
         isMerge: Bool = false,
         isCurrentTip: Bool = false,
         numberFormat: NumberFormat = defaultNumberFormat
@@ -110,6 +113,7 @@ nonisolated public struct CommitRowContent: Sendable, Equatable {
         self.unpushedTooltip = unpushedTooltip
         self.isDimmed = isDimmed
         self.avatarEndpoint = avatarEndpoint
+        self.avatarAccount = avatarAccount
         self.isMerge = isMerge
         self.isCurrentTip = isCurrentTip
         self.numberFormat = numberFormat
@@ -161,7 +165,7 @@ nonisolated public struct CommitRowContent: Sendable, Equatable {
 
     /// The author as avatars see them.
     var avatarUser: AvatarUser {
-        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint)
+        AvatarUser(email: authorEmail, avatarURL: nil, name: authorName, endpoint: avatarEndpoint, account: avatarAccount)
     }
 }
 

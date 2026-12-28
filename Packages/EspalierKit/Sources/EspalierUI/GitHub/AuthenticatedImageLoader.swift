@@ -5,7 +5,8 @@
 // the images in pull request descriptions). The images in descriptions,
 // reviews, and comments load here with that rule (the design system's
 // `ImageAuthorization`), and avatars through a `GitHubAvatarLoader` that
-// knows the window's accounts. A token goes only to the origin of the
+// knows the window's accounts, each through the account of the repository
+// it belongs to (`ImageTokens`). A token goes only to the origin of the
 // account it belongs to, never across a redirect to another origin. An
 // image that failed isn't tried again for 5 minutes, or until the network
 // comes back.
@@ -26,12 +27,14 @@ nonisolated private let logger = Log.logger(category: "images")
 /// these; under a loader that doesn't (the monogram loader), images show
 /// as links.
 nonisolated public protocol RemoteImageLoading: Sendable {
-    /// The image at `url`, if it's already loaded.
-    func cachedImage(at url: URL, maximumPixels: Int) -> CGImage?
+    /// The image at `url`, if `account` (the repository's) already loaded
+    /// it.
+    func cachedImage(at url: URL, account: AccountIdentity?, maximumPixels: Int) -> CGImage?
 
-    /// Loads the image at `url`, downsampled to at most `maximumPixels` on
+    /// Loads the image at `url` through `account` (the repository's) where
+    /// GitHub serves it privately, downsampled to at most `maximumPixels` on
     /// its longer side, or nil when it can't be loaded.
-    func image(at url: URL, maximumPixels: Int) async -> CGImage?
+    func image(at url: URL, account: AccountIdentity?, maximumPixels: Int) async -> CGImage?
 }
 
 /// A window's image loader: avatars through its `GitHubAvatarLoader`, and
@@ -44,12 +47,11 @@ nonisolated public final class AuthenticatedImageLoader: AvatarLoading, RemoteIm
     private let session: URLSession
     private let avatars: GitHubAvatarLoader
     private let now: @Sendable () -> Date
-    /// The signed-in accounts' tokens, by origin.
-    private let tokens = Mutex<[String: String]>([:])
+    private let tokens = Mutex(ImageTokens())
     private let images: any ImageCache
     /// When each failed image last failed.
-    private let failures = Mutex<[URL: Date]>([:])
-    private let inFlight = InFlightLoads<URL, CGImageBox?>()
+    private let failures = Mutex<[ImageKey: Date]>([:])
+    private let inFlight = InFlightLoads<ImageKey, CGImageBox?>()
     private var networkRegistration: NetworkReturnRegistration?
 
     /// - Parameters:
@@ -81,10 +83,10 @@ nonisolated public final class AuthenticatedImageLoader: AvatarLoading, RemoteIm
     /// Uses the tokens of `accounts` from now on, for images and avatars.
     /// Images loaded with the old tokens are forgotten.
     public func setAccounts(_ accounts: [Account]) {
-        let map = ImageAuthorization.tokens(for: accounts)
+        let new = ImageTokens(accounts)
         let changed = tokens.withLock { tokens -> Bool in
-            defer { tokens = map }
-            return tokens != map
+            defer { tokens = new }
+            return tokens != new
         }
         if changed {
             images.removeAllObjects()
@@ -121,31 +123,33 @@ nonisolated public final class AuthenticatedImageLoader: AvatarLoading, RemoteIm
 
     // MARK: Images
 
-    public func cachedImage(at url: URL, maximumPixels: Int) -> CGImage? {
-        images.object(forKey: url)?.image
+    public func cachedImage(at url: URL, account: AccountIdentity?, maximumPixels: Int) -> CGImage? {
+        let credential = tokens.withLock { $0 }.credential(for: url, account: account)
+        return images.object(forKey: ImageKey(url: url, account: credential?.account))?.image
     }
 
-    public func image(at url: URL, maximumPixels: Int) async -> CGImage? {
-        if let image = images.object(forKey: url)?.image {
+    public func image(at url: URL, account: AccountIdentity?, maximumPixels: Int) async -> CGImage? {
+        let credential = tokens.withLock { $0 }.credential(for: url, account: account)
+        let key = ImageKey(url: url, account: credential?.account)
+        if let image = images.object(forKey: key)?.image {
             return image
         }
         let started = now()
         let recentlyFailed = failures.withLock { failures in
-            failures[url].map { started.timeIntervalSince($0) < Self.retryInterval } ?? false
+            failures[key].map { started.timeIntervalSince($0) < Self.retryInterval } ?? false
         }
         guard !recentlyFailed, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             return nil
         }
-        let authorization = ImageAuthorization.header(for: url, tokens: tokens.withLock { $0 })
-        let loaded = await inFlight.load(url) { [session] in
-            await Self.fetch(url, authorization: authorization, session: session, maximumPixels: maximumPixels)
+        let loaded = await inFlight.load(key) { [session] in
+            await Self.fetch(url, token: credential?.token, session: session, maximumPixels: maximumPixels)
         }
         if let image = loaded?.image {
-            images.setObject(CGImageBox(image), forKey: url)
+            images.setObject(CGImageBox(image), forKey: key)
             return image
         }
         let failedAt = now()
-        failures.withLock { $0[url] = failedAt }
+        failures.withLock { $0[key] = failedAt }
         return nil
     }
 
@@ -153,11 +157,11 @@ nonisolated public final class AuthenticatedImageLoader: AvatarLoading, RemoteIm
     /// only to the URL's own origin: a redirect elsewhere (GitHub sends
     /// private assets to signed URLs on another host) drops it.
     @concurrent
-    private static func fetch(_ url: URL, authorization: String?, session: URLSession, maximumPixels: Int) async -> CGImageBox? {
+    private static func fetch(_ url: URL, token: String?, session: URLSession, maximumPixels: Int) async -> CGImageBox? {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
-        if let authorization {
-            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        if let token {
+            request.setValue("token \(token)", forHTTPHeaderField: "Authorization")
         }
         do {
             let (data, response) = try await session.data(for: request, delegate: SameOriginAuthorization())

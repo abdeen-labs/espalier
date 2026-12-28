@@ -51,6 +51,9 @@ nonisolated struct ReviewNotificationContent: Sendable, Equatable {
     var url: URL?
     /// Whether Check Out shows (not the current branch's pull request).
     var canCheckOut: Bool
+    /// The account the avatar and the body's images load through: the
+    /// repository's.
+    var account: AccountIdentity?
 
     /// "@octo approved your pull request".
     var headline: String {
@@ -67,7 +70,8 @@ nonisolated struct ReviewNotificationContent: Sendable, Equatable {
         date: Date?,
         body: MarkdownDocument,
         url: URL?,
-        canCheckOut: Bool
+        canCheckOut: Bool,
+        account: AccountIdentity? = nil
     ) {
         self.pullRequestTitle = pullRequestTitle
         self.pullRequestNumber = pullRequestNumber
@@ -79,17 +83,18 @@ nonisolated struct ReviewNotificationContent: Sendable, Equatable {
         self.body = body
         self.url = url
         self.canCheckOut = canCheckOut
+        self.account = account
     }
 
     /// The content for a review's or a comment's notification; nil for
     /// failed checks.
-    init?(_ target: PullRequestNotificationTarget, underlineLinks: Bool) {
-        self.init(pullRequest: target.pullRequest, content: target.content, isCurrentBranch: target.isCurrentBranch, underlineLinks: underlineLinks)
+    init?(_ target: PullRequestNotificationTarget, account: AccountIdentity?, underlineLinks: Bool) {
+        self.init(pullRequest: target.pullRequest, content: target.content, isCurrentBranch: target.isCurrentBranch, account: account, underlineLinks: underlineLinks)
     }
 
     /// The content for a notification about `pullRequest`; nil for failed
     /// checks.
-    init?(pullRequest: PullRequest, content: PullRequestNotificationTarget.Content, isCurrentBranch: Bool, underlineLinks: Bool) {
+    init?(pullRequest: PullRequest, content: PullRequestNotificationTarget.Content, isCurrentBranch: Bool, account: AccountIdentity? = nil, underlineLinks: Bool) {
         let endpoint = pullRequest.base.gitHubRepository.endpoint
         let user: APIIdentity?
         switch content {
@@ -119,9 +124,11 @@ nonisolated struct ReviewNotificationContent: Sendable, Equatable {
             email: user.map { getStealthEmailForUser($0.id, $0.login, endpoint) } ?? "",
             avatarURL: user.flatMap { $0.avatarURL.isEmpty ? nil : $0.avatarURL },
             name: user?.login ?? "",
-            endpoint: endpoint
+            endpoint: endpoint,
+            account: account
         )
         canCheckOut = !isCurrentBranch
+        self.account = account
     }
 
     private static func date(_ string: String) -> Date? {
@@ -159,7 +166,8 @@ struct ReviewNotificationSheet: View {
 
     /// Shows the sheet for a review's or a comment's notification.
     static func present(_ target: PullRequestNotificationTarget, in context: WindowContext) {
-        guard let content = ReviewNotificationContent(target, underlineLinks: context.app.preferences.underlineLinks) else {
+        let account = context.app.repositories.first { $0.id == target.repositoryID }?.accountIdentity
+        guard let content = ReviewNotificationContent(target, account: account, underlineLinks: context.app.preferences.underlineLinks) else {
             return
         }
         context.modals.presentSheet(id: sheetID) {
@@ -221,7 +229,7 @@ struct ReviewNotificationView: View {
                             .foregroundStyle(.text3)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
-                        MarkdownView(document: content.body)
+                        MarkdownView(document: content.body, account: content.account)
                     }
                 }
                 .unbouncedScrollContent()

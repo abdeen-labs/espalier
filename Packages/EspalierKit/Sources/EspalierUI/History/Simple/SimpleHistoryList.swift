@@ -86,6 +86,7 @@ extension SimpleListPresentation {
         search = repository.history.search
         headSHA = repository.gitState.tip.sha
         avatarEndpoint = repository.record.gitHubRepository?.endpoint
+        avatarAccount = repository.record.accountIdentity
         allowsDragging = repository.operations.current == nil && repository.operations.conflictState == nil
         decorations = repository.history.decorationsGeneration
         let shown = repository.history.shownBranch

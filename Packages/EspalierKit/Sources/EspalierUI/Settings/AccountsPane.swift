@@ -52,7 +52,8 @@ nonisolated struct AccountRowContent: Sendable, Equatable, Identifiable {
                 email: lookupPreferredEmail(account),
                 avatarURL: account.avatarURL.isEmpty ? nil : account.avatarURL,
                 name: account.name,
-                endpoint: account.endpoint
+                endpoint: account.endpoint,
+                account: account.identity
             )
         )
     }

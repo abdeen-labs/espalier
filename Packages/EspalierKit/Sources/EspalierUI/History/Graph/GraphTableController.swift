@@ -650,6 +650,7 @@ final class GraphTableController: NSObject, NSTableViewDataSource, NSTableViewDe
             unpushedTooltip: unpushed,
             isDimmed: presentation.search.map { !$0.matches(row: row) } ?? false,
             avatarEndpoint: presentation.avatarEndpoint,
+            avatarAccount: presentation.avatarAccount,
             isMerge: commit.parentSHAs.count > 1,
             isCurrentTip: commit.sha == presentation.headSHA,
             numberFormat: numberFormat

@@ -139,7 +139,7 @@ final class ConfigureGitModel {
 
     /// The example commit's author.
     var exampleAuthor: AvatarUser {
-        AvatarUser(email: email, avatarURL: nil, name: name, endpoint: account?.endpoint)
+        AvatarUser(email: email, avatarURL: nil, name: name, endpoint: account?.endpoint, account: account?.identity)
     }
 
     static func accountName(_ account: Account) -> String {

@@ -547,6 +547,7 @@ extension GraphPresentation {
             focusedSHA = nil
         }
         avatarEndpoint = repository.record.gitHubRepository?.endpoint
+        avatarAccount = repository.record.accountIdentity
         allowsDragging = repository.operations.current == nil && repository.operations.conflictState == nil
         setBranches(of: repository)
     }

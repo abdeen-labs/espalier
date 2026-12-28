@@ -26,6 +26,8 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
     public var email: String?
     /// The repository's GitHub endpoint, for the avatar.
     public var endpoint: String?
+    /// The account the avatar loads through: the repository's.
+    public var avatarAccount: AccountIdentity?
     public var warning: Warning?
     /// With a warning, the addresses of the repository's account that the
     /// global email can be set to (its verified addresses, and GitHub.com's
@@ -44,6 +46,7 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
         name: String?,
         email: String?,
         endpoint: String? = nil,
+        avatarAccount: AccountIdentity? = nil,
         warning: Warning? = nil,
         accountEmails: [String] = [],
         preferredAccountEmail: String? = nil,
@@ -53,6 +56,7 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
         self.name = name
         self.email = email
         self.endpoint = endpoint
+        self.avatarAccount = avatarAccount
         self.warning = warning
         self.accountEmails = accountEmails
         self.preferredAccountEmail = preferredAccountEmail
@@ -76,7 +80,7 @@ nonisolated public struct AuthorIdentityContent: Sendable, Equatable {
         guard let email else {
             return nil
         }
-        return AvatarUser(email: email, avatarURL: nil, name: name ?? email, endpoint: endpoint)
+        return AvatarUser(email: email, avatarURL: nil, name: name ?? email, endpoint: endpoint, account: avatarAccount)
     }
 
     /// The popover's title.
@@ -141,6 +145,7 @@ extension AuthorIdentityContent {
             name: name,
             email: email,
             endpoint: repository.record.gitHubRepository?.endpoint,
+            avatarAccount: repository.record.accountIdentity,
             account: accountIdentity
         )
         let account = app.accounts.account(for: repository.record)
