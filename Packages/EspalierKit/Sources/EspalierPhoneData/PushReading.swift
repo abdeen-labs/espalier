@@ -12,12 +12,12 @@ public enum PushReading {
 
     /// A notification's text; nil when it can't be read.
     public static func alert(_ userInfo: [AnyHashable: Any], pairing: Pairing?) -> AlertContent? {
-        (userInfo[sealedKey] as? String).flatMap { open(AlertContent.self, $0, pairing.map(PushOpener.init)) }
+        (userInfo[sealedKey] as? String).flatMap { open(AlertContent.self, $0, pairing.map(PushKey.init)) }
     }
 
     /// The Live Activity's content; nil when it can't be read.
-    public static func activity(_ sealed: String, opener: PushOpener?) -> EspalierLink.ActivityContent? {
-        open(EspalierLink.ActivityContent.self, sealed, opener)
+    public static func activity(_ sealed: String, key: PushKey?) -> EspalierLink.ActivityContent? {
+        open(EspalierLink.ActivityContent.self, sealed, key)
     }
 
     /// The work a notification the extension opened is about.
@@ -25,10 +25,10 @@ public enum PushReading {
         (userInfo[workKey] as? String).map(WorkID.init(rawValue:))
     }
 
-    private static func open<Value: Decodable>(_ type: Value.Type, _ sealed: String, _ opener: PushOpener?) -> Value? {
-        guard let opener, let frame = Data(base64Encoded: sealed) else {
+    private static func open<Value: Decodable>(_ type: Value.Type, _ sealed: String, _ key: PushKey?) -> Value? {
+        guard let key, let frame = Data(base64Encoded: sealed) else {
             return nil
         }
-        return try? opener.open(type, frame)
+        return try? key.open(type, frame)
     }
 }

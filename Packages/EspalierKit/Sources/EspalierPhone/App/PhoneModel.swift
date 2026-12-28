@@ -118,7 +118,7 @@ public final class PhoneModel {
             // An unpairing that was cut short may have left some.
             try? FileManager.default.removeItem(at: services.cacheDirectory)
             services.shared.setSummary(nil)
-            services.shared.setPushOpener(nil)
+            services.shared.setPushKey(nil)
         }
     }
 
@@ -142,7 +142,7 @@ public final class PhoneModel {
     // MARK: Pairing
 
     private func adopt(_ pairing: Pairing) {
-        services.shared.setPushOpener(PushOpener(pairing))
+        services.shared.setPushKey(PushKey(pairing))
         let link = LinkModel(pairing, services: services)
         link.pushTokens = { [push] in push.tokens }
         link.onEnd = { [weak self, weak link] in
@@ -249,7 +249,7 @@ public final class PhoneModel {
         }
         link = nil
         services.shared.setSummary(nil)
-        services.shared.setPushOpener(nil)
+        services.shared.setPushKey(nil)
         onSummaryChange()
         onUnpaired()
     }

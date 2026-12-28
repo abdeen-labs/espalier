@@ -211,7 +211,7 @@ enum Demo {
         guard let pairing = mac.pairing else {
             return ""
         }
-        return (try? LinkCipher(pairing, side: .mac).seal(value, as: .push))?.base64EncodedString() ?? ""
+        return (try? PushKey(pairing).seal(value))?.base64EncodedString() ?? ""
     }
 
     /// Leaves a payload for `simctl push` in the app's Documents, takes quiet
@@ -235,7 +235,7 @@ enum Demo {
     /// Writes the payload, sealed as the Mac seals it.
     private static func writePush() {
         let content = AlertContent(
-            title: "docs-site has gone quiet", body: "agent/nav changed 9 files, +204 \u{2212}37, and nothing in the last 10 minutes.", work: DemoData.harbor
+            title: "No recent changes in docs-site", body: "agent/nav: 9 files changed (+204 \u{2212}37).", work: DemoData.harbor
         )
         let payload: [String: Any] = [
             "aps": ["alert": ["title": "Espalier", "body": "Something changed on your Mac"], "mutable-content": 1, "sound": "default"],

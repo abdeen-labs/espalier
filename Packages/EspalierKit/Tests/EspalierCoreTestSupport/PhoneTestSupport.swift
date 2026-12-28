@@ -453,11 +453,11 @@ public final class TestPhone {
     }
 
     public func alerts() throws -> [AlertContent] {
-        try relay.alerts(pairing.channel).map { try cipher.open(AlertContent.self, $0.sealed, as: .push) }
+        try relay.alerts(pairing.channel).map { try PushKey(pairing).open(AlertContent.self, $0.sealed) }
     }
 
     public func activities() throws -> [(event: ActivityEvent, content: ActivityContent)] {
-        try relay.activities(pairing.channel).map { ($0.event, try cipher.open(ActivityContent.self, $0.sealed, as: .push)) }
+        try relay.activities(pairing.channel).map { ($0.event, try PushKey(pairing).open(ActivityContent.self, $0.sealed)) }
     }
 
     public func send(_ message: PhoneMessage) async throws {

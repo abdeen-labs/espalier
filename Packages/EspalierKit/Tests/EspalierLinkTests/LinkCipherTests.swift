@@ -69,7 +69,7 @@ struct LinkCipherTests {
         let sealed = try macCipher.seal(Data("hello".utf8), as: .snapshot)
         #expect(try phoneCipher.open(sealed, as: .snapshot) == Data("hello".utf8))
         // For something else, and back to its sender.
-        #expect(throws: LinkError.unreadable) { try phoneCipher.open(sealed, as: .push) }
+        #expect(throws: LinkError.unreadable) { try phoneCipher.open(sealed, as: .live) }
         #expect(throws: LinkError.unreadable) { try macCipher.open(sealed, as: .snapshot) }
         var changed = sealed
         changed[changed.count - 20] ^= 1
@@ -88,6 +88,20 @@ struct LinkCipherTests {
         }
     }
 
+    /// The iPhone keeps it where the rest of the pairing isn't.
+    @Test("the key to pushes opens nothing else, and nothing else opens a push")
+    func pushKey() throws {
+        let key = PushKey(devices.phone)
+        let content = AlertContent(title: "harbor", body: "main", work: WorkID(rawValue: "harbor"))
+        let push = try PushKey(devices.mac).seal(content)
+        #expect(try key.open(AlertContent.self, push) == content)
+        for purpose in [FramePurpose.live, .snapshot, .welcome] {
+            #expect(throws: LinkError.unreadable) { try key.open(AlertContent.self, macCipher.seal(content, as: purpose)) }
+            #expect(throws: LinkError.unreadable) { try phoneCipher.open(AlertContent.self, push, as: purpose) }
+        }
+        #expect(throws: LinkError.unreadable) { try PushKey(PairedDevices().phone).open(AlertContent.self, push) }
+    }
+
     @Test("a full Live Activity fits a push")
     func activityFits() throws {
         let name = "a-long-repository-name-that-goes-on"
@@ -100,8 +114,8 @@ struct LinkCipherTests {
             )
         }
         let content = ActivityContent(asOf: Date(), macName: "MacBook Pro", changingCount: 12, rows: rows)
-        let sealed = try macCipher.seal(content, as: .push)
+        let sealed = try PushKey(devices.mac).seal(content)
         #expect(sealed.base64EncodedString().count < 3_000)
-        #expect(try phoneCipher.open(ActivityContent.self, sealed, as: .push).rows == rows)
+        #expect(try PushKey(devices.phone).open(ActivityContent.self, sealed).rows == rows)
     }
 }

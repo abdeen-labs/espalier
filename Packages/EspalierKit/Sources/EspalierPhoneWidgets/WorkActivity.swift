@@ -64,7 +64,7 @@ struct ActivityReading {
     let theme = Theme.shared
 
     init(_ sealed: String, isStale: Bool) {
-        self.init(PushReading.activity(sealed, opener: SharedStore().pushOpener()), isStale: isStale)
+        self.init(PushReading.activity(sealed, key: SharedStore().pushKey()), isStale: isStale)
     }
 
     init(_ content: EspalierLink.ActivityContent?, isStale: Bool) {

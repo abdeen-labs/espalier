@@ -77,17 +77,17 @@ public struct SharedStore: Sendable {
         write(summary, "summary.json")
     }
 
-    /// What opens the Live Activity's pushes. It's here because iOS keeps an
+    /// The key to the Mac's pushes, for the Live Activity. It's here because iOS keeps an
     /// extension from the Keychain while it draws a Live Activity, though
     /// the simulator doesn't.
-    public func pushOpener() -> PushOpener? {
-        read(PushOpener.self, Self.pushOpenerName)
+    public func pushKey() -> PushKey? {
+        read(PushKey.self, Self.pushKeyName)
     }
 
     /// Keeps it out of backups, as the pairing is; nil removes it.
-    public func setPushOpener(_ opener: PushOpener?) {
-        write(opener, Self.pushOpenerName)
-        guard opener != nil, var file = directory?.appending(component: Self.pushOpenerName) else {
+    public func setPushKey(_ key: PushKey?) {
+        write(key, Self.pushKeyName)
+        guard key != nil, var file = directory?.appending(component: Self.pushKeyName) else {
             return
         }
         var values = URLResourceValues()
@@ -95,7 +95,7 @@ public struct SharedStore: Sendable {
         try? file.setResourceValues(values)
     }
 
-    private static let pushOpenerName = "push-key.json"
+    private static let pushKeyName = "push-key.json"
 
     /// The names of the palette and background tint the app draws in.
     public func look() -> SharedLook? {

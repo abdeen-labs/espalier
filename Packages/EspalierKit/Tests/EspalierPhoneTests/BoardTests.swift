@@ -81,7 +81,7 @@ import Testing
     @Test func aPushOpensWithItsPairingAlone() throws {
         let (mac, phone) = try pair()
         let content = AlertContent(title: "harbor", body: "Quiet", work: WorkID(rawValue: "harbor"))
-        let sealed = try LinkCipher(mac, side: .mac).seal(content, as: .push).base64EncodedString()
+        let sealed = try PushKey(mac).seal(content).base64EncodedString()
         let payload: [AnyHashable: Any] = [PushReading.sealedKey: sealed]
         #expect(PushReading.alert(payload, pairing: phone) == content)
         #expect(PushReading.alert(payload, pairing: try pair().phone) == nil)
@@ -101,15 +101,12 @@ import Testing
             asOf: Date(timeIntervalSince1970: 1_800_000_000), macName: "Studio", changingCount: 1,
             rows: [.init(id: WorkID(rawValue: "harbor"), title: "harbor", head: WorkHead(name: "main", tone: .blue), changes: nil)]
         )
-        let cipher = LinkCipher(mac, side: .mac)
-        let sealed = try cipher.seal(content, as: .push).base64EncodedString()
-        #expect(PushReading.activity(sealed, opener: shared.pushOpener()) == nil)
-        shared.setPushOpener(PushOpener(phone))
-        #expect(PushReading.activity(sealed, opener: shared.pushOpener()) == content)
-        // Another pairing's, and what isn't a push.
-        #expect(PushReading.activity(sealed, opener: PushOpener(try pair().phone)) == nil)
-        #expect(PushReading.activity(try cipher.seal(content, as: .live).base64EncodedString(), opener: shared.pushOpener()) == nil)
-        shared.setPushOpener(nil)
-        #expect(shared.pushOpener() == nil)
+        let sealed = try PushKey(mac).seal(content).base64EncodedString()
+        #expect(PushReading.activity(sealed, key: shared.pushKey()) == nil)
+        shared.setPushKey(PushKey(phone))
+        #expect(PushReading.activity(sealed, key: shared.pushKey()) == content)
+        #expect(PushReading.activity(sealed, key: PushKey(try pair().phone)) == nil)
+        shared.setPushKey(nil)
+        #expect(shared.pushKey() == nil)
     }
 }

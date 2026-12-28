@@ -60,6 +60,7 @@ final class PhoneLink {
     private let environment: PhoneEnvironment
     private let scheduler: any Scheduler
     private let cipher: LinkCipher
+    private let pushKey: PushKey
     private var sender: LinkSender
     private var receiver: LinkReceiver
     private var relay: (any RelayLink)?
@@ -83,6 +84,7 @@ final class PhoneLink {
         self.environment = environment.phone
         scheduler = environment.scheduler
         cipher = LinkCipher(pairing, side: .mac)
+        pushKey = PushKey(pairing)
         sender = LinkSender(cipher)
         receiver = LinkReceiver(cipher)
     }
@@ -339,9 +341,9 @@ final class PhoneLink {
             guard pushKinds.contains(.alert), scheduler.now.timeIntervalSince(date) < Self.alertLifetime else {
                 return
             }
-            try await relay.pushAlert(cipher.seal(content, as: .push), collapse: collapse)
+            try await relay.pushAlert(pushKey.seal(content), collapse: collapse)
         case .activity(let event, let content):
-            try await relay.pushActivity(event, cipher.seal(content, as: .push))
+            try await relay.pushActivity(event, pushKey.seal(content))
         }
     }
 

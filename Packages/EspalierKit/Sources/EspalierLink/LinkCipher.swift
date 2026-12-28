@@ -35,8 +35,6 @@ public enum FramePurpose: String, Sendable {
     case live
     /// What the relay keeps for while the Mac is away.
     case snapshot
-    /// A notification's text, or the Live Activity's.
-    case push
 }
 
 /// Seals what this side sends and opens what the other sent.
@@ -66,16 +64,12 @@ public struct LinkCipher: Sendable {
     }
 
     private func context(from side: LinkSide, _ purpose: FramePurpose) -> Data {
-        Self.context(channel, from: side, purpose)
-    }
-
-    fileprivate static func context(_ channel: ChannelID, from side: LinkSide, _ purpose: FramePurpose) -> Data {
         channel.data + Data("\(side.rawValue) \(purpose.rawValue)".utf8)
     }
 
     // MARK: Whole values
 
-    /// Seals a value in one frame: a snapshot, or a push's text.
+    /// Seals a value in one frame: a snapshot.
     public func seal(_ value: some Encodable, as purpose: FramePurpose) throws -> Data {
         try seal(LinkPacking.pack(value), as: purpose)
     }
@@ -86,28 +80,34 @@ public struct LinkCipher: Sendable {
     }
 }
 
-/// Opens the Mac's pushes with the key for what the Mac sends, and no more
-/// of the pairing: it can't connect to the relay, or seal what an iPhone
-/// sends.
-public struct PushOpener: Sendable, Equatable, Codable {
+/// Seals what the Mac pushes, a notification's text or the Live Activity's,
+/// and opens it on the iPhone. Pushes have a key of their own, as the iPhone
+/// keeps it outside the Keychain: it opens nothing else the Mac sends.
+public struct PushKey: Sendable, Equatable, Codable {
     private let channel: ChannelID
     private let key: Data
 
     public init(_ pairing: Pairing) {
         channel = pairing.channel
-        key = LinkKeys.derive(pairing.root, salt: pairing.channel.data, "from \(LinkSide.mac.rawValue)").withUnsafeBytes { Data($0) }
+        key = LinkKeys.derive(pairing.root, salt: pairing.channel.data, "push").withUnsafeBytes { Data($0) }
     }
 
-    public func open<Value: Decodable>(_ type: Value.Type, _ frame: Data) throws -> Value {
+    public func seal(_ value: some Encodable) throws -> Data {
+        try ChaChaPoly.seal(LinkPacking.pack(value), using: SymmetricKey(data: key), authenticating: context).combined
+    }
+
+    public func open<Value: Decodable>(_ type: Value.Type, _ sealed: Data) throws -> Value {
         let plain: Data
         do {
-            plain = try ChaChaPoly.open(
-                ChaChaPoly.SealedBox(combined: frame), using: SymmetricKey(data: key), authenticating: LinkCipher.context(channel, from: .mac, .push)
-            )
+            plain = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: sealed), using: SymmetricKey(data: key), authenticating: context)
         } catch {
             throw LinkError.unreadable
         }
         return try LinkPacking.unpack(type, plain)
+    }
+
+    private var context: Data {
+        channel.data + Data("push".utf8)
     }
 }
 
