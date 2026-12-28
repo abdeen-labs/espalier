@@ -34,6 +34,9 @@ public final class LinkModel {
     @ObservationIgnored private let codec: LinkCodec
     @ObservationIgnored private var connection: (any LinkConnection)?
     @ObservationIgnored private var isRelayReady = false
+    /// Whether this connection has reached the Mac. `status` stays live
+    /// while the app is in the background, without a connection.
+    @ObservationIgnored private var hasReachedMac = false
     @ObservationIgnored private var reading: Task<Void, Never>?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var sending: Task<Void, Never>?
@@ -103,6 +106,7 @@ public final class LinkModel {
         }
         let connection = services.connect(RelayEndpoint(pairing, side: .phone))
         self.connection = connection
+        hasReachedMac = false
         failures = 0
         reading = Task {
             // What's on disk first: what comes is compared with it.
@@ -246,6 +250,7 @@ public final class LinkModel {
 
     private func becomeLive() {
         peerGrace?.cancel()
+        hasReachedMac = true
         setStatus(.live)
         liveCount += 1
         post(.appeared)
@@ -500,7 +505,7 @@ public final class LinkModel {
     }
 
     private func askOnce(_ request: PhoneRequest) async throws -> LinkReply {
-        guard status == .live else {
+        guard connection != nil, hasReachedMac, status == .live else {
             throw LinkRequestFailure.notConnected
         }
         let id = LinkRequestID()

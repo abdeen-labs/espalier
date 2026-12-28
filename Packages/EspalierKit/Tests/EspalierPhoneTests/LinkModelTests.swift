@@ -173,6 +173,22 @@ struct LinkModelTests {
         #expect(phone.requestCount == 1)
     }
 
+    /// A notification's tap opens its work before the app has connected
+    /// again.
+    @Test func whatIsAskedBeforeTheAppIsBackDoesNotHoldUpTheNext() async throws {
+        let phone = try PhoneHarness()
+        phone.mac.details[harbor] = phone.detail(at: 11, [PhoneHarness.file("a.swift")])
+        let link = try await phone.liveLink()
+        let count = link.liveCount
+        link.disconnect()
+        await #expect(throws: LinkRequestFailure.notConnected) { try await link.refresh(harbor) }
+        link.connect()
+        await #expect(throws: LinkRequestFailure.notConnected) { try await link.refresh(harbor) }
+        await waitUntilObserved { link.liveCount > count }
+        try await link.refresh(harbor)
+        #expect(link.details[harbor] == phone.mac.details[harbor])
+    }
+
     @Test func workThatIsGoneIsNotFound() async throws {
         let phone = try PhoneHarness()
         let link = try await phone.liveLink()
