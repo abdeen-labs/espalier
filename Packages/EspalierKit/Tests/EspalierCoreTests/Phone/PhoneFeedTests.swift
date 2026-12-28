@@ -375,4 +375,80 @@ struct PhoneFeedTests {
         #expect(try phone.activities().last?.event == .end)
         #expect(try phone.activities().count { $0.event == .end } == 1)
     }
+
+    /// Pairs an iPhone with a Live Activity that was just started.
+    private func started() async throws -> (PhoneFixture, TestPhone, Repository) {
+        let (fixture, phone) = try await away([])
+        let (_, worktree) = try await fixture.addWork()
+        await waitForQuiet(fixture)
+        fixture.relay.setPushKinds([.activityStart], phone.pairing.channel)
+        try await edit("a.txt", "1\n", in: worktree, fixture)
+        #expect(try phone.activities().map(\.event) == [.start])
+        return (fixture, phone, worktree)
+    }
+
+    @Test("a Live Activity whose token never came may still be there: no other starts until the iPhone's app says it's gone")
+    func activityWithoutToken() async throws {
+        let (fixture, phone, worktree) = try await started()
+        for index in 2..<4 {
+            await waitForQuiet(fixture)
+            try await edit("a.txt", "\(index)\n", in: worktree, fixture)
+        }
+        #expect(try phone.activities().map(\.event) == [.start])
+
+        await phone.connect()
+        try await phone.send(.appeared)
+        await fixture.settle()
+        // The user could have dismissed it: it waits for the next change.
+        #expect(try phone.activities().map(\.event) == [.start])
+        await waitForQuiet(fixture)
+        try await edit("a.txt", "4\n", in: worktree, fixture)
+        #expect(try phone.activities().map(\.event) == [.start, .start])
+    }
+
+    @Test("a Live Activity whose token never came is remembered after Espalier quits, for as long as iOS can show it")
+    func activityWithoutTokenAcrossLaunches() async throws {
+        let (fixture, phone, worktree) = try await started()
+        await fixture.app.prepareForTermination()
+        let next = PhoneFixture(relay: fixture.relay, harness: fixture.harness, app: await fixture.harness.loadedApp(), power: fixture.power, input: fixture.input)
+        next.app.setActive(false)
+        await waitForQuiet(next)
+        try await edit("a.txt", "2\n", in: worktree, next)
+        #expect(try phone.activities().map(\.event) == [.start])
+        await next.scheduler.advance(by: .seconds(PhoneNotifier.activityLifetime))
+        await waitForQuiet(next)
+        try await edit("a.txt", "3\n", in: worktree, next)
+        #expect(try phone.activities().map(\.event) == [.start, .start])
+        await next.app.prepareForTermination()
+    }
+
+    @Test("another Live Activity starts only once the last has ended, which is asked for again when it hasn't")
+    func activityAfterAnother() async throws {
+        let (fixture, phone, worktree) = try await started()
+        fixture.relay.setPushKinds([.activityStart, .activity], phone.pairing.channel)
+        await waitForQuiet(fixture)
+        #expect(try phone.activities().map(\.event) == [.start, .end])
+        await fixture.scheduler.advance(by: PhoneNotifier.endRetryInterval)
+        await fixture.settle()
+        #expect(try phone.activities().map(\.event) == [.start, .end, .end])
+
+        try await edit("a.txt", "2\n", in: worktree, fixture)
+        #expect(try phone.activities().map(\.event) == [.start, .end, .end])
+        fixture.relay.setPushKinds([.activityStart], phone.pairing.channel)
+        await fixture.settle()
+        #expect(try phone.activities().map(\.event) == [.start, .end, .end, .start])
+    }
+
+    @Test("a Live Activity the user dismissed stays away until something starts changing again")
+    func dismissedActivity() async throws {
+        let (fixture, phone, worktree) = try await started()
+        fixture.relay.setPushKinds([.activityStart, .activity], phone.pairing.channel)
+        await fixture.settle()
+        fixture.relay.setPushKinds([.activityStart], phone.pairing.channel)
+        try await edit("a.txt", "2\n", in: worktree, fixture)
+        #expect(try phone.activities().count { $0.event == .start } == 1)
+        await waitForQuiet(fixture)
+        try await edit("a.txt", "3\n", in: worktree, fixture)
+        #expect(try phone.activities().count { $0.event == .start } == 2)
+    }
 }

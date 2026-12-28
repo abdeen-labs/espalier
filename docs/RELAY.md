@@ -99,7 +99,7 @@ APNs payload is only a fallback shown if decryption fails:
   Starting an activity sets `"attributes-type": "WorkActivityAttributes"` and
   `"attributes": {}` on topic `<bundle ID>.push-type.liveactivity`.
 - Live Activities are marked stale 30 minutes after the last update and
-  dismissed from the Lock Screen 15 minutes after an `end` event.
+  dismissed from the Lock Screen by an `end` event.
 - `sealed` is capped at 4096 characters (APNs enforces a 4096-byte total payload
   limit). Payloads exceeding size or hourly rate limits are dropped, as are push
   tokens for disallowed bundle IDs.

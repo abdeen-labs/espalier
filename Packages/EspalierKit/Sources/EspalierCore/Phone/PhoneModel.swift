@@ -81,8 +81,8 @@ public final class PhoneModel {
         environment.phone.relay != nil
     }
 
-    /// Whether an iPhone is paired. Espalier keeps running without a window
-    /// then, and its background services don't pause.
+    /// Whether an iPhone is paired. Espalier's background services don't
+    /// pause then.
     public var isPaired: Bool {
         !phones.isEmpty
     }
@@ -392,6 +392,7 @@ public final class PhoneModel {
     private func remove(_ link: PhoneLink) {
         link.delegate = nil
         forget(link.pairing)
+        notifier.forget(link.pairing.id)
         if links.contains(where: { $0 === link }) {
             links.removeAll { $0 === link }
             linksDidChange()
@@ -494,6 +495,7 @@ extension PhoneModel: PhoneLinkDelegate {
         switch message {
         case .appeared:
             feed.linkDidChange(link)
+            notifier.phoneDidAppear(link)
         case .focused:
             feed.focusDidChange(link)
         case .request(let id, let request):

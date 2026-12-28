@@ -92,6 +92,9 @@ public enum PreferenceKey {
     /// The channels of unpaired iPhones that the relay is still to forget
     /// (`PhoneClosings`).
     static let closingPhones = "unpaired-iphones"
+    /// When Live Activities were started whose tokens haven't come
+    /// (`PhoneNotifier`).
+    static let phoneActivityStarts = "iphone-live-activity-starts"
     public static let notifiesPhoneWhenQuiet = "notify-iphone-when-quiet"
     public static let notifiesPhoneWhenNeeded = "notify-iphone-when-needed"
     public static let showsPhoneLiveActivity = "show-iphone-live-activity"

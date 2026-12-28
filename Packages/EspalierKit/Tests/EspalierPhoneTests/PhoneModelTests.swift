@@ -274,6 +274,14 @@ struct PhoneModelTests {
         #expect(phone.mac.connections.isEmpty)
     }
 
+    @Test func aTokenThatIsNotKnownYetLeavesTheRelaysAlone() async throws {
+        let phone = try PhoneHarness()
+        let model = await paired(phone)
+        #expect(!phone.mac.tokens.contains { $0.kind == .activity })
+        model.push.setToken(nil, for: .activity)
+        await phone.heard { phone.mac.tokens.contains { $0.kind == .activity && $0.token == nil } }
+    }
+
     @Test func theMacHearsWhichWorkIsOpen() async throws {
         let phone = try PhoneHarness()
         let model = await paired(phone)

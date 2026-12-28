@@ -13,6 +13,8 @@ import WidgetKit
 
 public final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     let model: PhoneModel
+    /// The Live Activities whose tokens the relay is given.
+    private var watched: Set<String> = []
 
     public override init() {
         PhoneFonts.register()
@@ -102,11 +104,39 @@ public final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotific
                 model.push.setToken(token, for: .activityStart)
             }
         }
+        if keepNewestActivity() == nil {
+            model.push.setToken(nil, for: .activity)
+        }
         Task {
             for await activity in Activity<WorkActivityAttributes>.activityUpdates {
-                watch(activity)
+                keepNewestActivity(activity)
             }
         }
+        // The updates leave out an activity that was there before the app
+        // launched, and can miss one while the app is suspended.
+        Task {
+            for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).map({ _ in () }) {
+                keepNewestActivity()
+            }
+        }
+    }
+
+    /// Watches the newest Live Activity and removes the others: there's one
+    /// at most. Returns the one that stays.
+    @discardableResult
+    private func keepNewestActivity(_ started: Activity<WorkActivityAttributes>? = nil) -> Activity<WorkActivityAttributes>? {
+        var activities = Activity<WorkActivityAttributes>.activities
+        if let started, !activities.contains(where: { $0.id == started.id }) {
+            activities.append(started)
+        }
+        // Each push moves this date on.
+        let newest = activities.filter { $0.activityState != .ended && $0.activityState != .dismissed }
+            .max { ($0.content.staleDate ?? .distantPast) < ($1.content.staleDate ?? .distantPast) }
+        Self.end(activities.map(\.id).filter { $0 != newest?.id })
+        if let newest, watched.insert(newest.id).inserted {
+            watch(newest)
+        }
+        return newest
     }
 
     /// Gives the relay an activity's token until it's over.

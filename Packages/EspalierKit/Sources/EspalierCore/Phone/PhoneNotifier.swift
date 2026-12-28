@@ -12,13 +12,20 @@ import Foundation
 /// - Nothing is told while the user is at the Mac using Espalier.
 /// - The Live Activity starts when something starts changing, updates at
 ///   most every `activityInterval` (Apple budgets them), and ends when
-///   nothing is.
+///   nothing is. An iPhone has one at most: another starts only once the
+///   last is gone.
 @MainActor
 final class PhoneNotifier {
     static let activityInterval: Duration = .seconds(20)
     /// The longest a Live Activity's start waits for its work's line counts,
     /// which load once the work is known to be changing.
     static let countsWait: Duration = .seconds(5)
+    /// How long the relay may take to end a Live Activity before it's asked
+    /// again.
+    static let endRetryInterval: Duration = .seconds(60)
+    /// The longest iOS shows a Live Activity: 8 hours, and 4 more on the
+    /// Lock Screen.
+    static let activityLifetime: TimeInterval = 12 * 60 * 60
     /// How long after the user last touched the Mac they've left it, even
     /// with Espalier still in front.
     private static let absence: TimeInterval = 5 * 60
@@ -28,6 +35,7 @@ final class PhoneNotifier {
     private weak var app: AppModel?
     private let environment: AppEnvironment
     private let scheduler: any Scheduler
+    private let store: PreferenceStore
     var links: @MainActor () -> [PhoneLink] = { [] }
 
     private var known: [WorkID: Known] = [:]
@@ -65,12 +73,34 @@ final class PhoneNotifier {
 
     /// An iPhone's Live Activity.
     private struct Activity {
-        /// Whether it was started since something started changing: one the
-        /// user dismissed stays away until the next time.
-        var hasStarted = false
-        /// When its start began to wait for line counts.
-        var waitingSince: Date?
-        var hasEnded = false
+        enum Stage {
+            /// There isn't one.
+            case none
+            /// It starts once its work's line counts have loaded.
+            case waiting(since: Date)
+            /// It was started, and the iPhone hasn't given the relay its
+            /// token. It may be there, so another isn't started.
+            case started(Date)
+            case running
+            /// The user dismissed it. It stays away until something starts
+            /// changing again.
+            case dismissed
+            /// It was told to end, and the relay still has its token.
+            case ending(since: Date)
+
+            var startDate: Date? {
+                if case .started(let date) = self { date } else { nil }
+            }
+
+            var canStart: Bool {
+                switch self {
+                case .none, .waiting: true
+                case .started, .running, .dismissed, .ending: false
+                }
+            }
+        }
+
+        var stage = Stage.none
         var sent: ActivityContent?
         var sentAt: Date?
     }
@@ -79,6 +109,7 @@ final class PhoneNotifier {
         self.app = app
         self.environment = environment
         scheduler = environment.scheduler
+        store = PreferenceStore(environment.defaults.defaults)
     }
 
     func stop() {
@@ -230,47 +261,65 @@ final class PhoneNotifier {
         let content = app?.preferences.showsPhoneLiveActivity == true ? content : nil
         let now = scheduler.now
         var wait: Duration?
-        for link in links() where link.connection == .connected {
-            var activity = activities[link.pairing.id] ?? Activity()
-            defer { activities[link.pairing.id] = activity }
-            // The iPhone has a token for the one that's running.
-            let isRunning = link.pushKinds.contains(.activity)
-            guard let content else {
-                if isRunning, !activity.hasEnded {
-                    end(link)
-                    activity = Activity(hasEnded: true)
-                } else if !isRunning {
-                    activity = Activity()
-                }
-                continue
+        /// Whether `duration` has passed since `date`; comes back here once
+        /// it has.
+        func hasPassed(_ duration: Duration, since date: Date) -> Bool {
+            let due = duration - .seconds(now.timeIntervalSince(date))
+            if due > .zero {
+                wait = min(wait ?? due, due)
             }
+            return due <= .zero
+        }
+        for link in links() where link.connection == .connected {
+            var activity = activity(of: link)
+            defer { setActivity(activity, of: link) }
             var dated = content
-            dated.asOf = now
-            if isRunning {
-                activity.hasStarted = true
-                activity.hasEnded = false
-                guard activity.sent != content else {
+            dated?.asOf = now
+            // The iPhone has a token for the one that's running.
+            if link.pushKinds.contains(.activity) {
+                if case .ending(let since) = activity.stage, !hasPassed(Self.endRetryInterval, since: since) {
                     continue
                 }
-                if let sentAt = activity.sentAt, case let due = Self.activityInterval - .seconds(now.timeIntervalSince(sentAt)), due > .zero {
-                    wait = min(wait ?? due, due)
+                activity.stage = .running
+                guard let dated else {
+                    end(link)
+                    activity = Activity(stage: .ending(since: now))
+                    _ = hasPassed(Self.endRetryInterval, since: now)
+                    continue
+                }
+                guard activity.sent != content, activity.sentAt.map({ hasPassed(Self.activityInterval, since: $0) }) ?? true else {
                     continue
                 }
                 link.updateActivity(.update, dated)
-            } else if link.pushKinds.contains(.activityStart), !activity.hasStarted {
+            } else {
+                switch activity.stage {
+                case .running:
+                    activity.stage = .dismissed
+                case .ending:
+                    activity.stage = .none
+                case .started(let date) where now.timeIntervalSince(date) >= Self.activityLifetime:
+                    activity.stage = .none
+                case .none, .waiting, .started, .dismissed:
+                    break
+                }
+                guard let content, let dated else {
+                    if activity.stage.startDate == nil {
+                        activity = Activity()
+                    }
+                    continue
+                }
+                guard link.pushKinds.contains(.activityStart), activity.stage.canStart else {
+                    continue
+                }
                 if content.rows.contains(where: { $0.changes == nil }) {
-                    let since = activity.waitingSince ?? now
-                    activity.waitingSince = since
-                    let due = Self.countsWait - .seconds(now.timeIntervalSince(since))
-                    if due > .zero {
-                        wait = min(wait ?? due, due)
+                    let since = if case .waiting(let since) = activity.stage { since } else { now }
+                    activity.stage = .waiting(since: since)
+                    guard hasPassed(Self.countsWait, since: since) else {
                         continue
                     }
                 }
-                activity.hasStarted = true
                 link.updateActivity(.start, dated)
-            } else {
-                continue
+                activity.stage = .started(now)
             }
             activity.sent = content
             activity.sentAt = now
@@ -287,6 +336,18 @@ final class PhoneNotifier {
         }
     }
 
+    /// The iPhone's app opened, having given the relay the token of the Live
+    /// Activity that's running: without one, none is.
+    func phoneDidAppear(_ link: PhoneLink) {
+        var activity = activity(of: link)
+        guard activity.stage.startDate != nil, !link.pushKinds.contains(.activity) else {
+            return
+        }
+        activity.stage = .dismissed
+        setActivity(activity, of: link)
+        updateActivities()
+    }
+
     /// Ends every Live Activity: the Mac is going away, and what they say
     /// stops being so. They start again when it's back.
     func endActivities() {
@@ -298,8 +359,40 @@ final class PhoneNotifier {
         activities = [:]
     }
 
+    /// The pairing is over.
+    func forget(_ channel: ChannelID) {
+        activities[channel] = nil
+        setStart(nil, of: channel)
+    }
+
     private func end(_ link: PhoneLink) {
         let name = Self.shortened(environment.phone.macName())
         link.updateActivity(.end, ActivityContent(asOf: scheduler.now, macName: name, changingCount: 0, rows: []))
+    }
+
+    private func activity(of link: PhoneLink) -> Activity {
+        let channel = link.pairing.id
+        return activities[channel] ?? Activity(stage: starts[channel.description].map(Activity.Stage.started) ?? .none)
+    }
+
+    private func setActivity(_ activity: Activity, of link: PhoneLink) {
+        activities[link.pairing.id] = activity
+        setStart(activity.stage.startDate, of: link.pairing.id)
+    }
+
+    /// When each iPhone's Live Activity was started, by channel, while its
+    /// token is awaited. Kept in the settings, as the activity outlasts
+    /// Espalier.
+    private var starts: [String: Date] {
+        store.getObject(PreferenceKey.phoneActivityStarts, as: [String: Date].self) ?? [:]
+    }
+
+    private func setStart(_ date: Date?, of channel: ChannelID) {
+        var starts = starts
+        guard starts[channel.description] != date else {
+            return
+        }
+        starts[channel.description] = date
+        store.setObject(PreferenceKey.phoneActivityStarts, starts.isEmpty ? nil : starts)
     }
 }

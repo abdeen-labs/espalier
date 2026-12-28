@@ -66,7 +66,8 @@ export function activityNotification(event: ActivityEvent, sealed: string, time:
         priority: 10,
         // The longest that an activity runs.
         lifetime: 8 * hour,
-        payload: { aps: { ...aps, "dismissal-date": time + 15 * minute } },
+        // It goes at once, so one that starts next isn't shown beside it.
+        payload: { aps: { ...aps, "dismissal-date": time } },
       };
   }
 }

@@ -13,7 +13,9 @@ public final class PushModel {
     }
 
     public private(set) var permission: Permission?
-    @ObservationIgnored private var known: [PushKind: Data] = [:]
+    /// The tokens, or nil for a kind that has none. A kind that isn't here
+    /// hasn't been heard of yet.
+    @ObservationIgnored private var known: [PushKind: Data?] = [:]
     @ObservationIgnored private let environment = PushEnvironment.current
     /// Called when a token comes or goes.
     @ObservationIgnored var onChange: () -> Void = {}
@@ -24,19 +26,23 @@ public final class PushModel {
 
     init() {}
 
-    /// Every kind's token, or that there's none.
+    /// Each kind's token, or that there's none. What isn't known yet is left
+    /// out: the relay keeps the token it has, as of a Live Activity that was
+    /// running before the app opened.
     var tokens: [PushToken] {
-        PushKind.allCases.map { kind in
-            let isAllowed = kind != .alert || permission != .denied
-            return PushToken(kind: kind, token: isAllowed ? known[kind] : nil, environment: environment, topic: Bundle.main.bundleIdentifier ?? "")
+        PushKind.allCases.compactMap { kind in
+            guard let token = kind == .alert && permission == .denied ? .some(nil) : known[kind] else {
+                return nil
+            }
+            return PushToken(kind: kind, token: token, environment: environment, topic: Bundle.main.bundleIdentifier ?? "")
         }
     }
 
     public func setToken(_ token: Data?, for kind: PushKind) {
-        guard known[kind] != token else {
+        guard known[kind] != .some(token) else {
             return
         }
-        known[kind] = token
+        known.updateValue(token, forKey: kind)
         onChange()
     }
 

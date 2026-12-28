@@ -82,7 +82,8 @@ test("a Live Activity starts, updates, and ends", async () => {
   expect(updated.payload.aps).toMatchObject({ event: "update" });
   expect(updated.payload.aps["stale-date"]).toBeGreaterThan(updated.payload.aps.timestamp as number);
   expect(ended.payload.aps).toMatchObject({ event: "end" });
-  expect(ended.payload.aps["dismissal-date"]).toBeGreaterThan(ended.payload.aps.timestamp as number);
+  // It leaves the Lock Screen at once.
+  expect(ended.payload.aps["dismissal-date"]).toBeLessThanOrEqual(ended.payload.aps.timestamp as number);
   // The activity is over, and its token with it.
   expect(await mac.next()).toEqual({ type: "push-kinds", pushKinds: ["activity-start"] });
 });
