@@ -1,7 +1,7 @@
 // The app delegate. It starts the rolling log file, launches the app model,
 // opens the main window (not at login), routes URLs and folders opened from
 // outside, reopens the window from the Dock and the menu bar, keeps Espalier
-// running after Command-Q while Settings says so, and runs the quit guard
+// running after Command-Q while it's in the menu bar, and runs the quit guard
 // before Espalier quits.
 
 import AppKit
@@ -189,17 +189,19 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Clicking the Dock icon with no window open shows the main window,
-    /// and brings it back when it was closed with Espalier still running.
+    /// and brings it back when it was closed with Espalier still running, or
+    /// hasn't been open since login, whatever other windows are.
     /// Logging in never opens it.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if AppEventSource.isLogin(NSAppleEventManager.shared().currentAppleEvent, opensAtLogin: LoginItem.shared.isOn) {
             return false
         }
-        if let context = mainWindowContext, context.isWindowHidden {
+        // One closed while minimized still counts as minimized.
+        if let context = mainWindowContext, context.isWindowClosed || context.isWindowHidden {
             context.revealWindow()
             return false
         }
-        if !hasVisibleWindows {
+        if !hasVisibleWindows || mainWindowContext == nil {
             showMainWindow()
         }
         return true
@@ -287,14 +289,14 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Quitting
 
-    /// Whether Command-Q leaves Espalier running: Settings says so, and
+    /// Whether Command-Q leaves Espalier running: it's in the menu bar, and
     /// there's a window to close.
     var staysAfterQuit: Bool {
-        launched?.model.preferences.keepsRunningAfterQuit == true && !isInBackground
+        launched.map { BackgroundRunning.staysOpen($0.model) } == true && !isInBackground
     }
 
-    /// Command-Q: closes the windows while Settings keeps Espalier running,
-    /// and quits otherwise.
+    /// Command-Q: closes the windows while Espalier is in the menu bar, and
+    /// quits otherwise.
     func quitFromMenu() {
         if staysAfterQuit {
             closeWindows()

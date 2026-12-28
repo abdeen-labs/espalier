@@ -7,10 +7,10 @@ import EspalierCore
 /// What keeps Espalier running without a window.
 @MainActor
 enum BackgroundRunning {
-    /// Whether closing the main window leaves Espalier running: Settings
-    /// says it keeps running, or an iPhone is paired.
+    /// Whether closing the main window, or Command-Q, leaves Espalier
+    /// running: it does while it has its menu bar item.
     static func staysOpen(_ app: AppModel) -> Bool {
-        app.preferences.keepsRunningAfterQuit || app.phone.isPaired
+        app.preferences.showsMenuBarItem
     }
 }
 

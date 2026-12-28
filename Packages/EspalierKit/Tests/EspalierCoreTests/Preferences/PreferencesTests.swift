@@ -43,7 +43,6 @@ struct PreferencesTests {
         \.askToMoveToApplicationsFolder,
         \.hasShownWelcomeFlow,
         \.showsMenuBarItem,
-        \.keepsRunningAfterQuit,
         \.useExternalCredentialHelper,
         \.hooksEnvEnabled,
         \.cacheHooksEnv,

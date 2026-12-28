@@ -33,13 +33,11 @@ struct BackgroundRunningTests {
         #expect(!isLogin(nil))
     }
 
-    @Test("Espalier stays open without its window only while the setting is on")
+    @Test("Espalier stays open without its window only while it's in the menu bar")
     func staysOpen() throws {
         let app = try AppHarness().makeApp()
         #expect(!BackgroundRunning.staysOpen(app))
         app.preferences.showsMenuBarItem = true
-        #expect(!BackgroundRunning.staysOpen(app))
-        app.preferences.keepsRunningAfterQuit = true
         #expect(BackgroundRunning.staysOpen(app))
     }
 

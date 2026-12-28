@@ -91,7 +91,7 @@ private struct MainWindowScene: View {
     }
 }
 
-/// Quit Espalier, or while Settings keeps Espalier running, Close and Keep
+/// Quit Espalier, or while Espalier is in the menu bar, Close and Keep
 /// Running.
 private struct QuitCommand: Commands {
     let delegate: EspalierAppDelegate

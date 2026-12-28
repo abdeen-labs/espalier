@@ -36,10 +36,9 @@ public enum PreferenceKey {
     public static let alwaysShowWorktreeList = "always-show-worktree-list"
     public static let askToMoveToApplicationsFolder = "askToMoveToApplicationsFolder"
     public static let hasShownWelcomeFlow = "has-shown-welcome-flow"
-    /// Whether Espalier has an item in the menu bar, Espalier's own.
+    /// Whether Espalier has an item in the menu bar, and keeps running there
+    /// without a window, Espalier's own.
     public static let showsMenuBarItem = "show-menu-bar-item"
-    /// Whether Espalier keeps running after Command-Q, Espalier's own.
-    public static let keepsRunningAfterQuit = "keep-running-after-quit"
     public static let pullRequestSuggestedNextAction = "pull-request-suggested-next-action-key"
     public static let lastCloneLocation = "last-clone-location"
     public static let useExternalCredentialHelper = EspalierCore.useExternalCredentialHelperKey
@@ -288,7 +287,6 @@ public final class Preferences {
         askToMoveToApplicationsFolder = store.getBoolean(PreferenceKey.askToMoveToApplicationsFolder, true)
         hasShownWelcomeFlow = store.getBoolean(PreferenceKey.hasShownWelcomeFlow, false)
         showsMenuBarItem = store.getBoolean(PreferenceKey.showsMenuBarItem, false)
-        keepsRunningAfterQuit = store.getBoolean(PreferenceKey.keepsRunningAfterQuit, false)
         pullRequestSuggestedNextAction = store.getEnum(
             PreferenceKey.pullRequestSuggestedNextAction,
             PullRequestSuggestedNextAction.self
@@ -433,16 +431,10 @@ public final class Preferences {
         didSet { write(PreferenceKey.repositoryIndicatorsEnabled, repositoryIndicatorsEnabled, oldValue) }
     }
 
-    /// Show Espalier in the menu bar (`show-menu-bar-item`; off by
-    /// default).
+    /// Show Espalier in the menu bar, where it keeps running when its window
+    /// closes and after Command-Q (`show-menu-bar-item`; off by default).
     public var showsMenuBarItem: Bool {
         didSet { write(PreferenceKey.showsMenuBarItem, showsMenuBarItem, oldValue) }
-    }
-
-    /// Command-Q closes the windows and leaves Espalier running
-    /// (`keep-running-after-quit`; off by default).
-    public var keepsRunningAfterQuit: Bool {
-        didSet { write(PreferenceKey.keepsRunningAfterQuit, keepsRunningAfterQuit, oldValue) }
     }
 
     /// Check spelling in the commit fields (`commit-spellcheck-enabled`).

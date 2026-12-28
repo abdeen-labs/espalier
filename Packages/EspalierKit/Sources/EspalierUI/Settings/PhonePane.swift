@@ -85,12 +85,12 @@ struct PhoneForm: View {
                         .settingsTransition()
                     }
                     SettingsMessageRow {
-                        SettingsNote("Closing the window keeps Espalier running in the background so your iPhone stays up to date. Your Mac must be awake for live updates; while it's asleep, your iPhone shows the last snapshot.")
+                        SettingsNote("Your iPhone gets live updates while Espalier is running and your Mac is awake. Otherwise, it shows the last snapshot.")
                     }
                     SettingsMessageRow {
                         SettingsNote("Pairings inactive for 30 days are automatically removed, along with any cached data on the relay.")
                     }
-                    KeepRunningRow(preferences: preferences)
+                    MenuBarItemRow(preferences: preferences)
                     if isAvailable {
                         SettingsButtonRow {
                             Button("Pair Another iPhone\u{2026}", action: pair)

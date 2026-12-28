@@ -44,12 +44,7 @@ struct AdvancedForm: View {
             }
 
             SettingsSection("Running in the background") {
-                SettingsToggleRow(
-                    "Show Espalier in the menu bar",
-                    description: "Check active repositories from the menu bar. Hides the Dock icon when no windows are open.",
-                    isOn: $preferences.showsMenuBarItem
-                )
-                KeepRunningRow(preferences: preferences)
+                MenuBarItemRow(preferences: preferences)
                 LoginItemRow(loginItem: loginItem)
             }
 
@@ -81,18 +76,16 @@ struct AdvancedForm: View {
     }
 }
 
-/// Whether Espalier keeps running after Command-Q, here and in Settings ▸
-/// iPhone.
-struct KeepRunningRow: View {
+/// Whether Espalier is in the menu bar and keeps running there, here and in
+/// Settings ▸ iPhone.
+struct MenuBarItemRow: View {
     @Bindable var preferences: Preferences
 
     var body: some View {
         SettingsToggleRow(
-            "Keep running when quitting",
-            description: preferences.showsMenuBarItem
-                ? "\u{2318}Q closes open windows instead of quitting. Use Quit Espalier in the menu bar to quit completely."
-                : "\u{2318}Q closes open windows instead of quitting. When no windows are open, choose Quit from the Dock icon to quit completely.",
-            isOn: $preferences.keepsRunningAfterQuit
+            "Show Espalier in the menu bar",
+            description: "Espalier keeps running in the menu bar when you close its window or press \u{2318}Q. To quit completely, choose Quit Espalier there.",
+            isOn: $preferences.showsMenuBarItem
         )
     }
 }

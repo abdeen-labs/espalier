@@ -2,9 +2,9 @@
 // `AppModel.setMainWindowVisible` (the watcher runs only while the window is
 // visible); closing the window quits Espalier after the quit guard, so
 // Cancel keeps the window open, or only hides it while Espalier keeps
-// running without it (`BackgroundRunning.staysOpen`);
-// modals attach to the window; a click away from a text field ends its
-// editing (`ClickAwayFocus`).
+// running without it (`BackgroundRunning.staysOpen`); modals attach to the
+// window; a click away from a text field ends its editing
+// (`ClickAwayFocus`).
 
 import AppKit
 import EspalierCore
@@ -139,8 +139,8 @@ enum MainWindowConnection {
 /// The main window's delegate: closing the window quits Espalier, so the
 /// quit guard runs first and Cancel keeps the window open. While Espalier
 /// keeps running without it, closing hides the window, and the Dock icon or
-/// the menu bar item shows it again as it was. Every other delegate message goes to the
-/// delegate SwiftUI installed.
+/// the menu bar item shows it again as it was. Every other delegate message
+/// goes to the delegate SwiftUI installed.
 final class MainWindowDelegateProxy: NSObject, NSWindowDelegate {
     /// SwiftUI's delegate. Set and read on the main thread only; the
     /// Objective-C runtime asks `responds(to:)` and `forwardingTarget(for:)`
