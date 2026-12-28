@@ -41,7 +41,7 @@ public struct PhonePane: View {
     static func confirmation(_ phone: PairedPhone) -> AlertContent {
         AlertContent(
             title: "Unpair \u{201C}\(phone.name)\u{201D}?",
-            message: "It won't show your work any more. To use it again, pair it again.",
+            message: "This iPhone will stop receiving updates from your Mac. You can pair it again anytime.",
             buttons: [AlertContent.Button("Unpair", role: .destructive), AlertContent.Button("Cancel", role: .cancel)]
         )
     }
@@ -62,8 +62,8 @@ struct PhoneForm: View {
                 SettingsSection {
                     if isAvailable {
                         SettingsRow(
-                            "See your work on your iPhone",
-                            description: "Espalier for iPhone shows what's changing in your repositories while you're away: the files, the diffs, and the commits you haven't pushed."
+                            "Pair with Espalier for iPhone",
+                            description: "Check changed files, diffs, and unpushed commits from your iPhone while you're away from your Mac."
                         ) {
                             Button("Pair iPhone\u{2026}", action: pair)
                                 .settingsButton()
@@ -71,7 +71,7 @@ struct PhoneForm: View {
                         SettingsMessageRow { privacy }
                     } else {
                         SettingsMessageRow {
-                            SettingsNote("This build of Espalier can't pair with an iPhone.")
+                            SettingsNote("iPhone pairing isn't available in this build of Espalier.")
                         }
                     }
                 }
@@ -85,7 +85,10 @@ struct PhoneForm: View {
                         .settingsTransition()
                     }
                     SettingsMessageRow {
-                        SettingsNote("Closing the window leaves Espalier running, so your iPhone stays current. Your Mac has to be awake, too: while it's asleep, your iPhone shows how things were.")
+                        SettingsNote("Closing the window keeps Espalier running in the background so your iPhone stays up to date. Your Mac must be awake for live updates; while it's asleep, your iPhone shows the last snapshot.")
+                    }
+                    SettingsMessageRow {
+                        SettingsNote("Pairings inactive for 30 days are automatically removed, along with any cached data on the relay.")
                     }
                     if isAvailable {
                         SettingsButtonRow {
@@ -97,21 +100,21 @@ struct PhoneForm: View {
                 SettingsSection("Notifications") {
                     SettingsToggleRow(
                         "When work goes quiet",
-                        description: "Changes in a worktree stopped for 10 minutes.",
+                        description: "Notify when a worktree has had no changes for 10 minutes.",
                         isOn: $preferences.notifiesPhoneWhenQuiet
                     )
                     SettingsToggleRow(
                         "When work needs you",
-                        description: "A rebase or merge stopped, checks failed, or a review asked for changes.",
+                        description: "Notify when a rebase or merge stops, checks fail, or a review requests changes.",
                         isOn: $preferences.notifiesPhoneWhenNeeded
                     )
                     SettingsToggleRow(
                         "Live Activity",
-                        description: "What's changing now, on the Lock Screen and in the Dynamic Island.",
+                        description: "Show active changes on the Lock Screen and in the Dynamic Island.",
                         isOn: $preferences.showsPhoneLiveActivity
                     )
                     SettingsMessageRow {
-                        SettingsNote("You don't get notifications while you're using Espalier on this Mac.")
+                        SettingsNote("Notifications are paused while you're actively using Espalier on this Mac.")
                     }
                 }
                 .settingsTransition()
@@ -125,7 +128,7 @@ struct PhoneForm: View {
     }
 
     private var privacy: some View {
-        SettingsNote("Everything's encrypted on this Mac, and only your iPhone can read it. The relay that passes it on can't.")
+        SettingsNote("All data is end-to-end encrypted on this Mac so only your paired iPhone can read it. The relay server can't read your code or notifications.")
     }
 }
 
@@ -153,9 +156,9 @@ private struct PairedPhoneRow: View {
         case .away(let lastSeen?):
             "Last seen \(RelativeTime.describe(lastSeen, now: now, formatting: formatting))"
         case .away(nil):
-            "Hasn't connected yet"
+            "Not connected yet"
         case .macOffline:
-            "Can't reach the relay. Espalier keeps trying."
+            "Can't reach relay server. Retrying\u{2026}"
         }
     }
 }

@@ -17,35 +17,35 @@ still needed; plans, briefs, and instructions for finished work go.
 ## Repository layout
 
 ```
-Espalier.xcodeproj           App project. Shared schemes: Espalier, and Espalier iOS.
+Espalier.xcodeproj           App project. Shared schemes: Espalier and Espalier iOS.
 Espalier/                    App target (synchronized folder). A thin entry point that shows
                              EspalierUI's EspalierScenes, and espalier.sh, the command line tool.
 espalier-askpass/            Foundation-only helper that git runs as its askpass program.
-EspalierPhoneApp/            The iPhone app's target, a thin entry point that shows EspalierPhone.
-EspalierPhoneWidgets/        Its widget extension: the Live Activity and the widget, both from
-                             the package's EspalierPhoneWidgets.
-EspalierPhoneNotifications/  Its notification service extension, which opens a sealed alert.
-Packages/EspalierKit/        All real code. The Mac app links the EspalierKit product, the
-                             iPhone app EspalierPhone.
+EspalierPhoneApp/            iOS app target; thin entry point hosting EspalierPhone.
+EspalierPhoneWidgets/        iOS widget extension (Live Activity and Home/Lock Screen widgets,
+                             backed by EspalierPhoneWidgets).
+EspalierPhoneNotifications/  Notification service extension that decrypts incoming push alerts.
+Packages/EspalierKit/        Shared Swift package. The Mac app links EspalierKit; the iPhone app
+                             links EspalierPhone.
   Sources/EspalierSupport/   ChildProcess, POSIXPath, JSCompat, ExactString, Keychain, logging,
                              Scheduler. No dependencies.
   Sources/GitKit/            The git runner (`git()` in Core/Core.swift, `Dugite`) and ports of
                              desktop's lib/git, parsers, progress, models.
   Sources/GitHubKit/         GitHub API client, OAuth device flow, accounts.
-  Sources/EspalierLink/      What the Mac and the iPhone app share: messages, pairing, encryption, the
-                             relay connection (docs/RELAY.md). macOS and iOS, no dependencies.
+  Sources/EspalierLink/      Shared Mac/iOS protocol: messages, pairing, encryption, and relay
+                             client (docs/RELAY.md). macOS and iOS, no dependencies.
   Sources/AIKit/             Bring-your-own-key providers, commit message and conflict prompts.
   Sources/EspalierCore/      The state layer: app and repository models, refresh, background
-                             work, persistence, the askpass server, editors and shells, and what a
-                             paired iPhone sees (Phone/).
+                             work, persistence, the askpass server, editors and shells, and
+                             iPhone sync/notifications (Phone/).
   Sources/EspalierSyntax/    Syntax color: tree-sitter grammars and which one a file uses.
   Sources/EspalierUI/        SwiftUI views, AppKit where needed.
-  Sources/EspalierPhone/     The iPhone app: its link to the Mac, screens, diff reader, and demo.
-                             It and the three below depend on EspalierLink only.
-  Sources/EspalierPhoneData/ What the iPhone app shares with its extensions: the pairing in the
-                             Keychain, the last board, opening a push.
-  Sources/EspalierPhoneDesign/  Its palettes, fonts (a link to EspalierUI's), and pills.
-  Sources/EspalierPhoneWidgets/ The Live Activity's and widget's views.
+  Sources/EspalierPhone/     iPhone app UI, relay link, diff reader, and demo mode. Depends on
+                             EspalierLink only (along with the three targets below).
+  Sources/EspalierPhoneData/ Shared between the iPhone app and its extensions: Keychain pairing,
+                             cached board summary, and push payload decryption.
+  Sources/EspalierPhoneDesign/  iPhone palettes, fonts (linked from EspalierUI), and pill components.
+  Sources/EspalierPhoneWidgets/ Live Activity and widget views.
   Vendor/Grammars/           Five tree-sitter grammars vendored (see its README).
   Tests/TestSupport/         Test-only helpers and desktop's fixture repositories.
   Tests/<Module>Tests/       Swift Testing suites, many ported from desktop/app/test/unit.
@@ -55,9 +55,9 @@ scripts/                     fetch-git.sh, embed-git.sh, git-version, git-checks
                              publish-release.sh, changelog.sh, dmg/ for the DMG's window
                              (docs/RELEASING.md).
 Vendor/git/                  The bundled git (gitignored, installed by scripts/fetch-git.sh).
-relay/                       The server the Mac and the iPhone app talk through: TypeScript on Bun
-                             (its README, docs/RELAY.md).
-docs/                        Design, releasing, the relay's protocol.
+relay/                       TypeScript/Bun relay server for Mac and iPhone communication (see
+                             relay/README.md and docs/RELAY.md).
+docs/                        Design, releasing, and relay protocol documentation.
 ```
 
 Reference source, shared by every session and worktree:
@@ -100,7 +100,7 @@ App build:
 xcodebuild -project Espalier.xcodeproj -scheme Espalier -configuration Debug -derivedDataPath DerivedData build
 ```
 
-Relay, in `relay/`:
+Relay (in `relay/`):
 
 ```bash
 bun install
@@ -109,20 +109,19 @@ bun run check
 bun run dev
 ```
 
-`RelayTests` in EspalierLinkTests runs the Swift client against a relay that's
-up: `ESPALIER_RELAY_URL=http://localhost:8080 swift test --filter RelayTests`.
+Run `RelayTests` in `EspalierLinkTests` against a running relay:
+`ESPALIER_RELAY_URL=http://localhost:8080 swift test --filter RelayTests`.
 
-iPhone app build, for the simulator:
+iPhone app simulator build:
 
 ```bash
 xcodebuild -project Espalier.xcodeproj -scheme "Espalier iOS" -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath DerivedData build
 ```
 
-`-demo <name>` opens a Debug build of it on sample data, with no Mac: a
-screen or state named in `Demo.swift`. `-demo tour` shows many in one launch,
-for screenshots (`DemoTour.swift`), and `-demo relay` pairs through a relay
-running on this Mac (`RelayMac.swift`). Use your own simulator and delete
-it after.
+Pass `-demo <name>` to a Debug launch to open sample screens without a Mac
+(names are defined in `Demo.swift`). `-demo tour` cycles through screens for
+screenshots (`DemoTour.swift`), and `-demo relay` pairs through a local relay
+(`RelayMac.swift`). Create your own simulator and delete it when done.
 
 ```bash
 xcrun simctl create "Espalier" "iPhone 18 Pro"

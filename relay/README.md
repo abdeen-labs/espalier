@@ -1,79 +1,84 @@
-# Espalier's relay
+# Espalier Relay
 
-Passes sealed messages between Espalier on a Mac and Espalier on an iPhone,
-keeps the last snapshot for an iPhone that's away, and sends pushes. It
-can't read any of it. [docs/RELAY.md](../docs/RELAY.md) is the protocol.
+WebSocket and APNs relay server for Espalier on macOS and iOS. It forwards
+end-to-end encrypted messages between paired devices, stores the latest
+encrypted snapshot for offline viewing, and delivers encrypted push
+notifications. It cannot decrypt any payload. See [docs/RELAY.md](../docs/RELAY.md)
+for the wire protocol.
 
-It runs on [Bun](https://bun.sh), with its data in SQLite.
+Built with TypeScript on [Bun](https://bun.sh), backed by SQLite.
 
-## Running it
+## Development
 
 ```bash
 bun install
-bun run dev      # On http://localhost:8080, with its data in ./data
+bun run dev      # Starts on http://localhost:8080 using ./data
 bun test
-bun run check    # Types
+bun run check    # TypeScript type check
 ```
 
-The Swift client's tests can run against it:
+To run the Swift client integration tests against a local relay:
 
 ```bash
 cd ../Packages/EspalierKit && ESPALIER_RELAY_URL=http://localhost:8080 swift test --filter RelayTests
 ```
 
-## Environment variables
+## Configuration
 
-| Variable | Default | |
+| Variable | Default | Description |
 |---|---|---|
-| `PORT` | 8080 | Railway sets it |
-| `DATA_DIR` | `./data`; `/data` in the Docker image | Where the database goes |
-| `CLIENT_IP_HEADER` | `X-Real-IP` on Railway | The header the proxy in front puts the client's IP address in. Without one, it's the socket's |
-| `APNS_KEY` | | The text of the APNs key's .p8 file; newlines can be `\n` |
-| `APNS_KEY_ID` | | The key's ID |
-| `APNS_TEAM_ID` | | The Apple developer team's ID |
-| `APNS_TOPICS` | `dev.abdeen.espalier.ios,dev.abdeen.espalier.ios.debug` | The bundle IDs it pushes to |
+| `PORT` | `8080` | HTTP listen port (set automatically on Railway) |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Directory for the SQLite database |
+| `CLIENT_IP_HEADER` | `X-Real-IP` on Railway | Proxy header containing the client IP address; falls back to the socket address if unset |
+| `APNS_KEY` | | Contents of the APNs `.p8` private key (`\n` escapes supported) |
+| `APNS_KEY_ID` | | APNs key ID |
+| `APNS_TEAM_ID` | | Apple Developer Team ID |
+| `APNS_TOPICS` | `dev.abdeen.espalier.ios,dev.abdeen.espalier.ios.debug` | Comma-separated bundle IDs allowed for push registration |
 
-Without the APNs key, everything but pushes works.
+If `APNS_KEY` is omitted, WebSocket relaying and snapshots still work, while
+push notifications are disabled.
 
-Limits, as whole numbers, sizes in bytes:
+### Rate and resource limits
 
-| Variable | Default | |
+All limits are integers; byte limits are in bytes:
+
+| Variable | Default | Description |
 |---|---|---|
-| `MAX_CHANNELS` | 2000 | Channels in all; each keeps a snapshot of up to 2 MiB |
-| `NEW_CHANNELS_PER_IP_HOUR` | 20 | A pairing makes two |
-| `FAILURES_PER_IP_HOUR` | 60 | Connections refused for their token or channel |
-| `BYTES_PER_SIDE_DAY` | 8 GiB | What a side sends, and the snapshots it gets |
-| `MESSAGES_PER_SIDE_MINUTE` | 1200 | |
-| `CONNECTIONS_PER_SIDE_MINUTE` | 30 | |
-| `PUSHES_PER_CHANNEL_HOUR` | 240 | Pushes past it are dropped |
-| `SEND_BUFFER_BYTES` | 40 MiB | What can wait for one slow connection before it's dropped |
-| `SEND_BUFFER_TOTAL_BYTES` | 256 MiB | The same, for all of them |
+| `MAX_CHANNELS` | `2000` | Maximum active channels (each may store a snapshot up to 2 MiB) |
+| `NEW_CHANNELS_PER_IP_HOUR` | `20` | New channels per client IP per hour (each pairing creates two) |
+| `FAILURES_PER_IP_HOUR` | `60` | Auth/channel rejection limit per client IP per hour |
+| `BYTES_PER_SIDE_DAY` | `8 GiB` | Daily transfer limit per side (sent messages and delivered snapshots) |
+| `MESSAGES_PER_SIDE_MINUTE` | `1200` | Messages per side per minute |
+| `CONNECTIONS_PER_SIDE_MINUTE` | `30` | Connections per side per minute |
+| `PUSHES_PER_CHANNEL_HOUR` | `240` | APNs pushes per channel per hour (excess pushes are dropped) |
+| `SEND_BUFFER_BYTES` | `40 MiB` | Max queued bytes for a single slow connection before dropping it |
+| `SEND_BUFFER_TOTAL_BYTES` | `256 MiB` | Max queued bytes across all connections |
 
-Counts are in memory, so a restart clears them. A channel is deleted after
-60 days without a connection, or after a day if no iPhone ever connected to
-it or nothing was left on it (a pairing code's).
+Rate-limit counters are stored in memory and reset on restart. Channels are
+closed and unpaired after 30 days of inactivity on either side. Unused channels
+(such as expired pairing channels where no iPhone connected) are deleted after
+24 hours.
 
 ## Deploying to Railway
 
-Espalier's own relay is at `https://connect.espalier.abdeen.dev`, the
-`ESPRelayURL` in the Mac app's Info.plist. Railway builds it from this folder
-on `main`, whenever a push changes it.
+The default relay is hosted at `https://connect.espalier.abdeen.dev` (configured
+via `ESPRelayURL` in the Mac app's `Info.plist`) and auto-deploys from `relay/`
+on `main`.
 
-To run another:
+To deploy your own instance:
 
-`.railway/railway.ts` describes the project: the service, built from the
-Dockerfile, its health check, and its volume at `/data`. Railway no longer
-reads a `railway.json` for new services. From this folder:
+`.railway/railway.ts` defines the Railway service, Dockerfile build, health
+check, and `/data` volume. From `relay/`:
 
 ```bash
 bun install
 railway login
-railway init --name espalier-relay         # Makes the project, and links this folder to it
-railway config apply                      # Makes the service and the volume
+railway init --name espalier-relay         # Create the project and link this directory
+railway config apply                       # Create the service and persistent volume
 railway up . --path-as-root --service relay
 railway domain --service relay
 ```
 
-For pushes, set `APNS_KEY`, `APNS_KEY_ID`, and `APNS_TEAM_ID` in the
-service's Variables. Keep it at one replica: the two sides of a channel meet
-in one process.
+To enable push notifications, set `APNS_KEY`, `APNS_KEY_ID`, and `APNS_TEAM_ID`
+in the service's environment variables. Keep the service at a single replica so
+both sides of a channel connect to the same process.

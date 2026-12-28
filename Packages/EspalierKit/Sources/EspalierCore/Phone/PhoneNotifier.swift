@@ -152,7 +152,7 @@ final class PhoneNotifier {
         let title = Self.shortened(piece.title)
         if preferences.notifiesPhoneWhenQuiet, previous.isChanging, !now.isChanging, now.operation == nil, piece.changedFilesCount > 0,
            !PieceOfWork.isChangingNow(lastChanged: piece.lastChanged, at: scheduler.now) {
-            news.append(News(kind: "quiet", title: "\(title) has gone quiet", body: Self.quietBody(piece, detail)))
+            news.append(News(kind: "quiet", title: "\(title) went quiet", body: Self.quietBody(piece, detail)))
         }
         guard preferences.notifiesPhoneWhenNeeded else {
             return news
@@ -167,48 +167,47 @@ final class PhoneNotifier {
         }
         if case .open(let pullRequest)? = piece.pullRequest, reasons.contains(.pullRequestAttention) {
             if let failed = now.failedChecks, failed != previous.failedChecks {
-                news.append(News(kind: "checks", title: "\(title) needs you", body: "Checks are failing on #\(pullRequest.number)\(Self.on(now.branch))."))
+                news.append(News(kind: "checks", title: "\(title) needs you", body: "Checks failed on #\(pullRequest.number)\(Self.on(now.branch))."))
             }
             if let requested = now.requestedChanges, requested != previous.requestedChanges {
-                news.append(News(kind: "review", title: "\(title) needs you", body: "A review of #\(pullRequest.number)\(Self.on(now.branch)) asked for changes."))
+                news.append(News(kind: "review", title: "\(title) needs you", body: "Changes requested on #\(pullRequest.number)\(Self.on(now.branch))."))
             }
         }
         return news
     }
 
-    /// "agent/nav changed 9 files, +204 −37, and nothing in the last 10
-    /// minutes."
+    /// "agent/nav: 9 files changed (+204 −37). No changes in 10 minutes."
     private static func quietBody(_ piece: PieceOfWork, _ detail: WorkDetail?) -> String {
-        let subject = switch piece.head {
-        case .branch(let name)?, .unborn(let name)?: shortened(name)
-        case .detached?, nil: "It"
+        let prefix = switch piece.head {
+        case .branch(let name)?, .unborn(let name)?: "\(shortened(name)): "
+        case .detached?, nil: ""
         }
         let minutes = Int(PieceOfWork.changingNowInterval / 60)
         guard let counts = detail?.counts, counts.files > 0 else {
-            return "\(subject) changed \(files(piece.changedFilesCount)), and nothing in the last \(minutes) minutes."
+            return "\(prefix)\(files(piece.changedFilesCount)) changed. No changes in \(minutes) minutes."
         }
-        return "\(subject) changed \(files(counts.files)), +\(counts.additions.formatted()) \u{2212}\(counts.deletions.formatted()), and nothing in the last \(minutes) minutes."
+        return "\(prefix)\(files(counts.files)) changed (+\(counts.additions.formatted()) \u{2212}\(counts.deletions.formatted())). No changes in \(minutes) minutes."
     }
 
-    /// "The rebase of agent/onboarding stopped. 2 files have conflicts."
+    /// "Rebase of agent/onboarding stopped with 2 conflicted files."
     private static func stoppedBody(_ operation: RepositoryIndicator.StoppedOperation, branch: String?, conflictedFiles: Int) -> String {
         let (name, preposition) = switch operation {
-        case .rebase: ("rebase", "of")
-        case .merge: ("merge", "into")
-        case .cherryPick: ("cherry-pick", "onto")
-        case .revert: ("revert", "on")
+        case .rebase: ("Rebase", "of")
+        case .merge: ("Merge", "into")
+        case .cherryPick: ("Cherry-pick", "onto")
+        case .revert: ("Revert", "on")
         }
         let place = branch.map { " \(preposition) \(shortened($0))" } ?? ""
         let conflicts = switch conflictedFiles {
-        case 0: ""
-        case 1: " 1 file has conflicts."
-        default: " \(conflictedFiles.formatted()) files have conflicts."
+        case 0: "."
+        case 1: " with 1 conflicted file."
+        default: " with \(conflictedFiles.formatted()) conflicted files."
         }
-        return "The \(name)\(place) stopped.\(conflicts)"
+        return "\(name)\(place) stopped\(conflicts)"
     }
 
     private static func on(_ branch: String?) -> String {
-        branch.map { ", \(shortened($0))" } ?? ""
+        branch.map { " (\(shortened($0)))" } ?? ""
     }
 
     private static func files(_ count: Int) -> String {

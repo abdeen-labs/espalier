@@ -87,11 +87,11 @@ struct CommitScreen: View {
     private func failed(_ failure: LinkRequestFailure) -> some View {
         switch failure {
         case .notConnected:
-            CenteredMessage(title: "Not on This iPhone Yet", message: "The commit's files load once your Mac is back.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop)
+            CenteredMessage(title: "Not Synced Yet", message: "Commit files will load once your Mac reconnects.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop)
         case .notFound:
-            CenteredMessage(title: "It's Gone", message: "This commit isn't on your Mac anymore.", systemImage: "questionmark.folder", tint: theme.orange, tiles: .fan)
+            CenteredMessage(title: "Commit Not Found", message: "This commit is no longer on your Mac.", systemImage: "questionmark.folder", tint: theme.orange, tiles: .fan)
         case .failed, .timedOut:
-            CenteredMessage(title: "Couldn't Load It", message: "Your Mac couldn't send this commit.", systemImage: "exclamationmark.triangle", tint: theme.modified, tiles: .tumble) {
+            CenteredMessage(title: "Couldn't Load Commit", message: "Your Mac couldn't send this commit's details.", systemImage: "exclamationmark.triangle", tint: theme.modified, tiles: .tumble) {
                 Button("Try Again") { Task { await load() } }
                     .buttonStyle(.quietCapsule)
             }

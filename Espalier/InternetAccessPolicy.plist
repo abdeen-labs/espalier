@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>ApplicationDescription</key>
-	<string>Espalier is a Git client for the Mac. It connects to your repositories' Git servers, to GitHub when you sign in, to an AI provider only if you set one up, and to a relay only if you pair an iPhone. It has no telemetry or analytics.</string>
+	<string>Espalier is a Git client for macOS. It connects to your repositories' Git servers, to GitHub when you sign in, to an AI provider only if you configure one, and to a relay server only if you pair an iPhone. It has no telemetry or analytics.</string>
 	<key>Website</key>
 	<string>https://espalier.abdeen.dev</string>
 	<key>Connections</key>
@@ -58,9 +58,9 @@
 			<key>Port</key>
 			<string>443</string>
 			<key>Purpose</key>
-			<string>Only if you pair an iPhone in Settings: a relay that passes your work, its diffs, and notifications on to Espalier on the iPhone. They're encrypted on this Mac, and only the iPhone can read them.</string>
+			<string>Used only when you pair an iPhone in Settings. Relays encrypted repository status, diffs, and notifications between this Mac and Espalier for iPhone. All data is end-to-end encrypted on your Mac so only your paired iPhone can read it.</string>
 			<key>DenyConsequences</key>
-			<string>If you deny these connections, a paired iPhone stops getting updates and can't be paired. Everything else works as before.</string>
+			<string>If you deny these connections, you won't be able to pair an iPhone or send updates to a paired iPhone. Everything else in Espalier continues working normally.</string>
 		</dict>
 		<dict>
 			<key>IsIncoming</key>

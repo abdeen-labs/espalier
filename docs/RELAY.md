@@ -1,90 +1,106 @@
-# The relay
+# Relay Protocol
 
-Espalier on a Mac and Espalier on an iPhone talk through a relay, a small
-server in `relay/`. Everything they say is encrypted between them
-(`Packages/EspalierKit/Sources/EspalierLink`), so the relay sees who's
-connected, when, and how much they send, and never what it is. There are no
-accounts: a pairing is a channel, 16 bytes, and a token, both made from the
-key the two devices share. They pair on another, whose name is in the pairing
-code and whose token comes from the code's secret; the Mac closes it once
-they have.
+Espalier for macOS and Espalier for iOS communicate through a lightweight relay
+server (`relay/`). All application payloads are end-to-end encrypted by
+`EspalierLink` (`Packages/EspalierKit/Sources/EspalierLink`), so the relay only
+observes connection metadata, timing, and payload sizes, never repository data or
+notification text.
+
+There are no user accounts. Each pairing derives a 16-byte channel ID and a
+bearer token from the shared key between the Mac and iPhone. Initial pairing
+happens over a temporary channel whose ID is embedded in the QR code and whose
+token is derived from the pairing secret; the Mac closes that channel once the
+handshake completes.
 
 ## Connecting
 
-    GET /v1/channels/<channel>/<side>      (a WebSocket upgrade)
-    Authorization: Bearer <token>
+```
+GET /v1/channels/<channel>/<side>      (WebSocket upgrade)
+Authorization: Bearer <token>
+```
 
-`<channel>` is 22 characters of base64url. `<side>` is `mac` or `phone`.
+`<channel>` is 22 base64url characters. `<side>` is `mac` or `phone`.
 
-- A Mac connecting to a channel that doesn't exist makes it, and the token it
-  brings is the channel's from then on. The relay keeps the token's SHA-256.
-- Anyone else needs that token.
-- A side has one connection: a new one replaces the last, and the other side
-  gets another `peer`.
-- A closed channel can't be made again: a side that was away when it was
-  closed gets 4010 when it connects, for 60 days.
+- Connecting as `mac` to an unknown channel creates it and binds the presented
+  bearer token (stored as a SHA-256 hash) to that channel.
+- Subsequent connections on either side must present the same token.
+- Each side allows one active WebSocket connection at a time; a new connection
+  replaces the previous one and sends an updated `peer` event to the other side.
+- Closed channels cannot be recreated. If the other side reconnects after a
+  channel was closed, the relay responds with close code `4010` for 60 days.
+- Channels are automatically closed if either side has not connected for 30 days.
 
-A refused connection is accepted and then closed with a code, as a client
-can't read an HTTP status off a failed upgrade:
+Because WebSocket clients cannot inspect HTTP status codes on a failed upgrade,
+refused connections are accepted and immediately closed with an application
+close code:
 
-| Code | Why |
+| Code | Meaning |
 |---|---|
-| 4001 | The token isn't the channel's |
-| 4004 | There's no such channel |
-| 4009 | This side connected again |
-| 4010 | The channel was closed |
-| 4029 | Over a limit; trying again later works |
+| `4001` | Invalid token for this channel |
+| `4004` | Channel does not exist |
+| `4009` | Replaced by a newer connection from the same side |
+| `4010` | Channel has been closed (unpaired) |
+| `4029` | Rate limit exceeded; retry later |
 
-What was sent to a connection before it's closed arrives first, if the other
-end takes it within 15 seconds.
+Messages queued before a connection closes are drained first, provided the peer
+reads them within 15 seconds.
 
 ## Messages
 
-Binary messages carry sealed bytes, with a byte before them for what to do:
+Binary frames carry encrypted payloads prefixed with a 1-byte type tag. The
+total frame size limit is 2 MiB (including the prefix byte).
 
-| Byte | From | |
+| Byte | Sender | Behavior |
 |---|---|---|
-| 1 | either | Pass it to the other side if it's connected, else drop it |
-| 2 | Mac | Keep it in place of the last one. The iPhone gets it, as a 2, each time it connects, after `ready` |
+| `1` | `mac` or `phone` | Forward to the other side if connected; otherwise drop. |
+| `2` | `mac` | Store as the channel's latest snapshot, replacing any previous snapshot. Delivered to `phone` (also prefixed with `2`) on each connection immediately after `ready`. |
 
-Text messages are JSON. A message is up to 2 MiB, counting that byte.
+Text frames are JSON control messages.
 
-To the relay:
+### Client to relay
 
-| `type` | From | Fields |
+| `type` | Sender | Fields |
 |---|---|---|
-| `push-token` | iPhone | `kind` (`alert`, `activity-start`, `activity`), `token` (hex, or null to forget it), `environment` (`sandbox`, `production`), `topic` (the app's bundle ID) |
-| `push-alert` | Mac | `sealed` (base64), `collapse` |
-| `push-activity` | Mac | `event` (`start`, `update`, `end`), `sealed` (base64) |
-| `close-channel` | either | Forgets the channel, and closes both sides with 4010 |
+| `push-token` | `phone` | `kind` (`alert`, `activity-start`, `activity`), `token` (hex string, or `null` to unregister), `environment` (`sandbox`, `production`), `topic` (app bundle ID) |
+| `push-alert` | `mac` | `sealed` (base64), `collapse` |
+| `push-activity` | `mac` | `event` (`start`, `update`, `end`), `sealed` (base64) |
+| `close-channel` | `mac` or `phone` | Permanently closes the channel, deletes stored state, and disconnects both sides with `4010` |
 
-From the relay:
+### Relay to client
 
-| `type` | To | Fields |
+| `type` | Recipient | Fields |
 |---|---|---|
-| `ready` | either, first | `peer` (whether the other side is connected), `peerLastSeen` (Unix seconds, absent if never or if it's connected), `pushKinds` (the kinds it has a token for) |
-| `peer` | either | `connected` |
-| `push-kinds` | Mac | `pushKinds` |
+| `ready` | `mac` or `phone` (first message) | `peer` (boolean, whether the other side is connected), `peerLastSeen` (Unix timestamp in seconds; omitted if never seen or currently connected), `pushKinds` (array of registered push token kinds) |
+| `peer` | `mac` or `phone` | `connected` (boolean) |
+| `push-kinds` | `mac` | `pushKinds` (array of registered push token kinds) |
 
-## Pushes
+## Push Notifications
 
-The iPhone decrypts what a push carries. A notification's own text is only
-what shows if that fails:
+Push payloads are encrypted by the Mac and decrypted on the iPhone by the
+notification service extension or widget extension. The alert text in the APNs
+payload is only a fallback shown if decryption fails:
 
-    { "aps": { "alert": { "title": "Espalier", "body": "Something changed on your Mac." },
-               "sound": "default", "mutable-content": 1 },
-      "sealed": "<base64>" }
+```json
+{
+  "aps": {
+    "alert": { "title": "Espalier", "body": "Something changed on your Mac." },
+    "sound": "default",
+    "mutable-content": 1
+  },
+  "sealed": "<base64>"
+}
+```
 
-`collapse` is the `apns-collapse-id`. A Live Activity's content is
-`{ "sealed": "<base64>" }`; one is started with `"attributes-type":
-"WorkActivityAttributes"` and `"attributes": {}`, pushed to the topic
-`<bundle ID>.push-type.liveactivity`. iOS shows one as out of date 30 minutes
-after its last push, and takes it off the Lock Screen 15 minutes after `end`.
-
-A push's `sealed` is at most 4096 characters, and Apple takes 4096 bytes in
-all; `collapse` is at most 64 bytes. A push over that, or over the hourly
-limit, is dropped, as is a push token whose `topic` isn't one the relay pushes
-to. While pushes wait for Apple, a newer `update` replaces the last.
-
-A token Apple says is gone is forgotten, and so is the `activity` token once
-`end` is sent.
+- `collapse` maps to the `apns-collapse-id` header (up to 64 bytes).
+- Live Activity updates use `{ "sealed": "<base64>" }` as `content-state`.
+  Starting an activity sets `"attributes-type": "WorkActivityAttributes"` and
+  `"attributes": {}` on topic `<bundle ID>.push-type.liveactivity`.
+- Live Activities are marked stale 30 minutes after the last update and
+  dismissed from the Lock Screen 15 minutes after an `end` event.
+- `sealed` is capped at 4096 characters (APNs enforces a 4096-byte total payload
+  limit). Payloads exceeding size or hourly rate limits are dropped, as are push
+  tokens for disallowed bundle IDs.
+- If multiple Live Activity `update` pushes queue while waiting on APNs, newer
+  updates replace older ones.
+- Tokens rejected by APNs as invalid or unregistered are automatically removed,
+  and the `activity` token is cleared once an `end` event is sent.

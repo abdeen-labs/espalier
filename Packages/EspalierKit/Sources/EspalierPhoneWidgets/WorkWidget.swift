@@ -18,7 +18,7 @@ public struct WorkWidget: Widget {
                 .containerBackground(for: .widget) { Rectangle().fill(Theme.shared.card) }
         }
         .configurationDisplayName("Work on Your Mac")
-        .description("What's changing, and what needs you.")
+        .description("See active changes and items needing attention on your Mac.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
@@ -112,7 +112,7 @@ struct WorkWidgetView: View {
             case .accessoryInline: Text("Espalier")
             case .accessoryCircular: Image(systemName: "laptopcomputer.and.iphone").font(.title3)
             default:
-                Text(family == .accessoryRectangular ? "Open Espalier to see your work here." : "Your Mac's work shows here once you open Espalier.")
+                Text(family == .accessoryRectangular ? "Open Espalier to sync." : "Open Espalier to view repositories from your Mac.")
                     .font(PhoneFonts.text(15))
                     .foregroundStyle(theme.text2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

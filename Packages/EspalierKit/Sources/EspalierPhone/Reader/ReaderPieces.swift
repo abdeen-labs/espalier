@@ -46,7 +46,7 @@ struct ReaderHeader: View {
 
     private var detail: String {
         if isGone {
-            return "Not changed anymore"
+            return "No longer modified"
         }
         let place = if let old = file.oldPath { "from \(old)" } else { file.folder.isEmpty ? "Top level" : file.folder }
         guard !typeSize.isAccessibilitySize, file.isUncommitted, let changed = file.changedAt else {
@@ -82,18 +82,18 @@ struct DiffFailure: View {
 
     private var title: String {
         switch failure {
-        case .notConnected: "Not on this iPhone yet"
-        case .notFound: "It's gone"
-        case .failed, .timedOut: "Couldn't load it"
+        case .notConnected: "Not synced yet"
+        case .notFound: "File not found"
+        case .failed, .timedOut: "Couldn't load diff"
         }
     }
 
     private var message: String {
         switch failure {
-        case .notConnected: "It loads once your Mac is back."
-        case .notFound: "The file isn't among the changes on your Mac anymore."
-        case .failed: "Git couldn't make its diff on your Mac."
-        case .timedOut: "Your Mac didn't answer in time."
+        case .notConnected: "This diff will load once your Mac reconnects."
+        case .notFound: "This file is no longer in the changed files on your Mac."
+        case .failed: "Git failed to generate this diff on your Mac."
+        case .timedOut: "Your Mac took too long to respond."
         }
     }
 }
@@ -142,26 +142,26 @@ struct OtherDiff: View {
         case .image(let image):
             ImageDiffView(image: image, width: width)
         case .binary:
-            DiffNote(title: "A binary file", message: file.status == .added ? "It's new. There's no text to show." : "It changed. There's no text to show.") { EmptyView() }
+            DiffNote(title: "Binary file", message: file.status == .added ? "New binary file. No text diff available." : "Binary file changed. No text diff available.") { EmptyView() }
         case .submodule(let old, let new):
             submodule(old, new)
         case .tooLarge:
-            DiffNote(title: "Too large to send", message: "Read it in Espalier on your Mac.") { EmptyView() }
+            DiffNote(title: "Diff too large", message: "View this file in Espalier on your Mac.") { EmptyView() }
         case .unrenderable:
-            DiffNote(title: "Its diff can't be shown", message: "Git's text for it isn't in a form Espalier reads.") { EmptyView() }
+            DiffNote(title: "Diff unavailable", message: "Espalier couldn't parse Git's diff output for this file.") { EmptyView() }
         }
     }
 
     private var unchangedText: String {
         switch file.status {
-        case .renamed, .copied: "\(file.status.name) but not changed"
-        case .added, .deleted: "The file is empty"
+        case .renamed, .copied: "\(file.status.name) without changes"
+        case .added, .deleted: "Empty file"
         case .modified, .conflicted: "No content changes"
         }
     }
 
     private func submodule(_ old: String?, _ new: String?) -> some View {
-        DiffNote(title: old == nil ? "A new submodule" : new == nil ? "A removed submodule" : "A submodule at another commit", message: nil) {
+        DiffNote(title: old == nil ? "Submodule added" : new == nil ? "Submodule removed" : "Submodule updated", message: nil) {
             HStack(spacing: 8) {
                 if let old {
                     commit(old, theme.deleted)
@@ -205,7 +205,7 @@ private struct ImageDiffView: View {
                 side(image.old == nil ? "Added" : "After", new, theme.added)
             }
             if image.old == nil, image.new == nil {
-                DiffNote(title: "This image can't be shown", message: nil) { EmptyView() }
+                DiffNote(title: "Image preview unavailable", message: nil) { EmptyView() }
             }
         }
         .padding(15)
@@ -239,7 +239,7 @@ private struct ImageDiffView: View {
                     .frame(maxWidth: .infinity)
                     .accessibilityLabel(title)
             } else {
-                Text("It can't be shown.")
+                Text("Preview unavailable.")
                     .font(PhoneFonts.text(15, relativeTo: .subheadline))
                     .foregroundStyle(theme.text2)
             }

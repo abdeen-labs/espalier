@@ -53,7 +53,7 @@ export function activityNotification(event: ActivityEvent, sealed: string, time:
             // Has iOS make the token that updates this activity.
             "input-push-token": 1,
             // Starting an activity takes an alert.
-            alert: { title: "Espalier", body: "Work is under way on your Mac." },
+            alert: { title: "Espalier", body: "Active changes on your Mac." },
           },
         },
       };

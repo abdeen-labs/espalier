@@ -55,7 +55,7 @@ struct PairPhoneContent: View {
     private var message: String {
         switch state {
         case .preparing, .unreachable, .showingCode: "Open Espalier on your iPhone and scan this code."
-        case .finishing: "Your iPhone answered. Finishing up\u{2026}"
+        case .finishing: "Connecting to your iPhone\u{2026}"
         case .paired, .expired, .failed: " "
         }
     }
@@ -64,7 +64,7 @@ struct PairPhoneContent: View {
         guard case .showingCode(_, let expires) = state else {
             return nil
         }
-        return "It works once, until \(RelativeTime.format(expires, pattern: formatting.timeFormat.rawValue, timeZone: .current))."
+        return "Single-use code. Expires at \(RelativeTime.format(expires, pattern: formatting.timeFormat.rawValue, timeZone: .current))."
     }
 
     @ViewBuilder
@@ -75,21 +75,21 @@ struct PairPhoneContent: View {
         case .showingCode(let url, _):
             PairingCodeView(url: url)
         case .unreachable:
-            CenteredMessage("Can't reach the relay", systemImage: "wifi.slash", description: "Check your internet connection. Espalier keeps trying.")
+            CenteredMessage("Can't reach relay server", systemImage: "wifi.slash", description: "Check your internet connection. Espalier will keep trying.")
         case .paired(let name):
             CenteredMessage(
-                "\(name) is paired",
+                "\(name) Paired",
                 systemImage: "checkmark",
-                description: "Your work shows on it now, and Espalier keeps it current.",
+                description: "Your repositories and changes will now sync to this iPhone.",
                 tint: Color(espalier: Palette.success)
             )
         case .expired:
-            CenteredMessage("This code expired", systemImage: "clock", description: "Get a new one when your iPhone's ready.")
+            CenteredMessage("Code expired", systemImage: "clock", description: "Generate a new code when you're ready to pair.")
         case .failed:
             CenteredMessage(
                 "Couldn't pair your iPhone",
                 systemImage: "exclamationmark.triangle",
-                description: "Try again with a new code.",
+                description: "Generate a new code to try again.",
                 tint: Color(espalier: Palette.warningMark)
             )
         }

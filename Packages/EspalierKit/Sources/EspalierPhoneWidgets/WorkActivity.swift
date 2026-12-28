@@ -139,7 +139,7 @@ struct ActivityRows: View {
             }
             .opacity(state.isStale ? 0.6 : 1)
         } else {
-            Text("Open Espalier to see it.")
+            Text("Open Espalier to view changes.")
                 .font(PhoneFonts.text(15))
                 .foregroundStyle(theme.text2)
                 .frame(maxWidth: .infinity, alignment: .leading)

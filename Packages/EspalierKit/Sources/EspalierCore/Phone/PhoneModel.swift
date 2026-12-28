@@ -196,7 +196,7 @@ public final class PhoneModel {
             )
             activity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep,
-                reason: "Keeping a paired iPhone current"
+                reason: "Syncing with paired iPhone"
             )
         }
         app?.phonePairingsDidChange()

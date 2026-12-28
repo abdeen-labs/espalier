@@ -252,7 +252,7 @@ extension DiffRenderer {
         case .noNewline:
             return ("No newline at end of file", nil, false)
         case .hiddenCharacters:
-            return ("Hidden characters here make text read in another order than it runs.", nil, false)
+            return ("Contains hidden bidirectional Unicode characters that may alter text order.", nil, false)
         case .omitted(let count):
             return ("\(count) more lines on your Mac", nil, false)
         case .line:

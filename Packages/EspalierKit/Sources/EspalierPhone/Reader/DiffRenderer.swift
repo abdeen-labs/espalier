@@ -151,7 +151,7 @@ nonisolated final class DiffRenderer: @unchecked Sendable {
             drawNote("No newline at end of file", theme.text3, in: context, frame, x: columns.code)
         case .hiddenCharacters:
             fill(context, frame, theme.modified.alpha(0.14, 0.14))
-            for (index, text) in ["Hidden characters here make text", "read in another order than it runs."].enumerated() {
+            for (index, text) in ["Contains hidden bidirectional Unicode", "characters that may alter text order."].enumerated() {
                 drawNote(text, theme.modified, in: context, CGRect(x: 0, y: frame.minY + 8 + CGFloat(index) * lineHeight, width: frame.width, height: lineHeight), x: 15)
             }
         case .omitted(let count):

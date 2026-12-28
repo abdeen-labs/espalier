@@ -117,7 +117,7 @@ struct PairScreen: View {
         case .pairing(let macName):
             VStack(spacing: 16) {
                 ArcSpinner(size: 34)
-                finderText("Pairing with \(macName)", nil)
+                finderText("Pairing with \(macName)\u{2026}", nil)
             }
         case .failed(let failure, let macName):
             VStack(spacing: 18) {
@@ -131,7 +131,7 @@ struct PairScreen: View {
                 EmptyView()
             case .undecided:
                 VStack(spacing: 18) {
-                    finderText("Scan with the camera", "Espalier uses it only to read the code.")
+                    finderText("Camera Access Needed", "Espalier uses your camera to scan the pairing code.")
                     Button("Continue") {
                         Task { camera = await CameraAccess.request() }
                     }
@@ -139,7 +139,7 @@ struct PairScreen: View {
                 }
             case .denied:
                 VStack(spacing: 16) {
-                    finderText("Espalier can't use the camera", "Allow it in Settings, or scan the code with the Camera app.")
+                    finderText("Camera Access Denied", "Allow camera access in Settings, or scan the QR code with the Camera app.")
                     Button("Open Settings") {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             openURL(url)
@@ -159,7 +159,7 @@ struct PairScreen: View {
 
     private var noCamera: some View {
         VStack(spacing: 18) {
-            finderText("There's no camera here", isBadPaste ? "What's on the clipboard isn't a pairing link." : "Copy the link on your Mac and paste it.")
+            finderText("No Camera Available", isBadPaste ? "The clipboard doesn't contain a valid pairing link." : "Copy the pairing link on your Mac and paste it here.")
             pasteButton
         }
     }
@@ -194,19 +194,19 @@ struct PairScreen: View {
 
     private static func title(_ failure: PairingFailure) -> String {
         switch failure {
-        case .codeExpired: "That code is used up"
-        case .noAnswer: "Your Mac didn't answer"
-        case .noConnection: "Can't connect"
-        case .failed: "Couldn't pair"
+        case .codeExpired: "Code Expired"
+        case .noAnswer: "Mac Didn't Respond"
+        case .noConnection: "No Connection"
+        case .failed: "Pairing Failed"
         }
     }
 
     private static func message(_ failure: PairingFailure, macName: String) -> String {
         switch failure {
-        case .codeExpired: "Show a new one on \(macName)."
-        case .noAnswer: "Keep the code open on \(macName), and scan it again."
-        case .noConnection: "Check that this iPhone is online."
-        case .failed: "Show a new code on \(macName)."
+        case .codeExpired: "Generate a new code on \(macName)."
+        case .noAnswer: "Make sure the pairing code is still open on \(macName) and try again."
+        case .noConnection: "Check your internet connection and try again."
+        case .failed: "Generate a new code on \(macName) and try again."
         }
     }
 
@@ -215,9 +215,9 @@ struct PairScreen: View {
     @ViewBuilder
     private var note: some View {
         if let name = model.endedMacName {
-            noteCard("Unpaired from \(name)", "Everything it sent was deleted from this iPhone.", "xmark.circle.fill", theme.orange)
+            noteCard("Unpaired from \(name)", "All cached data was removed from this iPhone.", "xmark.circle.fill", theme.orange)
         } else {
-            noteCard("No account needed", "Your code is encrypted on the Mac, and only this iPhone can read it.", "lock.fill", theme.added)
+            noteCard("End-to-End Encrypted", "No account required. Your code is encrypted on your Mac so only this iPhone can read it.", "lock.fill", theme.added)
         }
     }
 

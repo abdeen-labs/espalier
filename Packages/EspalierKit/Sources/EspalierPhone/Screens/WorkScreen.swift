@@ -127,7 +127,7 @@ struct WorkScreen: View {
     @ViewBuilder
     private func fileRows(_ files: [WorkFile]) -> some View {
         if files.isEmpty {
-            CenteredMessage(title: "No Changes", message: "It has nothing its base doesn't.", systemImage: "checkmark", tint: theme.added, tiles: .rise)
+            CenteredMessage(title: "No Changes", message: "No differences from the base branch.", systemImage: "checkmark", tint: theme.added, tiles: .rise)
                 .padding(.top, 48)
         }
         ForEach(FileGroup.rows(files)) { row in
@@ -154,9 +154,9 @@ struct WorkScreen: View {
         Group {
             switch failure {
             case .notFound:
-                CenteredMessage(title: "It's Gone", message: "This worktree isn't on your Mac anymore.", systemImage: "questionmark.folder", tint: theme.orange, tiles: .fan)
+                CenteredMessage(title: "Worktree Removed", message: "This worktree is no longer on your Mac.", systemImage: "questionmark.folder", tint: theme.orange, tiles: .fan)
             case .failed, .timedOut:
-                CenteredMessage(title: "Couldn't Load It", message: "Your Mac couldn't send this work.", systemImage: "exclamationmark.triangle", tint: theme.modified, tiles: .tumble) {
+                CenteredMessage(title: "Couldn't Load Changes", message: "Your Mac couldn't send the files for this worktree.", systemImage: "exclamationmark.triangle", tint: theme.modified, tiles: .tumble) {
                     Button("Try Again") {
                         failure = nil
                         Task { await refresh() }
@@ -169,7 +169,7 @@ struct WorkScreen: View {
                         .frame(maxWidth: .infinity)
                         .padding(.top, 80)
                 } else {
-                    CenteredMessage(title: "Not on This iPhone Yet", message: "Its files load once your Mac is back.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop)
+                    CenteredMessage(title: "Not Synced Yet", message: "Files will load once your Mac reconnects.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop)
                 }
             }
         }
@@ -225,7 +225,7 @@ private struct WorkHeader: View {
         case (let commits?, true): "\(commits) and uncommitted changes since \(base)"
         case (let commits?, false): "\(commits) since \(base)"
         case (nil, true): "Uncommitted changes since \(base)"
-        case (nil, false): "Nothing since \(base)"
+        case (nil, false): "No changes since \(base)"
         }
     }
 }
@@ -341,7 +341,7 @@ struct FileRow: View {
 
     private var note: (text: String, color: ThemeColor)? {
         if hasMark, file.mark == .changedSince {
-            ("Changed since you viewed it", theme.orange)
+            ("Changed since viewed", theme.orange)
         } else if let old = file.oldPath {
             ("from \(old)", theme.text3)
         } else {

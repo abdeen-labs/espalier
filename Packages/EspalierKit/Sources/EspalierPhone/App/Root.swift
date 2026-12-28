@@ -130,8 +130,8 @@ private struct QuestionView: View {
         case .pair(let code, let replacing):
             QuestionCard(
                 title: "Pair with \(code.macName)?",
-                message: "Do this only if you just made the code, on your own Mac."
-                    + (replacing.map { " It takes the place of \($0), and everything \($0) sent is deleted from this iPhone." } ?? ""),
+                message: "Only pair with a code you just generated on your Mac."
+                    + (replacing.map { " This replaces \($0) and deletes its cached data from this iPhone." } ?? ""),
                 cancel: dismiss
             ) {
                 Button("Pair") { model.pair(with: code) }
@@ -141,7 +141,7 @@ private struct QuestionView: View {
             }
         case .unpair(let name):
             QuestionCard(
-                title: "Unpair from \(name)?", message: "Everything it sent is deleted from this iPhone. To pair again, scan a new code.", cancel: dismiss
+                title: "Unpair from \(name)?", message: "All cached data from \(name) will be deleted from this iPhone. You can pair again anytime by scanning a new code.", cancel: dismiss
             ) {
                 Button("Unpair") { model.end(.byUser) }
                     .buttonStyle(PillowButtonStyle(kind: .destructive))
@@ -150,7 +150,7 @@ private struct QuestionView: View {
             }
         case .notifications:
             QuestionCard(
-                title: "Know When Work Needs You?", message: "Your Mac can tell you when an agent goes quiet, or when checks fail.", cancel: dismiss
+                title: "Enable Notifications?", message: "Get notified when changes pause, checks fail, or a rebase stops.", cancel: dismiss
             ) {
                 Button("Turn On Notifications") {
                     dismiss()
@@ -161,7 +161,7 @@ private struct QuestionView: View {
                     .buttonStyle(.quietPillow)
             }
         case .badLink:
-            QuestionCard(title: "That Isn't a Pairing Code", message: "Show a new code in Espalier's settings on your Mac, and scan that.", cancel: dismiss) {
+            QuestionCard(title: "Invalid Pairing Code", message: "Open Settings \u{25B8} iPhone in Espalier on your Mac to generate a new code.", cancel: dismiss) {
                 Button("OK", action: dismiss)
                     .buttonStyle(.pillow)
             }

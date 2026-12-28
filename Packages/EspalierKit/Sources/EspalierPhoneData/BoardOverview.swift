@@ -73,13 +73,13 @@ public struct BoardOverview: Sendable, Equatable {
             return needsYou.count == 1 ? "1 more needs you" : "\(needsYou.count) more need you"
         }
         if unseenCount > 0 {
-            return "\(unseenCount) changed since you last looked"
+            return "\(unseenCount) updated since last viewed"
         }
         if !waiting.isEmpty, !(changing.isEmpty && needsYou.isEmpty) {
             return "\(waiting.count) waiting on checks"
         }
         if needsYou.isEmpty {
-            return changing.isEmpty && waiting.isEmpty ? "Everything is clean and in sync" : "Nothing needs you"
+            return changing.isEmpty && waiting.isEmpty ? "Everything is clean and up to date" : "Nothing needs you"
         }
         guard isAway else {
             return "Nothing is changing"

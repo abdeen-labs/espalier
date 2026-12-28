@@ -36,7 +36,7 @@ struct ReaderScreen: View {
                 bottomBar(reader)
             } else if failure != nil {
                 CenteredMessage(
-                    title: "Not on This iPhone Yet", message: "Its diffs load once your Mac is back.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop
+                    title: "Not Synced Yet", message: "Diffs will load once your Mac reconnects.", systemImage: "moon.zzz.fill", tint: theme.violet, tiles: .drop
                 )
                 .frame(maxHeight: .infinity)
             } else {
@@ -176,7 +176,7 @@ struct ReaderScreen: View {
                     .labelStyle(TightLabelStyle())
             }
             .buttonStyle(.quietPillow)
-            .accessibilityHint("Marks it not viewed")
+            .accessibilityHint("Marks this file as not viewed")
         } else {
             Button("Mark Viewed", action: markViewed)
                 .buttonStyle(.pillow)
@@ -193,7 +193,7 @@ struct ReaderScreen: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button("Show") { reader?.showNewer(section.id) }
                 .buttonStyle(PillowButtonStyle(kind: .quiet, height: 36, fills: false))
-                .accessibilityLabel("Show the new version")
+                .accessibilityLabel("Show updated diff")
         }
         .padding(.leading, 18)
         .padding(.trailing, 9)

@@ -46,18 +46,18 @@ struct HomeScreen: View {
         if let board = link.board, let overview = link.overview {
             if board.isStatusOff {
                 message(
-                    "Status Is Off on Your Mac", "Turn on repository status in Espalier's settings on \(link.pairing.peerName) to see its work here.",
+                    "Status Tracking Is Off", "Turn on repository status in Espalier Settings on \(link.pairing.peerName) to view changes here.",
                     "eye.slash", theme.violet, .fan
                 )
             } else if overview.sections.isEmpty {
                 if board.checkingCount > 0 {
-                    message("Checking", "Your Mac is looking through \(counted(board.checkingCount, "repository", "repositories")).", "magnifyingglass", theme.blue, .drop)
+                    message("Checking Repositories", "Scanning \(counted(board.checkingCount, "repository", "repositories")) on \(link.pairing.peerName).", "magnifyingglass", theme.blue, .drop)
                 } else {
                     message(
                         "All Quiet",
                         board.quietRepositoryCount == 0
-                            ? "Repositories you add to Espalier on \(link.pairing.peerName) show up here once there's work in them."
-                            : "Everything on \(link.pairing.peerName) is clean and in sync.",
+                            ? "Repositories added to Espalier on \(link.pairing.peerName) will appear here when they have active changes."
+                            : "All repositories on \(link.pairing.peerName) are clean and up to date.",
                         "checkmark", theme.added, .rise
                     )
                 }
@@ -78,7 +78,7 @@ struct HomeScreen: View {
                 footer(board)
             }
         } else if link.isLoaded {
-            message("Waiting for Your Mac", "Its work shows here once \(link.pairing.peerName) sends it.", "laptopcomputer", theme.blue, .drop)
+            message("Waiting for \(link.pairing.peerName)", "Your repositories will appear here once your Mac syncs.", "laptopcomputer", theme.blue, .drop)
         }
     }
 
@@ -99,7 +99,7 @@ struct HomeScreen: View {
     private func footer(_ board: Board) -> some View {
         let lines = [
             board.checkingCount > 0 ? "Checking \(counted(board.checkingCount, "more repository", "more repositories"))" : nil,
-            board.quietRepositoryCount > 0 ? "\(counted(board.quietRepositoryCount, "other repository is", "other repositories are")) clean and in sync" : nil,
+            board.quietRepositoryCount > 0 ? "\(counted(board.quietRepositoryCount, "other repository", "other repositories")) clean and up to date" : nil,
         ].compactMap(\.self)
         if !lines.isEmpty {
             Text(lines.joined(separator: "\n"))
@@ -210,22 +210,22 @@ struct StatusBanner: View {
     }
 
     private var content: (title: String, message: String, systemImage: String, tint: ThemeColor)? {
-        let was = link.board == nil ? "" : "This is how everything was then. "
+        let was = link.board == nil ? "" : "Showing the last snapshot. "
         switch link.status {
         case .live, .connecting:
             return nil
         case .away(let absence):
             let time = absence.since.map { " " + RelativeWording.when($0, now: now) } ?? ""
             return switch absence.reason {
-            case .asleep: ("Your Mac fell asleep\(time)", was + "It updates when the Mac wakes.", "moon.zzz.fill", theme.violet)
-            case .quit: ("Espalier quit on your Mac\(time)", was + "It updates when Espalier opens there.", "power", theme.orange)
-            case nil: ("Your Mac went offline\(time)", was + "It updates when the Mac is back.", "wifi.slash", theme.orange)
+            case .asleep: ("Your Mac went to sleep\(time)", was + "Updates will resume when your Mac wakes.", "moon.zzz.fill", theme.violet)
+            case .quit: ("Espalier closed on your Mac\(time)", was + "Updates will resume when Espalier opens.", "power", theme.orange)
+            case nil: ("Your Mac went offline\(time)", was + "Updates will resume when your Mac reconnects.", "wifi.slash", theme.orange)
             }
         case .offline:
             let time = link.board.map { " from " + RelativeWording.at($0.asOf, now: now) } ?? ""
-            return ("No Internet Connection", time.isEmpty ? "It connects once the iPhone is back online." : "This is\(time). It updates once the iPhone is back online.", "wifi.slash", theme.orange)
+            return ("No Internet Connection", time.isEmpty ? "Will connect when your iPhone is back online." : "Showing snapshot\(time). Updates will resume when back online.", "wifi.slash", theme.orange)
         case .unreachable:
-            return ("Can't Reach the Relay", "Your iPhone is online, but the server between it and your Mac doesn't answer.", "exclamationmark.icloud", theme.modified)
+            return ("Can't Reach Relay Server", "Your iPhone is online, but the relay server isn't responding.", "exclamationmark.icloud", theme.modified)
         }
     }
 }
@@ -281,7 +281,7 @@ struct WorkCardView: View {
                     Circle()
                         .fill(theme.accent)
                         .frame(width: 9, height: 9)
-                        .accessibilityLabel("Changed since you last looked")
+                        .accessibilityLabel("Updated since last viewed")
                         .transition(.scale.combined(with: .opacity))
                 }
             }

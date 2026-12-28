@@ -83,8 +83,8 @@ struct SettingsScreen: View {
                     .font(PhoneFonts.text(17, .semibold))
                     .foregroundStyle(theme.text)
                 Text(model.push.permission == .allowed
-                    ? "Your Mac tells you when work goes quiet or needs you. Choose what for in Espalier's settings there."
-                    : "Turn them on to hear when work goes quiet or needs you.")
+                    ? "Notifications are active. Choose which alerts to send in Espalier Settings \u{25B8} iPhone on your Mac."
+                    : "Enable notifications to get alerts when work pauses or needs attention.")
                     .font(PhoneFonts.text(15, relativeTo: .subheadline))
                     .foregroundStyle(theme.text2)
             }
