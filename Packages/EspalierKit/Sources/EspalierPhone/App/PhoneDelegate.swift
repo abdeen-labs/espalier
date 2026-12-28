@@ -67,17 +67,30 @@ public final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotific
         model.push.setToken(nil, for: .alert)
     }
 
-    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    // These answer through their completion handlers, on the main thread:
+    // UIKit ends the app if a tap's is called on another, as the `async`
+    // forms do.
+
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void
+    ) {
         let work = PushReading.work(notification.request.content.userInfo)
-        return await MainActor.run {
+        Task { @MainActor in
             // What it's about is on screen already.
-            work != nil && model.path.last?.work == work ? [] : [.banner, .list, .sound]
+            completionHandler(work != nil && model.path.last?.work == work ? [] : [.banner, .list, .sound])
         }
     }
 
-    public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        if let work = PushReading.work(response.notification.request.content.userInfo) {
-            await MainActor.run { model.show(work) }
+    public nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+    ) {
+        let work = PushReading.work(response.notification.request.content.userInfo)
+        Task { @MainActor in
+            if let work {
+                model.show(work)
+            }
+            completionHandler()
         }
     }
 
