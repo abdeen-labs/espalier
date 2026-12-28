@@ -28,9 +28,12 @@ const maximumMessageSize = 2 * 1024 * 1024;
 const minute = 60_000;
 const hour = 60 * minute;
 const day = 24 * hour;
-/** How often connected channels are marked as used, and unused ones deleted. */
+/** How often connected channels are marked as used, and inactive ones closed. */
 const sweepInterval = 10 * minute;
-const unusedLifetime = 60 * day;
+/** How long a pairing lasts without its Mac, or without its iPhone. */
+const inactiveLifetime = 30 * day;
+/** How long a closed channel's name is kept, for a side that was away. */
+const closedLifetime = 60 * day;
 const unpairedLifetime = day;
 /** The most pushes that wait for one channel. */
 const pendingPushLimit = 16;
@@ -152,14 +155,18 @@ export class Relay {
     this.store.close();
   }
 
-  /** Marks connected channels as used, and deletes those that aren't. */
+  /** Marks connected channels as used, deletes the unpaired, and closes the inactive, which unpairs them. */
   sweep() {
     this.touchConnected();
     const now = this.now();
-    const deleted = this.store.deleteUnused(now - unusedLifetime, now - unpairedLifetime);
+    const deleted = this.store.deleteUnpaired(now - unpairedLifetime);
     if (deleted > 0) {
-      log.info("Deleted unused channels", { channels: deleted });
+      log.info("Deleted unpaired channels", { channels: deleted });
     }
+    for (const id of this.store.inactiveChannels(now - inactiveLifetime)) {
+      this.closeChannel(id);
+    }
+    this.store.forgetClosed(now - closedLifetime);
     for (const limiter of [this.newChannels, this.failures, this.bytes, this.messages, this.connections, this.pushCounts]) {
       limiter.prune();
     }

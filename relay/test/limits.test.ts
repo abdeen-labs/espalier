@@ -99,7 +99,7 @@ test("an IPv6 address counts as its /64", () => {
   expect(addressKey("::1")).toBe("0:0:0:0");
 });
 
-test("unused channels are deleted: unpaired ones after a day, others after 60", async () => {
+test("unpaired channels are deleted after a day, and paired ones aren't", async () => {
   const clock = new Clock();
   const relay = startRelay({ now: clock.now });
 
@@ -125,11 +125,39 @@ test("unused channels are deleted: unpaired ones after a day, others after 60", 
   await connect(relay, "phone", open);
   const { client } = await connect(relay, "phone", paired.pair);
   await client.close();
+});
 
-  clock.advance({ days: 59 });
+test.each(["mac", "phone"] as const)("a pairing ends after 30 days without its %s, for both sides", async (away) => {
+  const stays = away === "mac" ? "phone" : "mac";
+  const clock = new Clock();
+  const relay = startRelay({ now: clock.now });
+  const paired = await connectBoth(relay);
+  paired.mac.sendSnapshot(Buffer.from("kept"));
+  await paired[away].close();
+
+  clock.advance({ days: 29 });
   relay.sweep();
-  await (await connect(relay, "phone", paired.pair)).client.close();
+  // Coming back starts the 30 days again.
+  await (await connect(relay, away, paired.pair)).client.close();
+  clock.advance({ days: 29 });
+  relay.sweep();
+  await (await connect(relay, away, paired.pair)).client.close();
+
+  clock.advance({ days: 30, minutes: 1 });
+  relay.sweep();
+  expect(await paired[stays].closed).toBe(4010);
+  // The one that was away learns of it, and a Mac can't make it again.
+  expect(await new Client(relay.port, away, paired.pair).closed).toBe(4010);
   clock.advance({ days: 60, minutes: 1 });
   relay.sweep();
-  expect(await refusal(paired.pair)).toBe(4004);
+  expect(await new Client(relay.port, "phone", paired.pair).closed).toBe(4004);
+});
+
+test("a pairing both sides stay connected to doesn't end", async () => {
+  const clock = new Clock();
+  const relay = startRelay({ now: clock.now });
+  const { pair } = await connectBoth(relay);
+  clock.advance({ days: 90 });
+  relay.sweep();
+  await connect(relay, "phone", pair);
 });

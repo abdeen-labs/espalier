@@ -105,24 +105,35 @@ export class Store {
     return this.db.query("SELECT 1 FROM closed_channels WHERE id = ?").get(id) !== null;
   }
 
+  /** The channels that one side, or both, hasn't been connected to since `since`. */
+  inactiveChannels(since: number): string[] {
+    return this.db
+      .query<{ id: string }, [number]>(
+        "SELECT id FROM channels WHERE min(ifnull(mac_seen, created), ifnull(phone_seen, created)) < ?",
+      )
+      .all(since)
+      .map(({ id }) => id);
+  }
+
   /**
-   * Deletes the channels nobody connected to since `unusedSince`; those
-   * since `unpairedSince` that no iPhone ever connected to, or that have
-   * neither a snapshot nor a push token, as a pairing code's; and the names
-   * of channels closed before `unusedSince`. Returns how many channels.
+   * Deletes the channels nobody connected to since `since` that no iPhone
+   * ever connected to, or that have neither a snapshot nor a push token, as
+   * a pairing code's. Returns how many.
    */
-  deleteUnused(unusedSince: number, unpairedSince: number): number {
-    const { changes } = this.db
+  deleteUnpaired(since: number): number {
+    return this.db
       .query(
-        `DELETE FROM channels WHERE max(created, ifnull(mac_seen, 0), ifnull(phone_seen, 0)) < ?1
-         OR (max(created, ifnull(mac_seen, 0), ifnull(phone_seen, 0)) < ?2 AND (
+        `DELETE FROM channels WHERE max(created, ifnull(mac_seen, 0), ifnull(phone_seen, 0)) < ? AND (
            phone_seen IS NULL
            OR (id NOT IN (SELECT channel FROM snapshots) AND id NOT IN (SELECT channel FROM push_tokens))
-         ))`,
+         )`,
       )
-      .run(unusedSince, unpairedSince);
-    this.db.query("DELETE FROM closed_channels WHERE closed < ?").run(unusedSince);
-    return changes;
+      .run(since).changes;
+  }
+
+  /** Forgets the names of the channels closed before `before`. */
+  forgetClosed(before: number) {
+    this.db.query("DELETE FROM closed_channels WHERE closed < ?").run(before);
   }
 
   // Snapshots
