@@ -16,6 +16,16 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11] - 2026-12-28
+
+### Added
+
+- Show Espalier in the menu bar: what's changing, with its branches and line counts, what needs you, and whether your iPhone is connected. Click a row to open that work. While no window is open, Espalier leaves the Dock.
+- Keep Espalier running after you quit, so your iPhone stays current: ⌘Q closes the window, and Quit Espalier in the menu bar quits completely. Without the menu bar item, quit from the Dock icon once the window is closed.
+- Open Espalier at login, always in the background and never with a window.
+
+All three are off until you turn them on in Settings ▸ Advanced.
+
 ## [1.10.2] - 2026-12-28
 
 ### Fixed
@@ -458,7 +468,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11...HEAD
+[1.11]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...v1.11
 [1.10.2]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/abdeen-labs/espalier/compare/v1.10...v1.10.1
 [1.10]: https://github.com/abdeen-labs/espalier/compare/v1.9...v1.10
