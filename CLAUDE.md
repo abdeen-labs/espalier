@@ -43,7 +43,9 @@ scripts/                     fetch-git.sh, embed-git.sh, git-version, git-checks
                              publish-release.sh, changelog.sh, dmg/ for the DMG's window
                              (docs/RELEASING.md).
 Vendor/git/                  The bundled git (gitignored, installed by scripts/fetch-git.sh).
-docs/                        Design, releasing.
+relay/                       The server the Mac and the iPhone app talk through: TypeScript on Bun
+                             (its README, docs/RELAY.md).
+docs/                        Design, releasing, the relay's protocol.
 ```
 
 Reference source, shared by every session and worktree:
@@ -85,6 +87,18 @@ App build:
 ```bash
 xcodebuild -project Espalier.xcodeproj -scheme Espalier -configuration Debug -derivedDataPath DerivedData build
 ```
+
+Relay, in `relay/`:
+
+```bash
+bun install
+bun test
+bun run check
+bun run dev
+```
+
+`RelayTests` in EspalierLinkTests runs the Swift client against a relay that's
+up: `ESPALIER_RELAY_URL=http://localhost:8080 swift test --filter RelayTests`.
 
 Performance tests are opt-in and need a large clone: clone microsoft/vscode
 into `/tmp/espalier-ref/vscode`, run `ESPALIER_PERF_REPO=/tmp/espalier-ref/vscode

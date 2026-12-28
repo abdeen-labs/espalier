@@ -40,6 +40,8 @@ public actor RelayConnection {
     private var isReady = false
     private var failures = 0
     private var running: Task<Void, Never>?
+    /// The connection now, or being made; ends with why the relay closed it.
+    private var connecting: Task<RelayRefusal?, Never>?
     private var retryWait: Task<Void, Never>?
 
     public init(_ endpoint: RelayEndpoint, session: URLSession = .shared, pingInterval: Duration = .seconds(25)) {
@@ -60,6 +62,7 @@ public actor RelayConnection {
     /// Disconnects for good. `events` ends.
     public func stop() {
         running?.cancel()
+        connecting?.cancel()
         retryWait?.cancel()
         socket?.cancel(with: .normalClosure, reason: nil)
         continuation.finish()
@@ -97,9 +100,15 @@ public actor RelayConnection {
         try await send(.pushActivity(event, sealed: sealed))
     }
 
-    /// Makes the relay forget the channel, for unpairing.
+    /// Makes the relay forget the channel, for unpairing. Returns once it
+    /// has: `stop()` can lose what was sent just before it. Throws when the
+    /// connection ends before the relay says so.
     public func closeChannel() async throws {
+        let connection = connecting
         try await send(.closeChannel)
+        guard await connection?.value == .closed else {
+            throw LinkError.notConnected
+        }
     }
 
     private func sendBinary(_ kind: RelayFrameKind, _ sealed: Data) async throws {
@@ -123,7 +132,9 @@ public actor RelayConnection {
 
     private func run() async {
         while !Task.isCancelled {
-            let refusal = await connectOnce()
+            let connection = Task { await connectOnce() }
+            connecting = connection
+            let refusal = await connection.value
             if Task.isCancelled {
                 break
             }

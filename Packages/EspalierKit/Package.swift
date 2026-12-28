@@ -207,7 +207,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EspalierLinkTests",
-            dependencies: ["EspalierLink"],
+            dependencies: ["EspalierLink", "TestSupport"],
             swiftSettings: common
         ),
         .testTarget(

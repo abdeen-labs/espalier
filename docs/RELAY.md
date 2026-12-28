@@ -19,7 +19,10 @@ they have.
 - A Mac connecting to a channel that doesn't exist makes it, and the token it
   brings is the channel's from then on. The relay keeps the token's SHA-256.
 - Anyone else needs that token.
-- A side has one connection: a new one replaces the last.
+- A side has one connection: a new one replaces the last, and the other side
+  gets another `peer`.
+- A closed channel can't be made again: a side that was away when it was
+  closed gets 4010 when it connects, for 60 days.
 
 A refused connection is accepted and then closed with a code, as a client
 can't read an HTTP status off a failed upgrade:
@@ -32,6 +35,9 @@ can't read an HTTP status off a failed upgrade:
 | 4010 | The channel was closed |
 | 4029 | Over a limit; trying again later works |
 
+What was sent to a connection before it's closed arrives first, if the other
+end takes it within 15 seconds.
+
 ## Messages
 
 Binary messages carry sealed bytes, with a byte before them for what to do:
@@ -41,7 +47,7 @@ Binary messages carry sealed bytes, with a byte before them for what to do:
 | 1 | either | Pass it to the other side if it's connected, else drop it |
 | 2 | Mac | Keep it in place of the last one. The iPhone gets it, as a 2, each time it connects, after `ready` |
 
-Text messages are JSON.
+Text messages are JSON. A message is up to 2 MiB, counting that byte.
 
 To the relay:
 
@@ -72,5 +78,13 @@ what shows if that fails:
 `collapse` is the `apns-collapse-id`. A Live Activity's content is
 `{ "sealed": "<base64>" }`; one is started with `"attributes-type":
 "WorkActivityAttributes"` and `"attributes": {}`, pushed to the topic
-`<bundle ID>.push-type.liveactivity`. A token Apple says is gone is
-forgotten.
+`<bundle ID>.push-type.liveactivity`. iOS shows one as out of date 30 minutes
+after its last push, and takes it off the Lock Screen 15 minutes after `end`.
+
+A push's `sealed` is at most 4096 characters, and Apple takes 4096 bytes in
+all; `collapse` is at most 64 bytes. A push over that, or over the hourly
+limit, is dropped, as is a push token whose `topic` isn't one the relay pushes
+to. While pushes wait for Apple, a newer `update` replaces the last.
+
+A token Apple says is gone is forgotten, and so is the `activity` token once
+`end` is sent.
