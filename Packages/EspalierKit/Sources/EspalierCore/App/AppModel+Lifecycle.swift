@@ -30,6 +30,7 @@ extension AppModel {
         case .loaded(let document):
             apply(document)
             worktreeActivity.apply(savedActivity)
+            saveTasks.append(Task { await self.removeUnusedGitHubCaches(document) })
         case .recovered(let document, let movedAside):
             apply(document)
             worktreeActivity.apply(savedActivity)

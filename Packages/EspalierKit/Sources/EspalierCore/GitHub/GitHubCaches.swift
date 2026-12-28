@@ -1,6 +1,7 @@
 // Pull requests, issues, and mentionable users are kept in JSON files under
 // `~/Library/Caches/dev.abdeen.espalier/<kind>/<id>.json`, which may be
-// deleted at any time and rebuild from the API.
+// deleted at any time and rebuild from the API. The files of GitHub
+// repositories the list no longer refers to are deleted.
 
 import EspalierSupport
 import Foundation
@@ -92,11 +93,25 @@ actor GitHubCacheFiles {
         lastWritten[key] = revision
         try? FileManager.default.removeItem(at: url)
     }
+
+    /// Removes the files of every GitHub repository but `ids`, those the
+    /// list referred to at `revision`. A file written since stays.
+    func removeUnused(in directories: AppDirectories, keeping ids: Set<Int>, revision: UInt64) {
+        for kind in GitHubCacheKind.allCases {
+            let directory = directories.cacheDirectory(kind.rawValue)
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
+            for name in names where name.hasSuffix(".json") {
+                if let id = Int(name.dropLast(".json".count)), !ids.contains(id) {
+                    remove(kind.url(in: directories, gitHubRepositoryID: id), revision: revision)
+                }
+            }
+        }
+    }
 }
 
 /// The kinds of GitHub cache, each a directory of files named by the GitHub
 /// repository's ID in the repository list (`GitHubRepository.dbID`).
-enum GitHubCacheKind: String {
+enum GitHubCacheKind: String, CaseIterable {
     case pullRequests = "pull-requests"
     case issues
     case mentionables

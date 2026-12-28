@@ -158,6 +158,67 @@ struct RepositoryAccountsTests {
         await settle(app, harness)
     }
 
+    // MARK: Cache files
+
+    @Test("only unused cache files are removed, and none written since the list was read")
+    func removesOnlyUnusedFiles() async throws {
+        let caches = URL(filePath: try createTempDirectory(), directoryHint: .isDirectory)
+        let directories = AppDirectories(applicationSupport: caches, caches: caches)
+        let files = GitHubCacheFiles()
+        for kind in GitHubCacheKind.allCases {
+            for id in [1, 2] {
+                await files.write([id], to: kind.url(in: directories, gitHubRepositoryID: id), revision: 1)
+            }
+            await files.write([3], to: kind.url(in: directories, gitHubRepositoryID: 3), revision: 3)
+        }
+
+        await files.removeUnused(in: directories, keeping: [1], revision: 2)
+
+        for kind in GitHubCacheKind.allCases {
+            let names = try FileManager.default.contentsOfDirectory(atPath: directories.cacheDirectory(kind.rawValue).path(percentEncoded: false))
+            #expect(names.sorted() == ["1.json", "3.json"])
+        }
+    }
+
+    @Test("a repository's GitHub cache files go when its account changes, when it's removed, and at launch")
+    func removesUnusedCaches() async throws {
+        let harness = try await harness([first, second], answers: ["first": visible()])
+        let app = await harness.loadedAppWithAccounts()
+        let id = try await add(try await repository(), to: app)
+        let directories = harness.environment.directories
+        func files(_ dbID: Int) throws -> [URL] {
+            try GitHubCacheKind.allCases.map { kind in
+                let url = kind.url(in: directories, gitHubRepositoryID: dbID)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("{}".utf8).write(to: url)
+                return url
+            }
+        }
+        func remaining(_ urls: [URL]) -> Int {
+            urls.count { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }
+        }
+
+        let firsts = try files(try #require(app.record(id)?.gitHubRepository?.dbID))
+        try await app.updateRepositoryAccount(id, login: "second")
+        await app.idle()
+        await app.flushPersistence()
+        #expect(remaining(firsts) == 0)
+
+        let secondsID = try #require(app.record(id)?.gitHubRepository?.dbID)
+        let leftover = try files(9_999)
+        await settle(app, harness)
+        let relaunched = await harness.loadedAppWithAccounts()
+        await relaunched.flushPersistence()
+        #expect(remaining(leftover) == 0)
+        #expect(relaunched.cachedGitHubRepositoryIDs == [secondsID])
+
+        let seconds = try files(secondsID)
+        try await relaunched.removeRepository(id, moveToTrash: false, confirmed: [.removeRepository])
+        await relaunched.flushPersistence()
+        #expect(remaining(seconds) == 0)
+        await settle(relaunched, harness)
+    }
+
     // MARK: Choosing
 
     @Test("choosing another account moves the repository to that account's row, and asks GitHub with it")

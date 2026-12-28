@@ -133,6 +133,9 @@ public final class AppModel {
     @ObservationIgnored let listStore: RepositoryListStore
     @ObservationIgnored var models: [RepositoryID: RepositoryModel] = [:]
     @ObservationIgnored var gitHubRepositories = GitHubRepositoryTable()
+    /// The GitHub repositories whose cache files were kept when the unused
+    /// ones were last removed.
+    @ObservationIgnored var cachedGitHubRepositoryIDs: Set<Int>?
     @ObservationIgnored let networkLanes = NetworkLaneRegistry()
     /// The git common directories whose commit-graph file a repository is
     /// writing (RepositoryModel+CommitGraph.swift).

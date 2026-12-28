@@ -99,10 +99,27 @@ extension AppModel {
         let document = document
         do {
             try await listStore.save(document, revision: revision)
+            await removeUnusedGitHubCaches(document)
         } catch {
             logger.error("Could not save the repository list: \(error.localizedDescription, privacy: .public)")
             persistenceIssue = .repositoryListSaveFailed(error.localizedDescription)
         }
+    }
+
+    /// Removes the GitHub cache files of repositories `document` doesn't
+    /// refer to, when it refers to others than the last time: those of a
+    /// repository removed from the list, or of the account one used before.
+    func removeUnusedGitHubCaches(_ document: RepositoryListDocument) async {
+        let ids = Set(document.gitHubRepositories.map(\.id))
+        guard ids != cachedGitHubRepositoryIDs else {
+            return
+        }
+        cachedGitHubRepositoryIDs = ids
+        await GitHubCacheFiles.shared.removeUnused(
+            in: environment.directories,
+            keeping: ids,
+            revision: GitHubCacheFiles.nextRevision()
+        )
     }
 
     /// Waits for every scheduled save to be written, and writes the
