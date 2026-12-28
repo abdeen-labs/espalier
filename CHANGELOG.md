@@ -16,6 +16,19 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.10.1] - 2026-12-28
+
+### Changed
+
+- After 30 days without the iPhone or the Mac, a pairing ends, and what the relay kept for it is deleted.
+- When a repository's changes stop, the notification on your iPhone says "No recent changes in" and its name.
+
+### Fixed
+
+- On iPhone, the Live Activity said only that work was changing. It shows the repositories, their branches, and their line counts now.
+- On iPhone, tapping a notification could crash Espalier. It opens the work it's about now.
+- On iPhone, work opened as the app came back could take 20 seconds to load its files. They load right away now.
+
 ## [1.10] - 2026-12-28
 
 ### Added
@@ -438,7 +451,8 @@ install the update.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/abdeen-labs/espalier/compare/v1.10...v1.10.1
 [1.10]: https://github.com/abdeen-labs/espalier/compare/v1.9...v1.10
 [1.9]: https://github.com/abdeen-labs/espalier/compare/v1.8.4...v1.9
 [1.8.4]: https://github.com/abdeen-labs/espalier/compare/v1.8.3...v1.8.4
