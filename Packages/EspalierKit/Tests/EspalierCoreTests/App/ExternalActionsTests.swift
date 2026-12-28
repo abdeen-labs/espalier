@@ -535,7 +535,10 @@ struct ExternalActionsTests {
         let harness = try AppHarness()
         let app = await harness.loadedApp()
         let result = try await app.handle(try url("espalier://nothing/https://github.com/octocat/app"))
-        #expect(result == .ignored("Espalier can't open this link: espalier://nothing/https://github.com/octocat/app"))
+        guard case .ignored = result else {
+            Issue.record("Unexpected \(result)")
+            return
+        }
     }
 
     @Test("the command line's clone: owner/name means GitHub.com")

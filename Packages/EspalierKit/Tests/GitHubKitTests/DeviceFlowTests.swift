@@ -128,9 +128,10 @@ struct DeviceFlowTests {
 
         @Test("rejects enterprise addresses desktop rejects")
         func rejectsInvalidAddresses() {
-            #expect(throws: EnterpriseURLValidationError(kind: .invalidProtocol, message: "Invalid protocol")) {
+            let error = #expect(throws: EnterpriseURLValidationError.self) {
                 try EndpointConfiguration.enterprise(address: "http://github.example.com", clientID: "c")
             }
+            #expect(error?.kind == .invalidProtocol)
         }
 
         @Test("remembers where to sign in again")

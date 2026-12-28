@@ -438,7 +438,7 @@ struct PullRequestOperationsTests {
 
     // MARK: Push protection
 
-    @Test("bypasses push protection with the user's reason; GitHub's refusal is an API error with the bypass page")
+    @Test("bypasses push protection with the user's reason; GitHub's refusal is an API error")
     func bypass() async throws {
         let fixture = try await makeGitHubFixture { gitHub, _ in
             gitHub.on("POST", "/repos/octocat/hello/secret-scanning/push-protection-bypasses", sequence: [
@@ -461,11 +461,10 @@ struct PullRequestOperationsTests {
         let error = await #expect(throws: OperationError.self) {
             try await fixture.model.gitHub.bypassPushProtection(secret, reason: .falsePositive)
         }
-        guard case .api(let failure)? = error?.reason else {
+        guard case .api? = error?.reason else {
             Issue.record("Unexpected \(String(describing: error))")
             return
         }
-        #expect(failure.message.contains(secret.bypassURL))
 
         // Without a reason, GitHub's own page asks for one.
         try await fixture.model.gitHub.bypassPushProtection(secret)

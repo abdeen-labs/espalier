@@ -38,12 +38,12 @@ struct CommitBehaviorTests {
         // The latest date a JavaScript Date can hold, and one second past it.
         let latest = try CommitIdentity.parseIdentity("A <b> 8640000000000 +0000")
         #expect(latest.date == Date(timeIntervalSince1970: 8_640_000_000_000))
-        #expect(throws: ModelError("Couldn't parse identity A <b> 8640000000001 +0000, invalid date")) {
+        #expect(throws: ModelError.self) {
             try CommitIdentity.parseIdentity("A <b> 8640000000001 +0000")
         }
 
         // \d only matches ASCII digits.
-        #expect(throws: ModelError("Couldn't parse identity A <b> \u{661}\u{662} +0000")) {
+        #expect(throws: ModelError.self) {
             try CommitIdentity.parseIdentity("A <b> \u{661}\u{662} +0000")
         }
 

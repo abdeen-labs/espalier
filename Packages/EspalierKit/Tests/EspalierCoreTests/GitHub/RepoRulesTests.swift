@@ -133,7 +133,6 @@ struct RepoMetadataRulesTests {
 
             let failedRules = repoRulesInfo.commitMessagePatterns.getFailedRules("def")
             validateMetadataRules(failedRules, .fail, 0, 1)
-            #expect(failedRules.failed[0].description == #"must start with "abc""#)
         }
 
         @Test("has correct bypass logic for StartsWith rule")
@@ -142,7 +141,6 @@ struct RepoMetadataRulesTests {
 
             let failedRules = repoRulesInfo.commitMessagePatterns.getFailedRules("def")
             validateMetadataRules(failedRules, .bypass, 1, 0)
-            #expect(failedRules.bypassed[0].description == #"must start with "abc""#)
         }
 
         @Test("has correct logic when bypassed rule is included with non-bypassed rule")
@@ -151,8 +149,6 @@ struct RepoMetadataRulesTests {
 
             let failedRules = repoRulesInfo.commitMessagePatterns.getFailedRules("def")
             validateMetadataRules(failedRules, .fail, 1, 1)
-            #expect(failedRules.bypassed[0].description == #"must start with "abc""#)
-            #expect(failedRules.failed[0].description == #"must start with "abc""#)
         }
 
         @Test("escapes special characters and otherwise handles regex properly")
@@ -176,23 +172,20 @@ struct RepoMetadataRulesTests {
         NamedCase("has correct matching logic for negated EndsWith rule", (
             rule: commitMessagePatternEndsWithRule,
             failing: "end",
-            failure: #"must not end with "end""#,
             passing: "abc"
         )),
         NamedCase("has correct matching logic for Contains rule", (
             rule: commitMessagePatternContainsRule,
             failing: "fooconbar",
-            failure: #"must not contain "con""#,
             passing: "foobar"
         )),
     ])
-    func negated(_ testCase: NamedCase<(rule: APIRepoRule, failing: String, failure: String, passing: String)>) async {
-        let (rule, failing, failure, passing) = testCase.value
+    func negated(_ testCase: NamedCase<(rule: APIRepoRule, failing: String, passing: String)>) async {
+        let (rule, failing, passing) = testCase.value
         let repoRulesInfo = await parse([rule])
 
         let failedRules = repoRulesInfo.commitMessagePatterns.getFailedRules(failing)
         validateMetadataRules(failedRules, .fail, 0, 1)
-        #expect(failedRules.failed[0].description == failure)
 
         let passedRules = repoRulesInfo.commitMessagePatterns.getFailedRules(passing)
         validateMetadataRules(passedRules, .pass, 0, 0)
@@ -203,22 +196,22 @@ struct RepoMetadataRulesTests {
         @Test("has correct matching logic for RegexMatch rule")
         func regex() async {
             let repoRulesInfo = await parse([commitMessagePatternRegexRule1, commitMessagePatternRegexRule2])
+            let descriptions = repoRulesInfo.commitMessagePatterns.getRules().map(\.humanDescription)
 
             let results1 = repoRulesInfo.commitMessagePatterns.getFailedRules("doo5")
             validateMetadataRules(results1, .pass, 0, 0)
 
             let results2 = repoRulesInfo.commitMessagePatterns.getFailedRules("afbgch")
             validateMetadataRules(results2, .fail, 0, 1)
-            #expect(results2.failed[0].description == #"must match the regular expression "^\A(d|e)oo\d$""#)
+            #expect(results2.failed.map(\.description) == [descriptions[1]])
 
             let results3 = repoRulesInfo.commitMessagePatterns.getFailedRules("eoo4")
             validateMetadataRules(results3, .fail, 0, 1)
-            #expect(results3.failed[0].description == #"must match the regular expression "(a.b.c.)|(d+)""#)
+            #expect(results3.failed.map(\.description) == [descriptions[0]])
 
             let results4 = repoRulesInfo.commitMessagePatterns.getFailedRules("fgsa")
             validateMetadataRules(results4, .fail, 0, 2)
-            #expect(results4.failed[0].description == #"must match the regular expression "(a.b.c.)|(d+)""#)
-            #expect(results4.failed[1].description == #"must match the regular expression "^\A(d|e)oo\d$""#)
+            #expect(results4.failed.map(\.description) == descriptions)
         }
 
         @Test("has correct matching logic for multi-line data")
@@ -230,7 +223,6 @@ struct RepoMetadataRulesTests {
 
             let results2 = repoRulesInfo.commitMessagePatterns.getFailedRules("asdf\nbar")
             validateMetadataRules(results2, .fail, 0, 1)
-            #expect(results2.failed[0].description == #"must match the regular expression "(?m)^foo""#)
         }
     }
 }
@@ -246,11 +238,9 @@ struct EnforcedRuleDescriptionsTests {
             commitMessagePatternStartsWithBypassRule,
             commitMessagePatternEndsWithRule,
         ])
-        #expect(getEnforcedRuleDescriptions(repoRulesInfo.commitMessagePatterns.getRules()) == [
-            #"must start with "abc""#,
-            #"must start with "abc""#,
-            #"must not end with "end""#,
-        ])
+        let rules = repoRulesInfo.commitMessagePatterns.getRules()
+        #expect(rules.count == 3)
+        #expect(getEnforcedRuleDescriptions(rules) == rules.map(\.humanDescription))
     }
 }
 

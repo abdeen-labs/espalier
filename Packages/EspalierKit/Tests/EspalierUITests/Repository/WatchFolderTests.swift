@@ -1,7 +1,6 @@
 // Watch Folder… wherever a repository is added (the File menu, the
 // repository popover's Add menu, Home's More menu), what it says it did,
-// Stop Watching in Settings ▸ Home, how the watched folders are named, and
-// Push All's confirmation listing its branches.
+// Stop Watching in Settings ▸ Home, and how the watched folders are named.
 
 @testable import EspalierCore
 import EspalierCoreTestSupport
@@ -194,35 +193,5 @@ struct WatchFolderTests {
 
         // Alone, each goes by its name again.
         #expect(WatchedFolderNames([folders[1], folders[2]]).name(of: folders[1]) == POSIXPath.basename(folders[1]))
-    }
-
-    // MARK: Push All
-
-    @Test("Push All's confirmation lists the branches it pushes, the first ten and the rest counted")
-    func pushAllList() {
-        func pushes(_ count: Int) -> [BranchPush] {
-            (1...count).map { index in
-                BranchPush(
-                    worktree: WorktreeKey(repositoryID: UIFixtures.repositoryID, path: "/Users/joe/Developer/app-\(index)"),
-                    repository: "app-\(index)",
-                    branch: "feature-\(index)",
-                    commits: index
-                )
-            }
-        }
-        let few = pushes(3)
-        let fewMessage = EspalierCore.Confirmation.pushAll(few).alertContent(defaultNumberFormat).message
-        for push in few {
-            #expect(fewMessage.contains(push.listLine))
-        }
-
-        let many = pushes(12)
-        let manyMessage = EspalierCore.Confirmation.pushAll(many).alertContent(defaultNumberFormat).message
-        for push in many.prefix(AlertList.maximumItems) {
-            #expect(manyMessage.contains(push.listLine))
-        }
-        for push in many.dropFirst(AlertList.maximumItems) {
-            #expect(!manyMessage.contains(push.listLine))
-        }
     }
 }

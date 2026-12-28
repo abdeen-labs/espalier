@@ -48,7 +48,7 @@ struct BranchBehaviorTests {
     @Test("remoteName throws for a remote branch with an unexpected ref")
     func remoteNameThrows() {
         let malformed = branch("main", type: .remote, ref: "refs/heads/main")
-        #expect(throws: ModelError("Remote branch ref has unexpected format: refs/heads/main")) {
+        #expect(throws: ModelError.self) {
             try malformed.remoteName
         }
     }

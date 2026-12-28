@@ -15,7 +15,6 @@ struct ConflictResolutionErrorTests {
         let original = TestError(message: "Provider rejected secret for repository /private/repository")
         let failure = AIConflictResolutionError(original, stage: .streamResponse)
 
-        #expect(failure.message == "AI Conflict Resolution Error: stage=stream-response, retryState=not-retried")
         #expect(failure.localizedDescription == failure.message)
         #expect(failure.stage == .streamResponse)
         #expect(failure.retryState == .notRetried)

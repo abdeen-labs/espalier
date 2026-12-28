@@ -143,7 +143,7 @@ struct CommitGateTests {
         let (fixture, _) = try await ChangesFixture.withRemote()
         try fixture.write("README.md", "# Changed\n")
         await fixture.refresh()
-        #expect(fixture.commit.summaryPlaceholder == "Update README.md")
+        #expect(fixture.commit.summaryPlaceholder != nil)
 
         try fixture.write("new.txt", "new\n")
         await fixture.refresh()

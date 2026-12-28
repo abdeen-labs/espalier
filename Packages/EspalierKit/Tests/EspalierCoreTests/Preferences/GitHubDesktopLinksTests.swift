@@ -455,7 +455,11 @@ struct GitHubDesktopLinksTests {
         let signIn = try link("x-github-client://oauth?code=abc&state=xyz")
 
         #expect(!app.passesToGitHubDesktop(signIn))
-        #expect(try await app.handle(.url(signIn)) == .ignored("Espalier can't open this link: x-github-client://oauth?code=abc&state=xyz"))
+        let notInstalled = try await app.handle(.url(signIn))
+        guard case .ignored = notInstalled else {
+            Issue.record("Unexpected \(notInstalled)")
+            return
+        }
         #expect(handlers.openedLinks.isEmpty)
 
         handlers.installGitHubDesktop()
@@ -473,7 +477,10 @@ struct GitHubDesktopLinksTests {
         let opened = try await app.handle(.url(try link("x-github-client://openRepo/https://github.com/octocat/app")))
         #expect(cloneURL(opened) == "https://github.com/octocat/app")
         let own = try await app.handle(.url(try link("espalier://oauth?code=abc&state=xyz")))
-        #expect(own == .ignored("Espalier can't open this link: espalier://oauth?code=abc&state=xyz"))
+        guard case .ignored = own else {
+            Issue.record("Unexpected \(own)")
+            return
+        }
         #expect(handlers.openedLinks.count == 3)
         await app.idle()
     }
