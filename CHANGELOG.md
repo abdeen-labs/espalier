@@ -16,6 +16,12 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.1] - 2026-12-28
+
+### Fixed
+
+- The window forgot its size and position when Espalier quit. It remembers them again.
+
 ## [1.11] - 2026-12-28
 
 ### Added
@@ -468,7 +474,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...HEAD
+[1.11.1]: https://github.com/abdeen-labs/espalier/compare/v1.11...v1.11.1
 [1.11]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...v1.11
 [1.10.2]: https://github.com/abdeen-labs/espalier/compare/v1.10.1...v1.10.2
 [1.10.1]: https://github.com/abdeen-labs/espalier/compare/v1.10...v1.10.1
