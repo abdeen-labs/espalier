@@ -55,6 +55,12 @@ it or nothing was left on it (a pairing code's).
 
 ## Deploying to Railway
 
+Espalier's own relay is at `https://connect.espalier.abdeen.dev`, the
+`ESPRelayURL` in the Mac app's Info.plist. Railway builds it from this folder
+on `main`, whenever a push changes it.
+
+To run another:
+
 `.railway/railway.ts` describes the project: the service, built from the
 Dockerfile, its health check, and its volume at `/data`. Railway no longer
 reads a `railway.json` for new services. From this folder:

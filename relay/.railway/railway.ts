@@ -3,7 +3,7 @@
 import { defineRailway, project, service, volume } from "railway/iac";
 
 export default defineRailway(() => {
-  const data = volume("relay-data", { sizeMB: 5120 });
+  const data = volume("relay-data", { sizeMB: 5000 });
   const relay = service("relay", {
     build: { builder: "DOCKERFILE", dockerfilePath: "Dockerfile" },
     healthcheck: "/health",

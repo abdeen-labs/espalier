@@ -52,6 +52,20 @@
 			<key>IsIncoming</key>
 			<false/>
 			<key>Host</key>
+			<string>connect.espalier.abdeen.dev</string>
+			<key>NetworkProtocol</key>
+			<string>TCP</string>
+			<key>Port</key>
+			<string>443</string>
+			<key>Purpose</key>
+			<string>Only if you pair an iPhone in Settings: a relay that passes your work, its diffs, and notifications on to Espalier on the iPhone. They're encrypted on this Mac, and only the iPhone can read them.</string>
+			<key>DenyConsequences</key>
+			<string>If you deny these connections, a paired iPhone stops getting updates and can't be paired. Everything else works as before.</string>
+		</dict>
+		<dict>
+			<key>IsIncoming</key>
+			<false/>
+			<key>Host</key>
 			<string>updates.abdeen.industries</string>
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
@@ -84,7 +98,7 @@
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
 			<key>Purpose</key>
-			<string>Connects to servers you choose: your repositories' remotes, to clone, fetch, pull, and push over HTTPS, SSH, or the Git protocol, including Git LFS files; a GitHub Enterprise server you sign in to; images in pull request descriptions; an OpenAI-compatible or Azure provider you set up; the relay that passes what a paired iPhone shows on to it, only if you pair one, and encrypted so only the iPhone can read it; and a proxy configuration file your network settings name. Espalier's bundled Git, Git LFS, and Git Credential Manager make the Git connections, and Espalier fetches in the background to keep branch indicators current.</string>
+			<string>Connects to servers you choose: your repositories' remotes, to clone, fetch, pull, and push over HTTPS, SSH, or the Git protocol, including Git LFS files; a GitHub Enterprise server you sign in to; images in pull request descriptions; an OpenAI-compatible or Azure provider you set up; and a proxy configuration file your network settings name. Espalier's bundled Git, Git LFS, and Git Credential Manager make the Git connections, and Espalier fetches in the background to keep branch indicators current.</string>
 			<key>DenyConsequences</key>
 			<string>If you deny these connections, Espalier can't clone, fetch, pull, or push with these servers, or reach the others listed. Your local repositories keep working.</string>
 		</dict>

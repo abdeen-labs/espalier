@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>ESPRelayURL</key>
-	<string></string>
+	<string>https://connect.espalier.abdeen.dev</string>
 	<key>SUFeedURL</key>
 	<string>https://updates.abdeen.industries/espalier/appcast.xml</string>
 	<key>SUPublicEDKey</key>
