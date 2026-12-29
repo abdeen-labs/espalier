@@ -20,7 +20,8 @@ still needed; plans, briefs, and instructions for finished work go.
 Espalier.xcodeproj           App project. Shared schemes: Espalier and Espalier iOS.
 Espalier/                    App target (synchronized folder). A thin entry point that shows
                              EspalierUI's EspalierScenes, and espalier.sh, the command line tool.
-espalier-askpass/            Foundation-only helper that git runs as its askpass program.
+espalier-askpass/            The helper git runs as its askpass program: an entry point for
+                             EspalierAskpass.
 EspalierPhoneApp/            iOS app target; thin entry point hosting EspalierPhone.
 EspalierPhoneWidgets/        iOS widget extension (Live Activity and Home/Lock Screen widgets,
                              backed by EspalierPhoneWidgets).
@@ -29,6 +30,9 @@ Packages/EspalierKit/        Shared Swift package. The Mac app links EspalierKit
                              links EspalierPhone.
   Sources/EspalierSupport/   ChildProcess, POSIXPath, JSCompat, ExactString, Keychain, logging,
                              Scheduler. No dependencies.
+  Sources/EspalierAskpass/   The askpass helper and the wire format it shares with
+                             EspalierCore's server. Foundation only.
+  Sources/EspalierFonts/     The bundled fonts, for the Mac and iPhone apps.
   Sources/GitKit/            The git runner (`git()` in Core/Core.swift, `Dugite`) and ports of
                              desktop's lib/git, parsers, progress, models.
   Sources/GitHubKit/         GitHub API client, OAuth device flow, accounts.
@@ -41,10 +45,10 @@ Packages/EspalierKit/        Shared Swift package. The Mac app links EspalierKit
   Sources/EspalierSyntax/    Syntax color: tree-sitter grammars and which one a file uses.
   Sources/EspalierUI/        SwiftUI views, AppKit where needed.
   Sources/EspalierPhone/     iPhone app UI, relay link, diff reader, and demo mode. Depends on
-                             EspalierLink only (along with the three targets below).
+                             EspalierLink and EspalierFonts only (along with the three targets below).
   Sources/EspalierPhoneData/ Shared between the iPhone app and its extensions: Keychain pairing,
                              cached board summary, and push payload decryption.
-  Sources/EspalierPhoneDesign/  iPhone palettes, fonts (linked from EspalierUI), and pill components.
+  Sources/EspalierPhoneDesign/  iPhone palettes, type, and pill components.
   Sources/EspalierPhoneWidgets/ Live Activity and widget views.
   Vendor/Grammars/           Five tree-sitter grammars vendored (see its README).
   Tests/TestSupport/         Test-only helpers and desktop's fixture repositories.
@@ -215,9 +219,8 @@ My rule: rigor where a mistake hurts users, not everywhere.
   which returns once a pass that started after it has loaded its scope.
   Read-only loads for views use `LatestTask` slots, applied on the main
   actor after every await, so a stale load can't overwrite a newer one.
-- **Trampoline.** The wire format lives in
-  `espalier-askpass/TrampolineWire.swift`; EspalierCore's copy is a
-  symlink. Edit the original, and keep the helper Foundation-only.
+- **Trampoline.** The wire format and the helper are in EspalierAskpass,
+  which stays Foundation-only.
 
 ## UI (EspalierUI)
 

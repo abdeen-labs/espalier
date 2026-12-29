@@ -62,7 +62,7 @@ let leaf = color(0x3FA35B)
 // MARK: - Fonts
 
 let here = URL(fileURLWithPath: #filePath).standardizedFileURL.deletingLastPathComponent()
-let fontsFolder = here.appending(path: "../../Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts").standardizedFileURL
+let fontsFolder = here.appending(path: "../../Packages/EspalierKit/Sources/EspalierFonts/Resources/Fonts").standardizedFileURL
 
 for file in ["allo/AlloVariable-Round.ttf", "maple-mono/MapleMonoNL[wght].ttf"] {
     var error: Unmanaged<CFError>?

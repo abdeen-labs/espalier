@@ -1,4 +1,4 @@
-// The theme's faces: the bundled families (Resources/Fonts, registered for
+// The theme's faces: the bundled families (EspalierFonts, registered for
 // the process before a face is first made). The theme sets its text face,
 // every piece of the interface's text, and its code face, which draws
 // commit IDs, counts, ref tags, code, and terminal output (`ThemeFonts`).
@@ -13,49 +13,9 @@
 
 import AppKit
 import CoreText
-import EspalierSupport
+import EspalierFonts
 import Synchronization
 import SwiftUI
-
-nonisolated private let logger = Log.logger(category: "fonts")
-
-/// The bundled font files, registered for this process.
-nonisolated public enum BundledFonts {
-    /// Registers every bundled font for the process, once. Making a bundled
-    /// face does it first, so the app, tests, and previews needn't; the
-    /// app calls it at launch anyway.
-    public static func register() {
-        _ = registration
-    }
-
-    /// The bundled fonts' folder.
-    static var directory: URL? {
-        Bundle.module.url(forResource: "Fonts", withExtension: nil)
-    }
-
-    private static let registration: Bool = {
-        guard let directory else {
-            logger.error("The bundled fonts are missing")
-            return false
-        }
-        let files = (FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-            .filter { $0.pathExtension == "ttf" }
-        var registered = true
-        for file in files {
-            var error: Unmanaged<CFError>?
-            if !CTFontManagerRegisterFontsForURL(file as CFURL, .process, &error) {
-                let failure = error?.takeRetainedValue()
-                // Registered already (by another copy of the bundle) is fine.
-                if let failure, CFErrorGetCode(failure) == CTFontManagerError.alreadyRegistered.rawValue {
-                    continue
-                }
-                registered = false
-                logger.error("Couldn't register \(file.lastPathComponent, privacy: .public): \(failure.map { String(describing: $0) } ?? "unknown error", privacy: .public)")
-            }
-        }
-        return registered
-    }()
-}
 
 /// A bundled family: its PostScript names by weight and its axes.
 nonisolated struct BundledFace: Sendable, Hashable {

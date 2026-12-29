@@ -173,6 +173,13 @@
           "scope": "install",
         },
       ],
+      "package-product-members": [
+        {
+          "package": "EspalierKit",
+          "product-name": "EspalierAskpass",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
       "build-settings": {
         "CODE_SIGN_STYLE": "Automatic",
         "DEAD_CODE_STRIPPING": "YES",

@@ -165,7 +165,7 @@ Packages/EspalierKit/Vendor/Grammars/README.md lists their sources.
 7. Text fonts — SIL Open Font License 1.1
 -----------------------------------------
 
-The fonts in Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts are
+The fonts in Packages/EspalierKit/Sources/EspalierFonts/Resources/Fonts are
 Allo (Josh Puckett, built from Inter by The Inter Project Authors), Maple
 Mono (The Maple Mono Project Authors), and Geist and Geist Mono (The Geist
 Project Authors). Maple Mono, Geist, and Geist Mono are copied unmodified
@@ -173,5 +173,5 @@ from their releases. Allo is modified: its roundness and optical size axes
 are pinned to one value each, and its weights are unchanged. None of the four
 has a Reserved Font Name.
 Each folder keeps its own OFL.txt with its copyright, and
-Packages/EspalierKit/Sources/EspalierUI/Resources/Fonts/SOURCES.md lists
+Packages/EspalierKit/Sources/EspalierFonts/Resources/Fonts/SOURCES.md lists
 their sources and versions.

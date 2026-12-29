@@ -6,6 +6,7 @@
 
 import AppKit
 import EspalierCore
+import EspalierFonts
 import GitKit
 import EspalierSupport
 import Observation
@@ -103,7 +104,9 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         let build = info?["CFBundleVersion"] as? String ?? "?"
         logger.info("Espalier \(version, privacy: .public) (\(build, privacy: .public)) started, process \(ProcessInfo.processInfo.processIdentifier)")
         ThemeApplier.apply(Preferences.storedTheme(in: PreferenceStore(.standard)), to: NSApplication.shared)
-        BundledFonts.register()
+        for failure in BundledFonts.register() {
+            logger.error("\(failure, privacy: .public)")
+        }
         LookApplier.apply(Look.stored(in: PreferenceStore(.standard)))
         TextInputStyling.install()
         installExternalEventHandlers()

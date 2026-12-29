@@ -79,6 +79,8 @@ let package = Package(
                 "EspalierUI",
             ]
         ),
+        // The helper git runs, for the Xcode target that ships it.
+        .library(name: "EspalierAskpass", targets: ["EspalierAskpass"]),
         // What the iPhone app's extensions share with it.
         .library(name: "EspalierLink", targets: ["EspalierLink"]),
         // The iPhone app, and what its extensions use: the widgets draw in
@@ -106,6 +108,15 @@ let package = Package(
             swiftSettings: common
         ),
 
+        // The bundled fonts, for the Mac and the iPhone app: the files are
+        // copied as they are, each family with its license
+        // (Resources/Fonts/SOURCES.md).
+        .target(
+            name: "EspalierFonts",
+            resources: [.copy("Resources/Fonts")],
+            swiftSettings: common
+        ),
+
         // What the Mac and the iPhone app share: what they show and say,
         // pairing, the encryption, and the relay connection. For macOS and
         // iOS, on Foundation and CryptoKit alone.
@@ -125,11 +136,10 @@ let package = Package(
 
         // The iPhone app's look: the Mac's palettes and background tints as
         // plain values, the fonts, the mark, and the pills, for the app and
-        // its widgets. Resources/Fonts is a symlink to EspalierUI's.
+        // its widgets.
         .target(
             name: "EspalierPhoneDesign",
-            dependencies: ["EspalierLink", "EspalierPhoneData"],
-            resources: [.copy("Resources/Fonts")],
+            dependencies: ["EspalierFonts", "EspalierLink", "EspalierPhoneData"],
             swiftSettings: approachable + [.defaultIsolation(MainActor.self)]
         ),
 
@@ -174,17 +184,22 @@ let package = Package(
         // persistence, askpass server.
         .target(
             name: "EspalierCore",
-            dependencies: ["EspalierSupport", "EspalierLink", "GitKit", "GitHubKit", "AIKit"],
+            dependencies: ["EspalierSupport", "EspalierAskpass", "EspalierLink", "GitKit", "GitHubKit", "AIKit"],
             swiftSettings: approachable
         ),
 
-        // The helper git runs for askpass, credentials, and hooks. Its source
-        // is the Xcode target's folder (Sources/espalier-askpass is a symlink
-        // to ../../../espalier-askpass), built here under another name so
-        // tests can drive the real helper end to end. Foundation only.
+        // The helper git runs for askpass, credentials, and hooks, and the
+        // wire format it shares with EspalierCore's server. Foundation only.
+        .target(
+            name: "EspalierAskpass",
+            swiftSettings: common
+        ),
+
+        // The helper as a program, so tests can run it end to end. The app
+        // ships the Xcode target espalier-askpass, which is the same.
         .executableTarget(
             name: "EspalierAskpassHelper",
-            path: "Sources/espalier-askpass",
+            dependencies: ["EspalierAskpass"],
             swiftSettings: common
         ),
 
@@ -207,15 +222,14 @@ let package = Package(
         vendoredGrammar("TreeSitterPython"),
         vendoredGrammar("TreeSitterYAML", exclude: ["src/schema.core.c", "src/schema.json.c", "src/schema.legacy.c"]),
 
-        // SwiftUI and AppKit views. The text fonts' files are copied as they
-        // are, each family with its license (Resources/Fonts/SOURCES.md).
+        // SwiftUI and AppKit views.
         .target(
             name: "EspalierUI",
             dependencies: [
-                "EspalierSupport", "EspalierLink", "GitKit", "GitHubKit", "AIKit", "EspalierCore", "EspalierSyntax",
+                "EspalierSupport", "EspalierFonts", "EspalierLink", "GitKit", "GitHubKit", "AIKit", "EspalierCore",
+                "EspalierSyntax",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
-            resources: [.copy("Resources/Fonts")],
             swiftSettings: approachable + [.defaultIsolation(MainActor.self)]
         ),
 
@@ -271,7 +285,7 @@ let package = Package(
         ),
         .testTarget(
             name: "EspalierCoreTests",
-            dependencies: ["EspalierCore", "EspalierLink", "GitKit", "GitHubKit", "TestSupport", "EspalierCoreTestSupport", "EspalierAskpassHelper"],
+            dependencies: ["EspalierCore", "EspalierAskpass", "EspalierLink", "GitKit", "GitHubKit", "TestSupport", "EspalierCoreTestSupport", "EspalierAskpassHelper"],
             swiftSettings: approachable
         ),
         .testTarget(

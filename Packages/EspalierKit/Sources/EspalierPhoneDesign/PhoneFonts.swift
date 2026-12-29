@@ -1,9 +1,10 @@
 // Espalier's faces on the iPhone: Allo for text and Maple Mono for code, the
-// files EspalierUI bundles. They're registered for the process before one is
+// files EspalierFonts bundles. They're registered for the process before one is
 // first made; the widgets also name them in their Info.plist, as the system
 // draws what a widget made.
 
 import CoreText
+import EspalierFonts
 import Foundation
 import os
 import Synchronization
@@ -14,7 +15,7 @@ nonisolated private let logger = Logger(subsystem: "dev.abdeen.espalier.ios", ca
 nonisolated public enum PhoneFonts {
     /// The bundled fonts' folder, with each family's license.
     public static var directory: URL? {
-        Bundle.module.url(forResource: "Fonts", withExtension: nil)
+        BundledFonts.directory
     }
 
     public static func register() {
@@ -22,20 +23,8 @@ nonisolated public enum PhoneFonts {
     }
 
     private static let registration: Void = {
-        guard let directory else {
-            logger.error("The bundled fonts are missing")
-            return
-        }
-        let files = (FileManager.default.enumerator(at: directory, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
-            .filter { $0.pathExtension == "ttf" }
-        for file in files {
-            var error: Unmanaged<CFError>?
-            if !CTFontManagerRegisterFontsForURL(file as CFURL, .process, &error) {
-                let failure = error?.takeRetainedValue()
-                if let failure, CFErrorGetCode(failure) != CTFontManagerError.alreadyRegistered.rawValue {
-                    logger.error("Couldn't register \(file.lastPathComponent, privacy: .public): \(String(describing: failure), privacy: .public)")
-                }
-            }
+        for failure in BundledFonts.register() {
+            logger.error("\(failure, privacy: .public)")
         }
     }()
 

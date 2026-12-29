@@ -1,3 +1,4 @@
+import EspalierAskpass
 import EspalierSupport
 import Foundation
 import os

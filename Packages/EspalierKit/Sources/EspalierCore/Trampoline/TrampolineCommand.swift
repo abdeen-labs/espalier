@@ -1,5 +1,6 @@
 // Ported from desktop/app/src/lib/trampoline/trampoline-command.ts
 
+import EspalierAskpass
 import Foundation
 
 /// Represents a command in our trampoline mechanism.

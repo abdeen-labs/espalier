@@ -19,7 +19,7 @@ import Foundation
 /// prints nothing (and a message on standard error), and as a hook proxy it
 /// exits with status 1 and a message on standard error, so git stops the
 /// operation instead of skipping the hook.
-enum Helper {
+public enum Helper {
     enum Mode: Equatable {
         /// `SSH_ASKPASS`. The arguments are ssh's (one: the prompt).
         case askpass(arguments: [String])
@@ -46,7 +46,7 @@ enum Helper {
     }
 
     /// Runs the helper and returns its exit status.
-    static func run(arguments: [String], environment: [String: String]) -> Int32 {
+    public static func run(arguments: [String], environment: [String: String]) -> Int32 {
         let mode = Self.mode(arguments: arguments)
 
         let socketVariable: String

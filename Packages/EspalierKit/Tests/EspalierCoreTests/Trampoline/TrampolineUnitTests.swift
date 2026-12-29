@@ -1,4 +1,5 @@
 @testable import EspalierCore
+import EspalierAskpass
 import EspalierSupport
 import Foundation
 import GitHubKit

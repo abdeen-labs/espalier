@@ -13,6 +13,7 @@
 
 import AppKit
 import EspalierCore
+import EspalierFonts
 import GitKit
 import SwiftUI
 

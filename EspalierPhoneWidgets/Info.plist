@@ -11,8 +11,8 @@
 	</dict>
 	<key>UIAppFonts</key>
 	<array>
-		<string>EspalierKit_EspalierPhoneDesign.bundle/Fonts/allo/AlloVariable-Round.ttf</string>
-		<string>EspalierKit_EspalierPhoneDesign.bundle/Fonts/maple-mono/MapleMonoNL[wght].ttf</string>
+		<string>EspalierKit_EspalierFonts.bundle/Fonts/allo/AlloVariable-Round.ttf</string>
+		<string>EspalierKit_EspalierFonts.bundle/Fonts/maple-mono/MapleMonoNL[wght].ttf</string>
 	</array>
 </dict>
 </plist>

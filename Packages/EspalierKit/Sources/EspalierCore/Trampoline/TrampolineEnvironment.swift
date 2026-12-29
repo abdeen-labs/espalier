@@ -1,5 +1,6 @@
 // Ported from desktop/app/src/lib/trampoline/trampoline-environment.ts
 
+import EspalierAskpass
 import EspalierSupport
 import Foundation
 import GitKit

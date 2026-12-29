@@ -1,5 +1,7 @@
 // Adapted from desktop/app/src/lib/trampoline/trampoline-command-parser.ts
 
+import EspalierAskpass
+
 /// The purpose of this type is to process the data received from the
 /// trampoline client (espalier-askpass) and build a command from it.
 ///

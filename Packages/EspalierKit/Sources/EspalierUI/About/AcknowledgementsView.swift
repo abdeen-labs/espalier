@@ -9,6 +9,7 @@
 // would dwarf the About window): the components on the left, the selected
 // one's license on the right.
 
+import EspalierFonts
 import SwiftUI
 
 /// Something Espalier is built on, with its license.
@@ -185,7 +186,7 @@ extension Acknowledgement {
         package("tree-sitter-yaml", version: "0.7.2", url: "https://github.com/tree-sitter-grammars/tree-sitter-yaml"),
     ]
 
-    /// The bundled text fonts (Resources/Fonts): each family's folder, and
+    /// The bundled text fonts (EspalierFonts): each family's folder, and
     /// its license as the font ships it.
     static let fonts: [Acknowledgement] = [
         font("allo", name: "Allo", version: "1.202", url: "https://github.com/joshpuckett/allo"),

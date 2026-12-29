@@ -1,5 +1,6 @@
 // Ported from desktop/app/src/lib/hooks/with-hooks-env.ts
 
+import EspalierAskpass
 import EspalierSupport
 import Foundation
 import GitKit

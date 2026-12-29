@@ -2,9 +2,7 @@
 // desktop/vendor/desktop-trampoline/src/desktop-trampoline.c
 //
 // The wire format between espalier-askpass and Espalier's trampoline server.
-// This file is compiled into both: the helper builds it from this folder, and
-// EspalierCore's Trampoline/TrampolineWire.swift is a symbolic link to it, so
-// the two sides can never disagree. Foundation only.
+// Both import this module. Foundation only.
 //
 // The helper is also the hook proxy, which streams standard input to the app
 // and standard error back while a hook runs, then receives an exit code. So
@@ -18,45 +16,45 @@
 
 import Foundation
 
-enum TrampolineWire {
+package enum TrampolineWire {
     /// The format's version. The app rejects requests in any other version,
     /// which can only come from a helper left over from another build.
-    static let version: UInt16 = 1
+    package static let version: UInt16 = 1
 
     /// The largest payload one frame may carry.
-    static let maximumPayloadLength = 1 << 20
+    package static let maximumPayloadLength = 1 << 20
 
     /// The length of a frame's type and length fields.
-    static let headerLength = 5
+    package static let headerLength = 5
 
     // MARK: Environment and arguments
 
     /// The path of the app's socket.
-    static let socketVariable = "ESPALIER_TRAMPOLINE_SOCKET"
+    package static let socketVariable = "ESPALIER_TRAMPOLINE_SOCKET"
 
     /// The token for askpass and credential requests.
-    static let tokenVariable = "ESPALIER_TRAMPOLINE_TOKEN"
+    package static let tokenVariable = "ESPALIER_TRAMPOLINE_TOKEN"
 
     /// The path of the app's socket for hook requests. The hooks environment
     /// and the trampoline set their own variables, so neither depends on the
     /// other's server.
-    static let hooksSocketVariable = "ESPALIER_HOOKS_SOCKET"
+    package static let hooksSocketVariable = "ESPALIER_HOOKS_SOCKET"
 
     /// The token for hook requests.
-    static let hooksTokenVariable = "ESPALIER_HOOKS_TOKEN"
+    package static let hooksTokenVariable = "ESPALIER_HOOKS_TOKEN"
 
     /// The first argument when git runs the helper as a credential helper:
     /// `credential.helper` is `!'<helper>' --credential-helper`, and git
     /// appends the action (`get`, `store`, or `erase`).
-    static let credentialHelperArgument = "--credential-helper"
+    package static let credentialHelperArgument = "--credential-helper"
 
     /// The prefix of git's name for a credential helper found in its exec
     /// path (`git credential-<name>` runs `git-credential-<name>`).
-    static let credentialHelperProgramPrefix = "git-credential-"
+    package static let credentialHelperProgramPrefix = "git-credential-"
 
     /// The hooks git knows. The helper is a hook proxy when it is invoked
     /// through a symbolic link with one of these names.
-    static let hookNames: Set<String> = [
+    package static let hookNames: Set<String> = [
         "applypatch-msg",
         "pre-applypatch",
         "post-applypatch",
@@ -89,7 +87,7 @@ enum TrampolineWire {
 
     // MARK: Frames
 
-    enum FrameType: UInt8 {
+    package enum FrameType: UInt8 {
         // From the helper.
         case request = 0x01
         case standardInput = 0x02
@@ -101,21 +99,26 @@ enum TrampolineWire {
         case exit = 0x83
 
         /// Whether the helper sends frames of this type.
-        var isFromHelper: Bool { rawValue < 0x80 }
+        package var isFromHelper: Bool { rawValue < 0x80 }
     }
 
-    struct Frame: Equatable {
-        var type: FrameType
-        var payload: [UInt8]
+    package struct Frame: Equatable {
+        package var type: FrameType
+        package var payload: [UInt8]
+
+        package init(type: FrameType, payload: [UInt8]) {
+            self.type = type
+            self.payload = payload
+        }
     }
 
-    enum DecodingError: Error, Equatable, CustomStringConvertible {
+    package enum DecodingError: Error, Equatable, CustomStringConvertible {
         case unknownFrameType(UInt8)
         case payloadTooLarge(Int)
         case malformedRequest
         case malformedExitCode
 
-        var description: String {
+        package var description: String {
             switch self {
             case .unknownFrameType(let type): "unknown frame type \(type)"
             case .payloadTooLarge(let length): "frame payload of \(length) bytes is too large"
@@ -126,12 +129,12 @@ enum TrampolineWire {
     }
 
     /// Encodes one frame without a payload.
-    static func encode(_ type: FrameType) -> [UInt8] {
+    package static func encode(_ type: FrameType) -> [UInt8] {
         encode(type, [UInt8]())
     }
 
     /// Encodes one frame. The payload must not exceed `maximumPayloadLength`.
-    static func encode(_ type: FrameType, _ payload: some Collection<UInt8>) -> [UInt8] {
+    package static func encode(_ type: FrameType, _ payload: some Collection<UInt8>) -> [UInt8] {
         precondition(payload.count <= maximumPayloadLength, "Trampoline frame payload too large")
         var bytes: [UInt8] = []
         bytes.reserveCapacity(headerLength + payload.count)
@@ -142,16 +145,16 @@ enum TrampolineWire {
     }
 
     /// Splits a byte stream into frames.
-    struct FrameDecoder {
+    package struct FrameDecoder {
         private var buffer: [UInt8] = []
         private var offset = 0
 
-        init() {}
+        package init() {}
 
         /// The number of bytes received but not yet returned in a frame.
-        var bufferedByteCount: Int { buffer.count - offset }
+        package var bufferedByteCount: Int { buffer.count - offset }
 
-        mutating func append(_ bytes: some Sequence<UInt8>) {
+        package mutating func append(_ bytes: some Sequence<UInt8>) {
             if offset > 0, offset >= buffer.count / 2 {
                 buffer.removeFirst(offset)
                 offset = 0
@@ -162,7 +165,7 @@ enum TrampolineWire {
         /// The next complete frame, or `nil` when more bytes are needed.
         /// Throws for an unknown type or an oversized payload, after which
         /// the stream can't be trusted.
-        mutating func next() throws(DecodingError) -> Frame? {
+        package mutating func next() throws(DecodingError) -> Frame? {
             guard buffer.count - offset >= headerLength else { return nil }
             let rawType = buffer[offset]
             guard let type = FrameType(rawValue: rawType) else {
@@ -187,7 +190,7 @@ enum TrampolineWire {
     // MARK: Requests
 
     /// What the helper was asked to do.
-    enum RequestKind: String {
+    package enum RequestKind: String {
         /// `SSH_ASKPASS`: one argument, the prompt.
         case askpass
         /// A git credential helper: one argument, the action, and the
@@ -199,22 +202,40 @@ enum TrampolineWire {
     }
 
     /// The first frame the helper sends.
-    struct Request: Equatable {
-        var version: UInt16 = TrampolineWire.version
+    package struct Request: Equatable {
+        package var version: UInt16
         /// A `RequestKind` raw value. Kept as a string so that the app can
         /// reject unknown kinds instead of failing to decode.
-        var kind: String
-        var token: String
-        var workingDirectory: String
-        var arguments: [String]
+        package var kind: String
+        package var token: String
+        package var workingDirectory: String
+        package var arguments: [String]
         /// The environment variables the request needs (for a hook, git's
         /// `GIT_` variables).
-        var environment: [String: String]
+        package var environment: [String: String]
         /// Whether `standardInput` frames follow, ended by `standardInputEnd`.
-        var forwardsStandardInput: Bool
+        package var forwardsStandardInput: Bool
+
+        package init(
+            version: UInt16 = TrampolineWire.version,
+            kind: String,
+            token: String,
+            workingDirectory: String,
+            arguments: [String],
+            environment: [String: String],
+            forwardsStandardInput: Bool
+        ) {
+            self.version = version
+            self.kind = kind
+            self.token = token
+            self.workingDirectory = workingDirectory
+            self.arguments = arguments
+            self.environment = environment
+            self.forwardsStandardInput = forwardsStandardInput
+        }
     }
 
-    static func encodeRequest(_ request: Request) -> [UInt8] {
+    package static func encodeRequest(_ request: Request) -> [UInt8] {
         var bytes: [UInt8] = []
         bytes.append(UInt8(request.version >> 8))
         bytes.append(UInt8(request.version & 0xFF))
@@ -234,7 +255,7 @@ enum TrampolineWire {
         return bytes
     }
 
-    static func decodeRequest(_ payload: [UInt8]) throws(DecodingError) -> Request {
+    package static func decodeRequest(_ payload: [UInt8]) throws(DecodingError) -> Request {
         var reader = Reader(bytes: payload)
         guard let high = reader.byte(), let low = reader.byte() else { throw .malformedRequest }
         let version = UInt16(high) << 8 | UInt16(low)
@@ -270,13 +291,13 @@ enum TrampolineWire {
 
     // MARK: Exit codes
 
-    static func encodeExitCode(_ code: Int32) -> [UInt8] {
+    package static func encodeExitCode(_ code: Int32) -> [UInt8] {
         var bytes: [UInt8] = []
         appendUInt32(UInt32(bitPattern: code), to: &bytes)
         return bytes
     }
 
-    static func decodeExitCode(_ payload: [UInt8]) throws(DecodingError) -> Int32 {
+    package static func decodeExitCode(_ payload: [UInt8]) throws(DecodingError) -> Int32 {
         guard payload.count == 4 else { throw .malformedExitCode }
         return Int32(bitPattern: readUInt32(payload, at: 0))
     }
