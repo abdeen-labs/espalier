@@ -16,6 +16,12 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.3] - 2026-12-28
+
+### Changed
+
+- The ⌘Q menu item always says "Quit Espalier" now, instead of "Close and Keep Running" while the menu bar item is on. ⌘Q itself works the same.
+
 ## [1.11.2] - 2026-12-28
 
 ### Changed
@@ -486,7 +492,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...HEAD
+[1.11.3]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/abdeen-labs/espalier/compare/v1.11...v1.11.1
 [1.11]: https://github.com/abdeen-labs/espalier/compare/v1.10.2...v1.11
