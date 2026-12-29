@@ -16,6 +16,12 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.4] - 2026-12-28
+
+### Fixed
+
+- Fixed clicking the menu bar item a second time reopening its card instead of closing it.
+
 ## [1.11.3] - 2026-12-28
 
 ### Changed
@@ -492,7 +498,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.4...HEAD
+[1.11.4]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/abdeen-labs/espalier/compare/v1.11...v1.11.1
