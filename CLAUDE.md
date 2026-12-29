@@ -161,8 +161,6 @@ My rule: rigor where a mistake hurts users, not everywhere.
 
 ## Workers
 
-- You work in your own git worktree and commit to its branch with clear
-  messages; the lead merges into `main`.
 - When done, run `swift build --build-tests` and only the suites your
   change touches (`swift test --skip-build --filter "..."`). If anything
   fails or warns, fix it and run again. Workers share
