@@ -91,26 +91,17 @@ private struct MainWindowScene: View {
     }
 }
 
-/// Quit Espalier, or while Espalier is in the menu bar, Close and Keep
-/// Running.
+/// Quit Espalier. While Espalier is in the menu bar, it closes the window and
+/// Espalier keeps running.
 private struct QuitCommand: Commands {
     let delegate: EspalierAppDelegate
 
     var body: some Commands {
         CommandGroup(replacing: .appTermination) {
-            QuitButton(delegate: delegate)
+            Button("Quit Espalier") {
+                delegate.quitFromMenu()
+            }
+            .keyboardShortcut("q")
         }
-    }
-}
-
-/// The item. A view, so its title follows the setting.
-private struct QuitButton: View {
-    let delegate: EspalierAppDelegate
-
-    var body: some View {
-        Button(delegate.staysAfterQuit ? "Close and Keep Running" : "Quit Espalier") {
-            delegate.quitFromMenu()
-        }
-        .keyboardShortcut("q")
     }
 }
