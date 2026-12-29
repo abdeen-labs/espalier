@@ -15,6 +15,8 @@ final class MenuBarItem {
     private var popover: PopoverController?
     /// Closes the card on a click in another app.
     private var clickMonitor: Any?
+    /// How many clicks there had been when one closed the card.
+    private var clicksAtClose: UInt32?
 
     init(app: AppModel, delegate: EspalierAppDelegate) {
         self.app = app
@@ -53,7 +55,11 @@ final class MenuBarItem {
             popover.close()
             return
         }
-        guard let button = item?.button else {
+        // A click on the item while the card is open can close it as a click
+        // outside before it gets here. That click doesn't open it again.
+        let isClosingClick = clicksAtClose == Self.clickCount()
+        clicksAtClose = nil
+        guard !isClosingClick, let button = item?.button else {
             return
         }
         let popover = PopoverController(title: "Espalier") { [app, model, weak self] in
@@ -61,8 +67,8 @@ final class MenuBarItem {
                 self?.run(action)
             }
         }
-        popover.onClose = { [weak self] _ in
-            self?.didClose()
+        popover.onClose = { [weak self] reason in
+            self?.didClose(reason)
         }
         // It shows over whatever app is active, with Espalier hidden or not.
         popover.panel.canHide = false
@@ -81,18 +87,28 @@ final class MenuBarItem {
         button.highlight(true)
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.popover?.close()
+                self?.popover?.panel.close(reason: .outsideClick)
             }
         }
     }
 
-    private func didClose() {
+    private func didClose(_ reason: AnchoredPanel.CloseReason) {
+        if reason == .outsideClick || reason == .appDeactivated {
+            clicksAtClose = Self.clickCount()
+        }
         popover = nil
         item?.button?.highlight(false)
         if let clickMonitor {
             NSEvent.removeMonitor(clickMonitor)
         }
         clickMonitor = nil
+    }
+
+    /// How many times a mouse button has gone down, in any app.
+    private static func clickCount() -> UInt32 {
+        [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) { count, type in
+            count &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
+        }
     }
 
     private func run(_ action: MenuBarAction) {
