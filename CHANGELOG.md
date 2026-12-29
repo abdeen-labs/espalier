@@ -16,6 +16,12 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.5] - 2026-12-29
+
+### Changed
+
+- Internal cleanup only: the Mac and iPhone apps now share the code that loads their fonts. Nothing looks or works differently.
+
 ## [1.11.4] - 2026-12-28
 
 ### Fixed
@@ -498,7 +504,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.4...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.5...HEAD
+[1.11.5]: https://github.com/abdeen-labs/espalier/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/abdeen-labs/espalier/compare/v1.11.1...v1.11.2
