@@ -16,6 +16,16 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.6] - 2026-12-29
+
+### Changed
+
+- Generating a commit message sends the AI provider only the name of a file with a very large diff, such as a big SVG, and whether it was added, modified, or deleted. Assisted commits already did this.
+
+### Fixed
+
+- Generating a commit message no longer fails with "Diff is too large to render" when the changes are very large.
+
 ## [1.11.5] - 2026-12-29
 
 ### Changed
@@ -504,7 +514,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.5...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.6...HEAD
+[1.11.6]: https://github.com/abdeen-labs/espalier/compare/v1.11.5...v1.11.6
 [1.11.5]: https://github.com/abdeen-labs/espalier/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/abdeen-labs/espalier/compare/v1.11.2...v1.11.3
