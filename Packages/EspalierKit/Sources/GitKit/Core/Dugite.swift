@@ -61,6 +61,11 @@ public enum Dugite {
         /// environment has no locale.
         public var addsDefaultLocale: Bool
 
+        /// Takes standard output as it arrives, one chunk at a time, for a
+        /// command whose output may be too large to hold. The result's
+        /// `stdout` is then empty, and `maxBuffer` limits only stderr.
+        public var standardOutputReader: (@Sendable (Data) -> Void)?
+
         public init(
             env: [String: String?] = [:],
             stdin: Data? = nil,
@@ -68,7 +73,8 @@ public enum Dugite {
             processCallback: (@Sendable (ChildProcess) -> Void)? = nil,
             killSignal: Int32 = SIGTERM,
             killsProcessGroup: Bool = false,
-            addsDefaultLocale: Bool = true
+            addsDefaultLocale: Bool = true,
+            standardOutputReader: (@Sendable (Data) -> Void)? = nil
         ) {
             self.env = env
             self.stdin = stdin
@@ -77,6 +83,7 @@ public enum Dugite {
             self.killSignal = killSignal
             self.killsProcessGroup = killsProcessGroup
             self.addsDefaultLocale = addsDefaultLocale
+            self.standardOutputReader = standardOutputReader
         }
     }
 }
@@ -212,7 +219,7 @@ extension Dugite {
         let output = OutputCollector(maxBuffer: options.maxBuffer) { [weak child] in
             child?.terminate(signal: options.killSignal)
         }
-        child.observeStandardOutput { output.append($0, to: .stdout) }
+        child.observeStandardOutput(options.standardOutputReader ?? { output.append($0, to: .stdout) })
         child.observeStandardError { output.append($0, to: .stderr) }
         options.processCallback?(child)
         child.startReading()

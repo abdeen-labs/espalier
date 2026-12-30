@@ -52,10 +52,8 @@ enum CommitMessageGenerator {
     /// The diff of the changes the commit would include: the files whose
     /// selection isn't none, against HEAD, or against the parent of the commit
     /// being amended (the empty tree for a first commit). Lockfiles
-    /// (`lockfileNames`) are in it only when nothing else changed.
-    ///
-    /// - Throws: Git's error; `GitLibError("Diff is too large to render")`
-    ///   over 10 MB.
+    /// (`lockfileNames`) are in it only when nothing else changed, and a file
+    /// with a very large diff has only its name and what happened to it.
     static func diff(_ repository: Repository, files: [WorkingDirectoryFileChange], amending: Commit?) async throws -> String {
         var commitish: String?
         if let amending {

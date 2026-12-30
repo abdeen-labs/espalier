@@ -61,6 +61,10 @@ public struct GitExecutionOptions: Sendable {
     /// `Dugite.ExecutionOptions.maxBuffer`.
     public var maxBuffer: Int?
 
+    /// Takes standard output as it arrives; see
+    /// `Dugite.ExecutionOptions.standardOutputReader`.
+    public var standardOutputReader: (@Sendable (Data) -> Void)?
+
     /// Invoked with the child process right after it starts.
     public var processCallback: (@Sendable (ChildProcess) -> Void)?
 
@@ -332,7 +336,8 @@ public func git(
                             processCallback: opts.processCallback,
                             killSignal: opts.killSignal,
                             killsProcessGroup: opts.killsProcessGroup,
-                            addsDefaultLocale: opts.addsDefaultLocale
+                            addsDefaultLocale: opts.addsDefaultLocale,
+                            standardOutputReader: opts.standardOutputReader
                         ),
                         runtime: runtime
                     )

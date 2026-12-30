@@ -284,6 +284,31 @@ struct FilesDiffTextTests {
         #expect(!diff.contains("locked"))
     }
 
+    @Test("has only the name and status of a file with a very large diff", arguments: [
+        NamedCase("one long line", "<svg>" + String(repeating: "M0 0 ", count: 2_200_000) + "</svg>\n"),
+        NamedCase("many lines", (0..<10_000).map { "<path id=\"\($0)\"/>\n" }.joined()),
+    ])
+    func leavesOutLargeDiffs(_ testCase: NamedCase<String>) async throws {
+        let repo = try setupEmptyRepository()
+        try await makeCommit(repo, Tree(entries: [
+            TreeEntry(path: "changed.svg", contents: "<svg/>\n"),
+            TreeEntry(path: "z.txt", contents: "one\n"),
+        ]))
+        try writeFile(repo, "changed.svg", testCase.value)
+        try writeFile(repo, "new.svg", testCase.value)
+        try writeFile(repo, "z.txt", "two\n")
+
+        let diff = try await getFilesDiffText(repo, Array(try await statusFiles(repo).values))
+
+        #expect(diff.contains("M\tchanged.svg\n"))
+        #expect(diff.contains("A\tnew.svg\n"))
+        #expect(diff.contains("diff --git a/changed.svg b/changed.svg\n"))
+        #expect(diff.contains("diff --git a/new.svg b/new.svg\nnew file mode 100644\n"))
+        #expect(!diff.contains("<svg"))
+        #expect(!diff.contains("<path"))
+        #expect(diff.contains("-one\n+two\n"))
+    }
+
     @Test("leaves staged changes staged, and works while another process holds index.lock")
     func leavesIndexAlone() async throws {
         let repo = try setupEmptyRepository()

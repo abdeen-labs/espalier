@@ -139,17 +139,75 @@ struct DiffSizeLimitTests {
         #expect(diff.kind == testCase.value.kind)
     }
 
-    @Test("refuses files' diff text over its limit")
+    @Test("files' diff text past its limit has only the names of the rest")
     func filesDiffText() async throws {
         let repo = try await Self.makeRepository(for: .modified)
-        let file = Self.workingDirectoryFile("file.txt", .modified())
-        #expect(try await getFilesDiffText(repo, [file]).contains("+two line 999"))
+        try write(repo, "a.txt", "small\n")
+        let files = [Self.workingDirectoryFile("a.txt", .untracked()), Self.workingDirectoryFile("file.txt", .modified())]
+        #expect(try await getFilesDiffText(repo, files).contains("+two line 999"))
 
-        _ = await DiffLimits.$maxFilesDiffTextSize.withValue(smallLimit) {
-            await #expect(throws: GitLibError.self) {
-                _ = try await getFilesDiffText(repo, [file])
-            }
+        let diff = try await DiffLimits.$maxFilesDiffTextSize.withValue(smallLimit) {
+            try await getFilesDiffText(repo, files)
         }
+        #expect(diff.contains("+small"))
+        #expect(diff.contains("diff --git a/file.txt b/file.txt"))
+        #expect(!diff.contains("two line"))
+    }
+
+    @Test("reads a diff the same however its output is split", arguments: [1, 7, 64])
+    func splitOutput(chunkSize: Int) {
+        let output = Data("""
+            :100644 100644 1111111 2222222 M\tlarge.txt
+            :100644 100644 3333333 4444444 M\tlong.txt
+            :100644 100644 5555555 6666666 M\tsmall.txt
+
+            diff --git a/large.txt b/large.txt
+            index 1111111..2222222 100644
+            --- a/large.txt
+            +++ b/large.txt
+            @@ -0,0 +1,20 @@
+            \((0..<20).map { "+line \($0)" }.joined(separator: "\n"))
+            diff --git a/long.txt b/long.txt
+            index 3333333..4444444 100644
+            --- a/long.txt
+            +++ b/long.txt
+            @@ -1 +1 @@
+            -\(String(repeating: "x", count: 50))
+            +y
+            diff --git a/small.txt b/small.txt
+            index 5555555..6666666 100644
+            --- a/small.txt
+            +++ b/small.txt
+            @@ -1 +1 @@
+            -diff --git a/large.txt b/large.txt
+            +new
+            \\ No newline at end of file
+            """.utf8)
+
+        var reader = FilesDiffTextReader(maxFileSize: 200, maxLineSize: 40, maxSize: 10_000)
+        for start in stride(from: 0, to: output.count, by: chunkSize) {
+            reader.read(output[start..<min(start + chunkSize, output.count)])
+        }
+        reader.finish()
+
+        #expect(String(decoding: reader.text, as: UTF8.self) == """
+            :100644 100644 1111111 2222222 M\tlarge.txt
+            :100644 100644 3333333 4444444 M\tlong.txt
+            :100644 100644 5555555 6666666 M\tsmall.txt
+
+            diff --git a/large.txt b/large.txt
+            index 1111111..2222222 100644
+            \(FilesDiffTextReader.leftOutNote)diff --git a/long.txt b/long.txt
+            index 3333333..4444444 100644
+            \(FilesDiffTextReader.leftOutNote)diff --git a/small.txt b/small.txt
+            index 5555555..6666666 100644
+            --- a/small.txt
+            +++ b/small.txt
+            @@ -1 +1 @@
+            -diff --git a/large.txt b/large.txt
+            +new
+            \\ No newline at end of file
+            """)
     }
 
     @Test("files left out of the diff text don't count toward its limit")

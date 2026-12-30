@@ -24,7 +24,8 @@ enum DiffLimits {
     /// unless a test lowered it. More gives `.unrenderable`.
     @TaskLocal static var maxBufferSize: Int = MaxDiffBufferSize
 
-    /// The most bytes of diff text `getFilesDiffText` returns.
+    /// The size of `getFilesDiffText`'s text past which it leaves out every
+    /// further file's diff.
     @TaskLocal static var maxFilesDiffTextSize: Int = 10 * 1024 * 1024
 }
 
@@ -669,14 +670,16 @@ public func getResolutionDiff(
 ///   - leftOutNames: Names of files, in any directory and any case, whose
 ///     changes are left out of the diff unless nothing else changed. Git
 ///     reads them as globs.
+/// - Returns: The diff, with only git's headers for a file whose diff is as
+///   large as those an assisted commit's planner isn't sent
+///   (`FilesDiffTextReader`).
 public func getFilesDiffText(
     _ repository: Repository,
     _ files: [WorkingDirectoryFileChange],
     _ commitish: String? = nil,
     leavingOut leftOutNames: [String] = []
 ) async throws -> String {
-    let maxSize = DiffLimits.maxFilesDiffTextSize
-    let stdout = try await withTemporaryIndex(repository) { () async throws -> Data? in
+    let text = try await withTemporaryIndex(repository) { () async throws -> Data in
         // Clear the staging area, our diffs reflect the difference between the
         // working directory and the last commit (if any) so our commits should
         // do the same thing.
@@ -697,18 +700,20 @@ public func getFilesDiffText(
             args.append(commitish)
         }
 
-        // Output past the limit stops git and gives nil.
-        func diff(_ pathspecs: [String]) async throws -> Data? {
-            do {
-                let result = try await git(
-                    args + ["--"] + pathspecs,
-                    repository.path,
-                    "getFilesDiffText",
-                    options: GitExecutionOptions(maxBuffer: maxSize + 1, successExitCodes: [0])
-                )
-                return result.stdoutData
-            } catch let error as ExecError where error.isMaxBufferExceeded {
-                return nil
+        func diff(_ pathspecs: [String]) async throws -> Data {
+            let reader = Mutex(FilesDiffTextReader(
+                maxFileSize: assistedMaximumFileDiffBytes,
+                maxLineSize: assistedMaximumDiffLineBytes,
+                maxSize: DiffLimits.maxFilesDiffTextSize
+            ))
+            var options = GitExecutionOptions(successExitCodes: [0])
+            options.standardOutputReader = { chunk in
+                reader.withLock { $0.read(chunk) }
+            }
+            _ = try await git(args + ["--"] + pathspecs, repository.path, "getFilesDiffText", options: options)
+            return reader.withLock { reader in
+                reader.finish()
+                return reader.text
             }
         }
 
@@ -716,19 +721,14 @@ public func getFilesDiffText(
             // The diff against an amended commit's parent has that commit's
             // files too, so git leaves the names out of the diff itself.
             let rest = try await diff([":(top)"] + leftOutNames.map { ":(top,exclude,glob,icase)**/\($0)" })
-            guard let rest, rest.isEmpty else {
+            if !rest.isEmpty {
                 return rest
             }
         }
         return try await diff([])
     }
 
-    // No more than 10MB
-    guard let stdout, stdout.count <= maxSize else {
-        throw GitLibError("Diff is too large to render")
-    }
-
-    return String(decoding: stdout, as: UTF8.self)
+    return String(decoding: text, as: UTF8.self)
 }
 
 /// Runs `operation` with every git command it starts using a temporary copy
