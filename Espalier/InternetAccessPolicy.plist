@@ -80,7 +80,7 @@
 			<key>IsIncoming</key>
 			<false/>
 			<key>Host</key>
-			<string>wpad, wpad.*</string>
+			<string>wpad, wpad.*, wpad.*.*, wpad.*.*.*, wpad.*.*.*.*</string>
 			<key>NetworkProtocol</key>
 			<string>TCP</string>
 			<key>Port</key>
