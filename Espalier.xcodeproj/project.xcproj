@@ -141,7 +141,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "Espalier/Info.plist",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
-        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Industries",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2027 Abdeen Industries",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
           "@executable_path/../Frameworks",
@@ -228,7 +228,7 @@
         "INFOPLIST_FILE": "EspalierPhoneApp/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Espalier",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.developer-tools",
-        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Industries",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2027 Abdeen Industries",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
         "LD_RUNPATH_SEARCH_PATHS": [
@@ -276,7 +276,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "EspalierPhoneWidgets/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Espalier",
-        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Industries",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2027 Abdeen Industries",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
@@ -325,7 +325,7 @@
         "GENERATE_INFOPLIST_FILE": "YES",
         "INFOPLIST_FILE": "EspalierPhoneNotifications/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Espalier",
-        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2026 Abdeen Industries",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2027 Abdeen Industries",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.0",
         "LD_RUNPATH_SEARCH_PATHS": [
           "$(inherited)",
