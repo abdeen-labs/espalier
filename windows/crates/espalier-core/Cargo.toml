@@ -1,0 +1,13 @@
+[package]
+name = "espalier-core"
+description = "Espalier's state layer for Windows: the History graph's lane layout."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

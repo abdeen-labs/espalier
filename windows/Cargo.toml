@@ -1,0 +1,15 @@
+# The Windows build of Espalier: a Rust workspace beside the Mac app.
+[workspace]
+resolver = "2"
+members = ["crates/espalier-ai", "crates/espalier-git", "crates/espalier-core", "crates/espalier-github", "crates/espalier-proxy", "crates/espalier-syntax", "crates/espalier-theme", "crates/espalier-app", "crates/espalier-cli"]
+
+[workspace.package]
+edition = "2024"
+license = "MPL-2.0"
+version = "0.1.0"
+
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "symbols"
