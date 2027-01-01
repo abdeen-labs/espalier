@@ -82,7 +82,7 @@ public final class AllWorkModel: RepositoryFeature {
     /// HEAD, an unborn branch, no base found, no shared history) and until
     /// it loads.
     public private(set) var comparison: AllWorkComparison?
-    /// The files, sorted by path (case-insensitively), loaded while All
+    /// The files, sorted by path as git sorts them, loaded while All
     /// Work is the scope chosen; empty otherwise.
     public private(set) var files: [AllWorkFile] = []
     /// The files' load failed.
@@ -585,7 +585,7 @@ func loadAllWorkFiles(_ repository: Repository, since mergeBase: String, untrack
     for file in untracked where listed.insert(ExactString(file.path)).inserted {
         changes.append(CommittedFileChange(path: file.path, status: file.status, commitish: mergeBase, parentCommitish: mergeBase))
     }
-    let sorted = JSCompat.sortedByPath(changes, \.path)
+    let sorted = changes.sorted { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
     let contentIDs = try await getContentIDs(repository, sorted)
     return sorted.map { change in
         AllWorkFile(

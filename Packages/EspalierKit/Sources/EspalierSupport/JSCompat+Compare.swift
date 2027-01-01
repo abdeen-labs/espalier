@@ -97,22 +97,6 @@ extension JSCompat {
         compare(toLowerCase(x), toLowerCase(y))
     }
 
-    /// `elements` in `caseInsensitiveCompare`'s order of their paths, the
-    /// order every list of changed files has. Elements whose paths differ
-    /// only in case keep their order. Each path is lowercased once.
-    public static func sortedByPath<Element>(_ elements: [Element], _ path: (Element) -> String) -> [Element] {
-        var keyed: [(element: Element, key: String, offset: Int)] = []
-        keyed.reserveCapacity(elements.count)
-        for (offset, element) in elements.enumerated() {
-            keyed.append((element, toLowerCase(path(element)), offset))
-        }
-        keyed.sort { x, y in
-            let order = compare(x.key, y.key)
-            return order != 0 ? order < 0 : x.offset < y.offset
-        }
-        return keyed.map(\.element)
-    }
-
     private static let capitalSigma: Unicode.Scalar = "\u{3A3}"
     private static let finalSigma: Unicode.Scalar = "\u{3C2}"
 

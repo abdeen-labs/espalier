@@ -60,8 +60,8 @@ struct UpdateChangedFilesTests {
         let partialFile = try #require(result.workingDirectory.findFileWithID(partiallySelectedFile.id))
         #expect(partialFile.selection.getSelectionType() == .none)
         // Whole-file choices are kept.
-        #expect(result.workingDirectory.files.map(\.path) == ["app/index.ts", "app/package.json", "README.md"])
-        #expect(result.workingDirectory.files.map { $0.selection.getSelectionType() } == [.none, .none, .all])
+        #expect(result.workingDirectory.files.map(\.path) == ["README.md", "app/index.ts", "app/package.json"])
+        #expect(result.workingDirectory.files.map { $0.selection.getSelectionType() } == [.all, .none, .none])
     }
 
     @Test("preserves partial selection on file when clearPartialState is false")
@@ -91,9 +91,7 @@ struct UpdateChangedFilesTests {
             clearPartialState: false
         )
 
-        // NOTE: `updateChangedFiles` sorts the paths and `app/package.json` will
-        // appear in list before `README.md`
-        #expect(result.selection == .workingDirectory(fileIDs: [files[1].id]))
+        #expect(result.selection == .workingDirectory(fileIDs: [files[0].id]))
     }
 
     @Test("remembers previous selection if file is found in status")

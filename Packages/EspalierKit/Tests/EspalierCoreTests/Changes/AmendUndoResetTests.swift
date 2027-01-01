@@ -261,7 +261,7 @@ struct AmendUndoResetTests {
 
         fixture.app.preferences.confirmUndoCommit = false
         try await fixture.commit.undo(commits[0])
-        #expect(fixture.paths == ["local1.txt", "README.md"])
+        #expect(fixture.paths == ["README.md", "local1.txt"])
         await fixture.settle()
 
         // A merge commit, with a clean tree and the preference off.

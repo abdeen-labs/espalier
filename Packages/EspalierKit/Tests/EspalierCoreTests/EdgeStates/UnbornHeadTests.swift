@@ -177,7 +177,7 @@ struct UnbornHeadTests {
         #expect(fixture.gitState.tip == .unborn(ref: "pages"))
         #expect(fixture.gitState.branches.all.map(\.name) == ["main"])
         #expect(fixture.gitState.branches.defaultBranch?.name == "main")
-        #expect(fixture.paths == ["index.html", "README.md"])
+        #expect(fixture.paths == ["README.md", "index.html"])
         #expect(try fixture.file("index.html").status.kind == .new)
         #expect(try fixture.file("README.md").status.kind == .untracked)
         #expect(!fixture.capabilities.canCreateBranch)

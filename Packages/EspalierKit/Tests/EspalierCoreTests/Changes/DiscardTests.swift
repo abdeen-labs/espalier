@@ -422,7 +422,7 @@ struct DiscardTests {
         try Data("# Changed\n".utf8).write(to: URL(filePath: POSIXPath.join(local.path, "README.md")))
         try Data("a\n".utf8).write(to: URL(filePath: POSIXPath.join(local.path, "a.txt")))
         try Data("b\n".utf8).write(to: URL(filePath: POSIXPath.join(local.path, "b.txt")))
-        // In the list's order.
+        // README.md, the modified one, last.
         let files = try await getStatusOrThrow(local).workingDirectory.files
             .sorted { JSCompat.caseInsensitiveCompare($0.path, $1.path) < 0 }
         #expect(files.map(\.path) == ["a.txt", "b.txt", "README.md"])

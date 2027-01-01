@@ -44,7 +44,7 @@ struct FilteredSelectionTests {
         try fixture.write("notes.txt", "notes\n")
         try fixture.write("todo.txt", "todo\n")
         await fixture.refresh()
-        #expect(fixture.paths == ["notes.txt", "README.md", "todo.txt"])
+        #expect(fixture.paths == ["README.md", "notes.txt", "todo.txt"])
         return fixture
     }
 

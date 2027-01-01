@@ -18,7 +18,7 @@ public enum ChangesSelection: Sendable, Equatable {
 /// and the selected file's diff.
 @MainActor @Observable
 public final class ChangesModel: RepositoryFeature {
-    /// The changed files, sorted by path (case-insensitively), with their
+    /// The changed files, sorted by path as git sorts them, with their
     /// inclusion in the next commit.
     public private(set) var workingDirectory = WorkingDirectoryStatus.fromFiles([]) {
         didSet { updateVisibleFiles() }

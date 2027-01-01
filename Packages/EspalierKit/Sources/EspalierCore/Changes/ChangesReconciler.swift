@@ -23,7 +23,8 @@ struct ChangedFilesResult: Equatable {
 ///   that knows its diff's lines (`DiffSelection.diffHunks`) is carried
 ///   over to the file's new diff when that loads, or at commit; one that
 ///   doesn't resets.
-/// - Files are sorted with `JSCompat.sortedByPath`, as a commit's are.
+/// - Files are sorted by their paths' bytes, the order git lists a commit's
+///   files in, so Changes and History list them alike.
 /// - When no selected file remains (they were discarded or committed), the
 ///   file in their place that `isListed` is selected (`fileInPlace`), so
 ///   the list stays where it was; the first file when none is. With
@@ -49,8 +50,8 @@ func updateChangedFiles(
     // Attempt to preserve the selection state for each file in the new
     // working directory state by looking at the current files.
     let statusFiles = status.workingDirectory.files
-    var updatedFiles: [WorkingDirectoryFileChange] = []
-    updatedFiles.reserveCapacity(statusFiles.count)
+    var mergedFiles: [WorkingDirectoryFileChange] = []
+    mergedFiles.reserveCapacity(statusFiles.count)
     for file in statusFiles {
         let updated: WorkingDirectoryFileChange
         if let existing = filesByID[ExactString(file.id)] {
@@ -68,9 +69,9 @@ func updateChangedFiles(
         } else {
             updated = file
         }
-        updatedFiles.append(updated)
+        mergedFiles.append(updated)
     }
-    let mergedFiles = JSCompat.sortedByPath(updatedFiles, \.path)
+    mergedFiles.sort { $0.path.utf8.lexicographicallyPrecedes($1.path.utf8) }
 
     // Collect all the currently available file ids into a set to avoid O(N)
     // lookups using .find on the mergedFiles array.
