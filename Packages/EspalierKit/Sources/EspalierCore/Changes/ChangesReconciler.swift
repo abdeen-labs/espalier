@@ -23,8 +23,7 @@ struct ChangedFilesResult: Equatable {
 ///   that knows its diff's lines (`DiffSelection.diffHunks`) is carried
 ///   over to the file's new diff when that loads, or at commit; one that
 ///   doesn't resets.
-/// - Files are sorted with `caseInsensitiveCompare`, stably, because the
-///   order is visible.
+/// - Files are sorted with `JSCompat.sortedByPath`, as a commit's are.
 /// - When no selected file remains (they were discarded or committed), the
 ///   file in their place that `isListed` is selected (`fileInPlace`), so
 ///   the list stays where it was; the first file when none is. With
@@ -48,13 +47,11 @@ func updateChangedFiles(
     }
 
     // Attempt to preserve the selection state for each file in the new
-    // working directory state by looking at the current files, and precompute
-    // each file's lowercased path once (Schwartzian transform) so sorting
-    // doesn't lowercase O(N log N) times.
+    // working directory state by looking at the current files.
     let statusFiles = status.workingDirectory.files
-    var keyed: [(file: WorkingDirectoryFileChange, sortKey: String, offset: Int)] = []
-    keyed.reserveCapacity(statusFiles.count)
-    for (offset, file) in statusFiles.enumerated() {
+    var updatedFiles: [WorkingDirectoryFileChange] = []
+    updatedFiles.reserveCapacity(statusFiles.count)
+    for file in statusFiles {
         let updated: WorkingDirectoryFileChange
         if let existing = filesByID[ExactString(file.id)] {
             if clearPartialState, existing.selection.getSelectionType() == .partial {
@@ -71,17 +68,9 @@ func updateChangedFiles(
         } else {
             updated = file
         }
-        keyed.append((updated, JSCompat.toLowerCase(updated.path), offset))
+        updatedFiles.append(updated)
     }
-    keyed.sort { x, y in
-        let order = JSCompat.compare(x.sortKey, y.sortKey)
-        return order != 0 ? order < 0 : x.offset < y.offset
-    }
-    var mergedFiles: [WorkingDirectoryFileChange] = []
-    mergedFiles.reserveCapacity(keyed.count)
-    for item in keyed {
-        mergedFiles.append(item.file)
-    }
+    let mergedFiles = JSCompat.sortedByPath(updatedFiles, \.path)
 
     // Collect all the currently available file ids into a set to avoid O(N)
     // lookups using .find on the mergedFiles array.

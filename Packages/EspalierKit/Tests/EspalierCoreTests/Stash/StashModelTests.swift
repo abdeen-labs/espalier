@@ -42,25 +42,25 @@ struct StashModelTests {
         let entry = try #require(fixture.stash.current)
         #expect(fixture.stash.shownEntry == entry)
         #expect(fixture.stash.isShowing)
-        // In git's order.
+        // In the order Changes lists them.
         let files = try #require(fixture.stash.files.value)
-        #expect(files.map(\.path) == ["README.md", "notes.txt"])
+        #expect(files.map(\.path) == ["notes.txt", "README.md"])
         let first = try #require(fixture.stash.selectedFile)
-        #expect(first.path == "README.md")
+        #expect(first.path == "notes.txt")
         #expect(fixture.changes.selection == .stash(fileID: first.id))
         // The working directory's diff is gone while the stash shows.
         #expect(fixture.changes.diff == .idle)
+        let notesDiff = try #require(textDiffData(fixture.stash.diff.value))
+        #expect(notesDiff.hunks.flatMap(\.lines).map(\.text).contains("+notes"))
+
+        fixture.stash.show(file: files[1])
+        await fixture.settle()
+        #expect(fixture.stash.selectedFile?.path == "README.md")
+        #expect(fixture.changes.selection == .stash(fileID: files[1].id))
         let readmeDiff = try #require(textDiffData(fixture.stash.diff.value))
         let readmeLines = readmeDiff.hunks.flatMap(\.lines).map(\.text)
         #expect(readmeLines.contains("-# README"))
         #expect(readmeLines.contains("+# Stashed"))
-
-        fixture.stash.show(file: files[1])
-        await fixture.settle()
-        #expect(fixture.stash.selectedFile?.path == "notes.txt")
-        #expect(fixture.changes.selection == .stash(fileID: files[1].id))
-        let notesDiff = try #require(textDiffData(fixture.stash.diff.value))
-        #expect(notesDiff.hunks.flatMap(\.lines).map(\.text).contains("+notes"))
 
         fixture.stash.hide()
         await fixture.settle()
@@ -100,7 +100,7 @@ struct StashModelTests {
 
         fixture.stash.show(file: nil)
         await fixture.settle()
-        #expect(fixture.stash.selectedFile?.path == "README.md")
+        #expect(fixture.stash.selectedFile?.path == "notes.txt")
         #expect(fixture.stash.diff.value != nil)
     }
 
@@ -121,7 +121,7 @@ struct StashModelTests {
         #expect(fixture.stash.current?.stashSha != first.stashSha)
         #expect(fixture.stash.shownEntry?.stashSha == first.stashSha)
         #expect(fixture.stash.selectedFile?.path == "notes.txt")
-        #expect(fixture.stash.files.value?.map(\.path) == ["README.md", "notes.txt"])
+        #expect(fixture.stash.files.value?.map(\.path) == ["notes.txt", "README.md"])
 
         // The newer one dropped: still the same.
         try await fixture.git(["stash", "drop", "-q", "stash@{0}"])

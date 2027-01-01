@@ -412,7 +412,9 @@ public func getChangedFiles(_ repository: Repository, _ sha: String) async throw
     return try parseRawLogWithNumstat(result.stdout, sha, "\(sha)^")
 }
 
-/// Parses output of diff flags -z --raw --numstat.
+/// Parses output of diff flags -z --raw --numstat. The files are sorted with
+/// `JSCompat.sortedByPath`, as Changes sorts them; git lists them by byte,
+/// every capital before any lowercase letter.
 ///
 /// Given the -z flag the new lines are separated by \0 character (left them as
 /// new lines below for ease of reading)
@@ -609,7 +611,12 @@ public func parseRawLogWithNumstat(
         }
     }
 
-    return ChangesetData(files: files, linesAdded: linesAdded, linesDeleted: linesDeleted, lineCounts: lineCounts)
+    return ChangesetData(
+        files: JSCompat.sortedByPath(files, \.path),
+        linesAdded: linesAdded,
+        linesDeleted: linesDeleted,
+        lineCounts: lineCounts
+    )
 }
 
 /// Get the commit for the given ref.

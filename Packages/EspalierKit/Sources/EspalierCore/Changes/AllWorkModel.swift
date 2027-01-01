@@ -585,12 +585,7 @@ func loadAllWorkFiles(_ repository: Repository, since mergeBase: String, untrack
     for file in untracked where listed.insert(ExactString(file.path)).inserted {
         changes.append(CommittedFileChange(path: file.path, status: file.status, commitish: mergeBase, parentCommitish: mergeBase))
     }
-    let sorted = changes.enumerated()
-        .sorted { x, y in
-            let order = JSCompat.caseInsensitiveCompare(x.element.path, y.element.path)
-            return order != 0 ? order < 0 : x.offset < y.offset
-        }
-        .map(\.element)
+    let sorted = JSCompat.sortedByPath(changes, \.path)
     let contentIDs = try await getContentIDs(repository, sorted)
     return sorted.map { change in
         AllWorkFile(

@@ -1,5 +1,6 @@
 // Ported from desktop/app/test/unit/git/log-test.ts
 
+import EspalierSupport
 import Foundation
 import GitKit
 import Testing
@@ -235,6 +236,28 @@ struct LogTests {
             // The totals are the files' sums, binary files counting none.
             #expect(changesetData.linesAdded == 2)
             #expect(changesetData.linesDeleted == 2)
+        }
+
+        // The order Changes lists them in; git's own has every capital first.
+        @Test("sorts files by path, ignoring case, with their own counts")
+        func sortsFilesIgnoringCase() async throws {
+            let repository = try setupEmptyRepository()
+            for directory in ["app", "docs"] {
+                try FileManager.default.createDirectory(
+                    atPath: POSIXPath.join(repository.path, directory),
+                    withIntermediateDirectories: true
+                )
+            }
+            try await makeCommit(repository, Tree(entries: [
+                TreeEntry(path: "CHANGELOG.md", contents: "1\n"),
+                TreeEntry(path: "Zebra.txt", contents: "1\n2\n"),
+                TreeEntry(path: "app/Panel.swift", contents: "1\n2\n3\n"),
+                TreeEntry(path: "docs/guide.md", contents: "1\n2\n3\n4\n"),
+            ]))
+
+            let changesetData = try await getChangedFiles(repository, "HEAD")
+            #expect(changesetData.files.map(\.path) == ["app/Panel.swift", "CHANGELOG.md", "docs/guide.md", "Zebra.txt"])
+            #expect(changesetData.files.map { changesetData.lineCounts[$0.id]?.added } == [3, 1, 4, 2])
         }
 
         @Test("handles commit when HEAD exists on disk")
