@@ -10,7 +10,7 @@ import os
 private let logger = Log.logger(category: "work")
 
 /// The lines a piece of work adds and removes.
-public struct WorkLineCounts: Sendable, Equatable {
+public struct WorkLineCounts: Sendable, Equatable, Codable {
     public var added: Int
     public var deleted: Int
 

@@ -22,6 +22,8 @@ Espalier/                    App target (synchronized folder). A thin entry poin
                              EspalierUI's EspalierScenes, and espalier.sh, the command line tool.
 espalier-askpass/            The helper git runs as its askpass program: an entry point for
                              EspalierAskpass.
+EspalierMenuBar/             The menu bar item's app, inside Espalier's bundle (Contents/Helpers): an
+                             entry point for EspalierUI's MenuBarAppDelegate.
 EspalierPhoneApp/            iOS app target; thin entry point hosting EspalierPhone.
 EspalierPhoneWidgets/        iOS widget extension (Live Activity and Home/Lock Screen widgets,
                              backed by EspalierPhoneWidgets).
@@ -219,6 +221,11 @@ My rule: rigor where a mistake hurts users, not everywhere.
   which returns once a pass that started after it has loaded its scope.
   Read-only loads for views use `LatestTask` slots, applied on the main
   actor after every await, so a stale load can't overwrite a newer one.
+- **Menu bar.** Espalier and its menu bar item are two processes, so quitting
+  Espalier ends it and leaves the item. Only the process holding
+  `MenuBarChannel`'s lock runs the repositories: Espalier while it runs, else
+  the menu bar app, headless. The menu bar app is signed with Espalier's
+  identifier, so it reads the same Keychain items.
 - **Trampoline.** The wire format and the helper are in EspalierAskpass,
   which stays Foundation-only.
 

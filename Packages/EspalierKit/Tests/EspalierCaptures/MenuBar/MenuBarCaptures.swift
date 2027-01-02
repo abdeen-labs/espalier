@@ -15,14 +15,15 @@ struct MenuBarCaptures {
     private let area = "Menu Bar"
 
     private func card(_ board: HomeCaptureBoard, phones: [PairedPhone] = [], named name: String) {
-        let content = MenuBarContent(board.content())
+        let home = board.content()
+        let format = NumberFormat(thousandsSeparator: .comma, decimalSeparator: .period)
         var counts: [WorktreeKey: WorkLineCounts] = [:]
-        for (index, key) in content.changing.enumerated() {
+        for (index, key) in MenuBarContent(home, numberFormat: format).changing.enumerated() {
             counts[key] = WorkLineCounts(added: 412 / (index + 1), deleted: 86 / (index * 3 + 1))
         }
         let shape = RoundedRectangle(cornerRadius: Metrics.Radius.sheet, style: .continuous)
         capture(
-            MenuBarCard(content: content, counts: counts, phones: phones)
+            MenuBarCard(content: MenuBarContent(home, counts: counts, phones: phones, numberFormat: format))
                 .surface(Color(espalier: Palette.background), elevation: .floating, in: shape)
                 .padding(30),
             named: name,

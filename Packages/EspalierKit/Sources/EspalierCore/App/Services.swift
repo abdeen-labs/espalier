@@ -185,6 +185,13 @@ public protocol UserNotificationPoster: Sendable {
     func post(_ notification: UserNotification) async
 }
 
+/// Posts nothing.
+public struct SilentNotificationPoster: UserNotificationPoster {
+    public init() {}
+
+    public func post(_ notification: UserNotification) async {}
+}
+
 /// The notification center, as the poster uses it.
 public protocol NotificationCenterClient: Sendable {
     /// Whether the user lets Espalier notify, now.

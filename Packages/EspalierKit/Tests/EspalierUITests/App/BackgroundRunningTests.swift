@@ -1,4 +1,4 @@
-// Running without a window: what opened Espalier, and its login item.
+// What opened Espalier or asks it to quit, and its login item.
 
 import AppKit
 @testable import EspalierCore
@@ -33,12 +33,13 @@ struct BackgroundRunningTests {
         #expect(!isLogin(nil))
     }
 
-    @Test("Espalier stays open without its window only while it's in the menu bar")
-    func staysOpen() throws {
-        let app = try AppHarness().makeApp()
-        #expect(!BackgroundRunning.staysOpen(app))
-        app.preferences.showsMenuBarItem = true
-        #expect(BackgroundRunning.staysOpen(app))
+    @Test("tells a quit for logging out from any other")
+    func logout() {
+        let event = openEvent(nil)
+        #expect(!AppEventSource.isLogout(event))
+        #expect(!AppEventSource.isLogout(nil))
+        event.setAttribute(NSAppleEventDescriptor(typeCode: OSType(kAELogOut)), forKeyword: AEKeyword(kAEQuitReason))
+        #expect(AppEventSource.isLogout(event))
     }
 
     private struct Refused: Error {}

@@ -8,7 +8,7 @@ import EspalierCore
 import GitKit
 
 /// The mark of what a piece of work is doing: a symbol and its color.
-nonisolated enum WorkMark: Sendable, Hashable {
+nonisolated enum WorkMark: String, Codable, Sendable, Hashable {
     case operationStopped, checksFailing, changesRequested, filesChanged, commitsToPush, merged, commitsToPull
     case noPullRequest, changingNow, waitingOnChecks
 

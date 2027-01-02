@@ -85,7 +85,7 @@ struct PhoneForm: View {
                         .settingsTransition()
                     }
                     SettingsMessageRow {
-                        SettingsNote("Live updates require Espalier to be running and your Mac to be awake. Otherwise, your iPhone shows the last snapshot.")
+                        SettingsNote("Live updates require Espalier to be open or in the menu bar, and your Mac to be awake. Otherwise, your iPhone shows the last snapshot.")
                     }
                     SettingsMessageRow {
                         SettingsNote("Pairings inactive for 30 days are automatically removed, along with any cached data on the relay.")

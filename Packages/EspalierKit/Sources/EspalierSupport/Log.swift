@@ -29,10 +29,11 @@ public enum Log {
     }
 
     /// Mirrors every logger's info and above to the rolling log in
-    /// `directory` from now on (the app, at launch).
+    /// `directory` from now on (the app, at launch). Two processes need two
+    /// names.
     @discardableResult
-    public static func startFileLog(in directory: URL = Log.directory) -> RollingLogFile {
-        let file = RollingLogFile(directory: directory)
+    public static func startFileLog(in directory: URL = Log.directory, name: String = "Espalier") -> RollingLogFile {
+        let file = RollingLogFile(directory: directory, name: name)
         destination.file?.flushNow()
         destination.file = file
         return file

@@ -422,13 +422,19 @@ public final class PhoneModel {
     }
 
     /// Espalier is quitting: leaves the iPhones, and gives unpairing ones a
-    /// moment to finish (what doesn't goes on at the next launch).
-    func quit() async {
+    /// moment to finish (what doesn't goes on at the next launch). When it
+    /// hands over to another process, that one takes up the channels, and the
+    /// Live Activities go on.
+    func quit(handsOver: Bool = false) async {
         leavePairing()
         async let closed: Void = closeChannels()
         if isPaired {
             isAway = true
-            await leave(.quit, limit: Self.quitLimit)
+            if handsOver {
+                await stopLinks()
+            } else {
+                await leave(.quit, limit: Self.quitLimit)
+            }
         }
         await closed
         feed.stop()
@@ -455,6 +461,10 @@ public final class PhoneModel {
         leavePairing()
         notifier.endActivities()
         await feed.leave(absence, limit: limit)
+        await stopLinks()
+    }
+
+    private func stopLinks() async {
         let links = links
         await wait(atMost: .seconds(1), environment.scheduler) {
             for link in links {

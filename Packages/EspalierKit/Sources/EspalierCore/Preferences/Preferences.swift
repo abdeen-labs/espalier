@@ -36,8 +36,7 @@ public enum PreferenceKey {
     public static let alwaysShowWorktreeList = "always-show-worktree-list"
     public static let askToMoveToApplicationsFolder = "askToMoveToApplicationsFolder"
     public static let hasShownWelcomeFlow = "has-shown-welcome-flow"
-    /// Whether Espalier has an item in the menu bar, and keeps running there
-    /// without a window, Espalier's own.
+    /// Whether Espalier has an item in the menu bar, Espalier's own.
     public static let showsMenuBarItem = "show-menu-bar-item"
     public static let pullRequestSuggestedNextAction = "pull-request-suggested-next-action-key"
     public static let lastCloneLocation = "last-clone-location"
@@ -431,8 +430,8 @@ public final class Preferences {
         didSet { write(PreferenceKey.repositoryIndicatorsEnabled, repositoryIndicatorsEnabled, oldValue) }
     }
 
-    /// Show Espalier in the menu bar, where it keeps running when its window
-    /// closes and after Command-Q (`show-menu-bar-item`; off by default).
+    /// Show Espalier in the menu bar, where it stays after Espalier quits
+    /// (`show-menu-bar-item`; off by default).
     public var showsMenuBarItem: Bool {
         didSet { write(PreferenceKey.showsMenuBarItem, showsMenuBarItem, oldValue) }
     }

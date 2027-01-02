@@ -34,16 +34,24 @@
           "inclusions": [
             "AppIcon.icon",
           ],
+        }, {
+          "target": "Espalier Menu Bar",
+          "inclusions": [
+            "AppIcon.icon",
+            "InternetAccessPolicy.plist",
+          ],
         },
       ],
     },
     { "kind": "folder", "path": "espalier-askpass", "target-membership": [ "espalier-askpass" ] },
+    { "kind": "folder", "path": "EspalierMenuBar", "target-membership": [ "Espalier Menu Bar" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
         { "path": "<PRODUCTS>/Espalier.app", "id": "E4A9C43C307389C600222D57", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/espalier-askpass", "id": "E4A9C44E307389EF00222D57", "type": "compiled.mach-o.executable", "index": false, "target-membership": [ { "build-phase": "Espalier/copy/Copy Files", "code-sign-on-copy": true } ] },
+        { "path": "<PRODUCTS>/Espalier Menu Bar.app", "id": "E4B7D21230F1A00100C0FFEE", "type": "wrapper.application", "index": false, "target-membership": [ { "build-phase": "Espalier/copy/Embed Menu Bar", "code-sign-on-copy": true, "remove-headers-on-copy": true } ] },
         { "path": "<PRODUCTS>/Espalier iOS.app", "id": "E4E9B7F230E238950043B242", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/Espalier iOS Widgets.appex", "id": "E4050F9630E2389500E72C7C", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Espalier iOS/copy/Embed Extensions", "code-sign-on-copy": true, "remove-headers-on-copy": true } ] },
         { "path": "<PRODUCTS>/Espalier iOS Notifications.appex", "id": "E409911F30E23896005364A8", "type": "wrapper.app-extension", "index": false, "target-membership": [ { "build-phase": "Espalier iOS/copy/Embed Extensions", "code-sign-on-copy": true, "remove-headers-on-copy": true } ] },
@@ -103,6 +111,7 @@
       "product-type": "application",
       "dependencies": [
         "espalier-askpass",
+        "Espalier Menu Bar",
       ],
       "build-phases": [
         "compile-sources",
@@ -112,6 +121,11 @@
           "kind": "copy",
           "name": "Copy Files",
           "bundle-base-path": "executables-directory",
+        }, {
+          "kind": "copy",
+          "name": "Embed Menu Bar",
+          "bundle-base-path": "contents-directory",
+          "relative-path": "Helpers",
         }, {
           "kind": "script",
           "name": "Embed git",
@@ -155,6 +169,52 @@
         "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
         "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         "SWIFT_EMIT_LOC_STRINGS": "YES",
+        "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
+        "SWIFT_VERSION": "6.0",
+      },
+    }, {
+      "name": "Espalier Menu Bar",
+      "id": "E4B7D21130F1A00100C0FFEE",
+      "product": "Products/Espalier Menu Bar.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "package-product-members": [
+        {
+          "package": "EspalierKit",
+          "product-name": "EspalierKit",
+          "build-phase": { "build-phase": "frameworks" },
+        },
+      ],
+      "build-settings": {
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "CODE_SIGN_STYLE": "Automatic",
+        "COMBINE_HIDPI_IMAGES": "YES",
+        "CURRENT_PROJECT_VERSION": "1",
+        "DEAD_CODE_STRIPPING": "YES",
+        "DEVELOPMENT_TEAM": "38U4X64GHV",
+        "ENABLE_APP_SANDBOX": "NO",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_KEY_CFBundleDisplayName": "Espalier",
+        "INFOPLIST_KEY_LSUIElement": "YES",
+        "INFOPLIST_KEY_NSHumanReadableCopyright": "© 2027 Abdeen Industries",
+        "LD_RUNPATH_SEARCH_PATHS": [
+          "$(inherited)",
+          "@executable_path/../Frameworks",
+        ],
+        "MARKETING_VERSION": "1.0",
+        "OTHER_CODE_SIGN_FLAGS[config=Debug]": "--identifier dev.abdeen.espalier.debug",
+        "OTHER_CODE_SIGN_FLAGS[config=Release]": "--identifier dev.abdeen.espalier",
+        "PRODUCT_BUNDLE_IDENTIFIER[config=Debug]": "dev.abdeen.espalier.debug.menu-bar",
+        "PRODUCT_BUNDLE_IDENTIFIER[config=Release]": "dev.abdeen.espalier.menu-bar",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SKIP_INSTALL": "YES",
+        "SWIFT_APPROACHABLE_CONCURRENCY": "YES",
+        "SWIFT_DEFAULT_ACTOR_ISOLATION": "MainActor",
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "6.0",
       },

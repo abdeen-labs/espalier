@@ -1,39 +1,8 @@
-// Espalier running without a window: what keeps it running, whether it has
-// its Dock icon, and what opened it or asked it to quit.
+// Opening Espalier without a window, at login, and what opened it or asks it
+// to quit.
 
 import AppKit
 import EspalierCore
-
-/// What keeps Espalier running without a window.
-@MainActor
-enum BackgroundRunning {
-    /// Whether closing the main window, or Command-Q, leaves Espalier
-    /// running: it does while it has its menu bar item.
-    static func staysOpen(_ app: AppModel) -> Bool {
-        app.preferences.showsMenuBarItem
-    }
-}
-
-/// Espalier's Dock icon: shown, but for while Espalier has its menu bar item
-/// and no window.
-@MainActor
-enum DockPresence {
-    /// Shows the icon, before a window opens.
-    static func showIcon() {
-        set(.regular)
-    }
-
-    static func update(hasMenuBarItem: Bool, hasWindow: Bool) {
-        set(hasMenuBarItem && !hasWindow ? .accessory : .regular)
-    }
-
-    private static func set(_ policy: NSApplication.ActivationPolicy) {
-        guard let app = NSApp, app.activationPolicy() != policy, app.activationPolicy() != .prohibited else {
-            return
-        }
-        app.setActivationPolicy(policy)
-    }
-}
 
 /// The windows macOS reopens at launch, after a restart or while its
 /// "Close windows when quitting an application" setting is off.
@@ -46,11 +15,9 @@ enum WindowRestoration {
     }
 }
 
-/// What an Apple event that opened Espalier, or asked it to quit, says of
-/// who sent it.
+/// What an Apple event that opened Espalier, or asks it to quit, says of why.
 nonisolated enum AppEventSource {
     private static let loginWindow = "com.apple.loginwindow"
-    private static let dock = "com.apple.dock"
 
     /// Whether logging in opened Espalier: as a login item, or while it
     /// opens at login (`opensAtLogin`), as an app that was open at logout.
@@ -65,10 +32,10 @@ nonisolated enum AppEventSource {
         return opensAtLogin && sender(of: event) == loginWindow
     }
 
-    /// Whether the Dock asks Espalier to quit: Quit in its icon's menu, or
-    /// Command-Q in the app switcher.
-    static func isDock(_ event: NSAppleEventDescriptor?) -> Bool {
-        event.map { sender(of: $0) == dock } ?? false
+    /// Whether it asks Espalier to quit because the user is logging out,
+    /// restarting, or shutting down.
+    static func isLogout(_ event: NSAppleEventDescriptor?) -> Bool {
+        event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason)) != nil
     }
 
     private static func sender(of event: NSAppleEventDescriptor) -> String? {

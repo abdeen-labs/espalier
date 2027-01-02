@@ -152,8 +152,12 @@ extension AppModel {
     /// cancels view loads and clones (removing what they cloned); and writes
     /// the repository list and the worktrees' activity. Running operations
     /// are left to finish.
-    public func prepareForTermination() async {
-        await phone.quit()
+    ///
+    /// - Parameter handsOver: Whether another process goes on with the
+    ///   repositories at once (the menu bar item, or Espalier from it), so
+    ///   the paired iPhones aren't told that the Mac is gone.
+    public func prepareForTermination(handsOver: Bool = false) async {
+        await phone.quit(handsOver: handsOver)
         worktreeActivity.takeWorkForTermination()
         background.stopAll()
         workClock.stop()

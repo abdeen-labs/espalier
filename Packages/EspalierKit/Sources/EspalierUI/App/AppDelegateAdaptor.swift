@@ -1,8 +1,7 @@
 // The app delegate. It starts the rolling log file, launches the app model,
 // opens the main window (not at login), routes URLs and folders opened from
-// outside, reopens the window from the Dock and the menu bar, keeps Espalier
-// running after Command-Q while it's in the menu bar, and runs the quit guard
-// before Espalier quits.
+// outside, reopens the window from the Dock, does what's clicked in the menu
+// bar, and runs the quit guard before Espalier quits.
 
 import AppKit
 import EspalierCore
@@ -36,9 +35,6 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         didSet {
             if let mainWindowContext, mainWindowContext !== oldValue {
                 externalEvents.attach(mainWindowContext)
-                mainWindowContext.windowDidClose = { [weak self] in
-                    self?.mainWindowDidClose()
-                }
                 let waiting = waitingForMainWindow
                 waitingForMainWindow = []
                 for action in waiting {
@@ -66,16 +62,18 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
     /// Set once the user chose to quit, so a second request doesn't ask
     /// again.
     @ObservationIgnored private var isTerminating = false
-    /// Whether Espalier runs with no window open.
-    private(set) var isInBackground = false
-    /// Whether Command-Q hides the app once the main window has closed, so
-    /// the app behind comes forward.
-    @ObservationIgnored private var hidesOnceClosed = false
+    /// Whether logging in opened Espalier, without its window.
+    @ObservationIgnored private var opensWithoutWindow = false
+    /// Whether the menu bar app quits with Espalier, as Quit Espalier in its
+    /// card asks.
+    @ObservationIgnored private var quitsMenuBar = false
     /// What runs once the main window is up.
     @ObservationIgnored private var waitingForMainWindow: [(WindowContext) -> Void] = []
-    /// The menu bar item, once launched.
-    @ObservationIgnored private var menuBarItem: MenuBarItem?
-    @ObservationIgnored private var windowObservers: [any NSObjectProtocol] = []
+    /// The channel to the menu bar app, whose lock Espalier holds while it
+    /// runs.
+    @ObservationIgnored private let menuBarChannel = MenuBarChannel(bundle: .main)
+    /// Keeps the menu bar app current, once launched.
+    @ObservationIgnored private var menuBar: MenuBarCompanion?
     /// Keeps the app's appearance on the theme chosen in Settings, once
     /// launched.
     @ObservationIgnored private var themeApplier: ThemeApplier?
@@ -127,20 +125,35 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
             // the apps that were open would open it a second time.
             NSApp.disableRelaunchOnLogin()
         }
-        observeWindows()
         if isLogin {
-            isInBackground = true
-            DockPresence.update(hasMenuBarItem: PreferenceStore(.standard).getBoolean(PreferenceKey.showsMenuBarItem, false), hasWindow: false)
+            opensWithoutWindow = true
+            if PreferenceStore(.standard).getBoolean(PreferenceKey.showsMenuBarItem, false), MenuBarApp.isInstalled {
+                // The menu bar item is all there is to show.
+                Task {
+                    await MenuBarApp.open()
+                    AppTermination.quit()
+                }
+                return
+            }
         } else {
             requestMainWindow()
         }
         Task {
+            await MenuBarCompanion.takeOver(menuBarChannel)
             do {
                 let launched = try await AppBootstrap.launch(phonePresentation: PhonePresenter())
-                if mainWindowContext == nil, isInBackground {
+                if mainWindowContext == nil, opensWithoutWindow {
                     launched.model.setMainWindowVisible(false)
                 }
-                menuBarItem = MenuBarItem(app: launched.model, delegate: self)
+                menuBar = MenuBarCompanion(
+                    app: launched.model,
+                    channel: menuBarChannel,
+                    perform: { self.perform($0) },
+                    quit: {
+                        self.quitsMenuBar = true
+                        AppTermination.quit()
+                    }
+                )
                 themeApplier = ThemeApplier(preferences: launched.model.preferences, target: NSApplication.shared)
                 lookApplier = LookApplier(preferences: launched.model.preferences)
                 self.launched = launched
@@ -191,17 +204,12 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Clicking the Dock icon with no window open shows the main window,
-    /// and brings it back when it was closed with Espalier still running, or
-    /// hasn't been open since login, whatever other windows are.
+    /// Clicking the Dock icon with no window open shows the main window, and
+    /// so it does when that hasn't been open since login, whatever other
+    /// windows are.
     /// Logging in never opens it.
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if AppEventSource.isLogin(NSAppleEventManager.shared().currentAppleEvent, opensAtLogin: LoginItem.shared.isOn) {
-            return false
-        }
-        // One closed while minimized still counts as minimized.
-        if let context = mainWindowContext, context.isWindowClosed || context.isWindowHidden {
-            context.revealWindow()
             return false
         }
         if !hasVisibleWindows || mainWindowContext == nil {
@@ -213,7 +221,6 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
     /// Brings Espalier and the main window to the front, opening the window
     /// if it hasn't been, then runs `action` in it.
     func showMainWindow(then action: ((WindowContext) -> Void)? = nil) {
-        DockPresence.showIcon()
         // Espalier isn't the active app when its menu bar item is clicked,
         // and `activate()` does nothing unless the active app yields.
         NSApp.activate(ignoringOtherApps: true)
@@ -228,6 +235,16 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         requestMainWindow()
     }
 
+    /// Does what was clicked in the menu bar's card.
+    private func perform(_ request: MenuBarRequest) {
+        switch request {
+        case .open(let repository, let path):
+            showMainWindow { $0.actions.perform(.openWork(WorktreeKey(repositoryID: repository, path: path), place: nil)) }
+        case .showHome:
+            showMainWindow { $0.actions.perform(.showHome) }
+        }
+    }
+
     /// Opens the main window, now or as soon as SwiftUI can.
     private func requestMainWindow() {
         if let openMainWindow {
@@ -237,124 +254,33 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: Running without a window
-
-    /// Follows the app's windows opening and closing.
-    private func observeWindows() {
-        let names = [NSWindow.didBecomeKeyNotification, NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification]
-        windowObservers = names.map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in
-                    self?.updateBackground()
-                }
-            }
-        }
-    }
-
-    /// Whether a window of Espalier's is open: showing, or in the Dock.
-    private var hasOpenWindow: Bool {
-        if let mainWindowContext, mainWindowContext.modals.window != nil, !mainWindowContext.isWindowClosed {
-            return true
-        }
-        return !otherWindows.isEmpty
-    }
-
-    /// The windows open besides the main one: Settings, About, and an
-    /// update's.
-    private var otherWindows: [NSWindow] {
-        NSApp.windows.filter { window in
-            window !== mainWindowContext?.modals.window && !(window is NSPanel) && window.styleMask.contains(.titled)
-                && (window.isVisible || window.isMiniaturized)
-        }
-    }
-
-    /// Brings `isInBackground` and the Dock icon up to date with the open
-    /// windows. While Command-H hides the app its windows don't show, but
-    /// they're still open.
-    func updateBackground() {
-        guard let launched, !NSApp.isHidden else {
-            return
-        }
-        let hasWindow = hasOpenWindow
-        if isInBackground == hasWindow {
-            isInBackground = !hasWindow
-        }
-        DockPresence.update(hasMenuBarItem: launched.model.preferences.showsMenuBarItem, hasWindow: hasWindow)
-    }
-
-    private func mainWindowDidClose() {
-        updateBackground()
-        if hidesOnceClosed {
-            hidesOnceClosed = false
-            NSApp.hide(nil)
-        }
-    }
-
     // MARK: Quitting
-
-    /// Whether Command-Q leaves Espalier running: it's in the menu bar, and
-    /// there's a window to close.
-    var staysAfterQuit: Bool {
-        launched.map { BackgroundRunning.staysOpen($0.model) } == true && !isInBackground
-    }
-
-    /// Command-Q: closes the windows while Espalier is in the menu bar, and
-    /// quits otherwise.
-    func quitFromMenu() {
-        if staysAfterQuit {
-            closeWindows()
-        } else {
-            AppTermination.quit()
-        }
-    }
-
-    /// Closes every window and leaves Espalier running. The main window's
-    /// delegate hides it (`MainWindowDelegateProxy`).
-    private func closeWindows() {
-        for window in otherWindows {
-            window.close()
-        }
-        guard let context = mainWindowContext, let window = context.modals.window, !context.isWindowClosed else {
-            updateBackground()
-            NSApp.hide(nil)
-            return
-        }
-        hidesOnceClosed = true
-        _ = window.delegate?.windowShouldClose?(window)
-    }
 
     /// Closing the main window quits (its delegate asks for termination, so
     /// this guard runs first); if it ever closes another way, quitting
-    /// follows. Espalier stays open without a window while
-    /// `BackgroundRunning` says so, and while it hasn't had its main window
-    /// since login.
+    /// follows. Espalier stays open without a window while it hasn't had its
+    /// main window since login.
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        guard let launched else {
-            return !isInBackground
-        }
-        return mainWindowContext != nil && !BackgroundRunning.staysOpen(launched.model)
+        mainWindowContext != nil || !opensWithoutWindow
     }
 
     /// Asks first when an operation the user started runs or a commit
     /// message would be lost, then stops the app model. Quitting with "Do
     /// not show this message again" on turns
-    /// `confirmQuitWithUnfinishedMessage` off. The Dock's Quit and
-    /// Command-Q in the app switcher do as Command-Q does; the menu bar
-    /// item, logging out, and an update always quit.
+    /// `confirmQuitWithUnfinishedMessage` off. The menu bar item stays,
+    /// unless it asked to quit or the user is logging out.
     public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if !isTerminating, staysAfterQuit, AppEventSource.isDock(NSAppleEventManager.shared().currentAppleEvent) {
-            closeWindows()
-            return .terminateCancel
-        }
         guard let launched else {
             return .terminateNow
         }
+        let isLoggingOut = AppEventSource.isLogout(NSAppleEventManager.shared().currentAppleEvent)
         let preferences = launched.model.preferences
         let alert = isTerminating ? nil : QuitGuard.reasons(launched.model).alert(preferences.numberFormat)
         Task {
             if let alert {
                 let response = await presentQuitAlert(alert)
                 guard response.buttonIndex == 0 else {
+                    quitsMenuBar = false
                     sender.reply(toApplicationShouldTerminate: false)
                     return
                 }
@@ -363,7 +289,11 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             isTerminating = true
-            await launched.terminate()
+            let staysInMenuBar = quitsMenuBar || isLoggingOut ? false : await menuBar?.handOver() ?? false
+            await launched.terminate(handsOver: staysInMenuBar)
+            if quitsMenuBar {
+                MenuBarApp.quit()
+            }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
@@ -378,10 +308,12 @@ public final class EspalierAppDelegate: NSObject, NSApplicationDelegate {
     /// on its own, app-modally.
     private func presentQuitAlert(_ content: AlertContent) async -> AlertResponse {
         if let context = mainWindowContext, let window = context.modals.window, window.isVisible {
-            NSApp.activate()
+            // Forced, as the menu bar's card asks while another app is in
+            // front.
+            NSApp.activate(ignoringOtherApps: true)
             return await context.modals.alert(content)
         }
-        NSApp.activate()
+        NSApp.activate(ignoringOtherApps: true)
         return AppModalAlert.run(content)
     }
 }

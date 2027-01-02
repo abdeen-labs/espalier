@@ -1,53 +1,50 @@
 // Espalier's menu bar item (Settings ▸ Advanced): the peach, and a card under
-// it with the work that's changing and what needs the user.
+// it with the work that's changing and what needs the user. It's the menu bar
+// app's (`MenuBarAppDelegate`).
 
 import AppKit
-import EspalierCore
+import Observation
 import SwiftUI
 
-/// The menu bar item, there while the setting is on.
-@MainActor
+/// The menu bar item.
+@MainActor @Observable
 final class MenuBarItem {
-    private let app: AppModel
-    private weak var delegate: EspalierAppDelegate?
-    private let model: MenuBarModel
-    private var item: NSStatusItem?
-    private var popover: PopoverController?
+    /// What the card shows.
+    var content: MenuBarContent
+    @ObservationIgnored private let willOpen: () -> Void
+    @ObservationIgnored private let didOpen: (Bool) -> Void
+    @ObservationIgnored private let perform: (MenuBarAction) -> Void
+    @ObservationIgnored private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    @ObservationIgnored private var popover: PopoverController?
     /// Closes the card on a click in another app.
-    private var clickMonitor: Any?
+    @ObservationIgnored private var clickMonitor: Any?
     /// How many clicks there had been when one closed the card.
-    private var clicksAtClose: UInt32?
+    @ObservationIgnored private var clicksAtClose: UInt32?
 
-    init(app: AppModel, delegate: EspalierAppDelegate) {
-        self.app = app
-        self.delegate = delegate
-        model = MenuBarModel(app: app)
-        update()
+    var isCardOpen: Bool {
+        popover != nil
     }
 
-    /// Adds or removes the item as the setting changes.
-    private func update() {
-        let isShown = withObservationTracking {
-            app.preferences.showsMenuBarItem
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.update()
-            }
-        }
-        if isShown, item == nil {
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-            item.button?.image = BrandMark.menuBarImage()
-            item.button?.toolTip = "Espalier"
-            item.button?.target = self
-            item.button?.action = #selector(toggle)
-            item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
-            self.item = item
-        } else if !isShown, let item {
-            popover?.close(animated: false)
-            NSStatusBar.system.removeStatusItem(item)
-            self.item = nil
-        }
-        delegate?.updateBackground()
+    /// - Parameters:
+    ///   - willOpen: Called before the card opens.
+    ///   - didOpen: Called with whether the card is open, each time that
+    ///     changes.
+    ///   - perform: Does what was clicked in the card.
+    init(
+        content: MenuBarContent,
+        willOpen: @escaping () -> Void,
+        didOpen: @escaping (Bool) -> Void,
+        perform: @escaping (MenuBarAction) -> Void
+    ) {
+        self.content = content
+        self.willOpen = willOpen
+        self.didOpen = didOpen
+        self.perform = perform
+        item.button?.image = BrandMark.menuBarImage()
+        item.button?.toolTip = "Espalier"
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
     }
 
     @objc private func toggle() {
@@ -59,18 +56,22 @@ final class MenuBarItem {
         // outside before it gets here. That click doesn't open it again.
         let isClosingClick = clicksAtClose == Self.clickCount()
         clicksAtClose = nil
-        guard !isClosingClick, let button = item?.button else {
+        guard !isClosingClick, let button = item.button else {
             return
         }
-        let popover = PopoverController(title: "Espalier") { [app, model, weak self] in
-            MenuBarMenu(app: app, model: model) { action in
-                self?.run(action)
+        willOpen()
+        let popover = PopoverController(title: "Espalier") { [weak self] in
+            if let self {
+                MenuBarMenu(item: self) { [weak self] action in
+                    self?.popover?.close(animated: false)
+                    self?.perform(action)
+                }
             }
         }
         popover.onClose = { [weak self] reason in
             self?.didClose(reason)
         }
-        // It shows over whatever app is active, with Espalier hidden or not.
+        // It shows over whatever app is active, and this one never is.
         popover.panel.canHide = false
         popover.panel.collectionBehavior.insert(.canJoinAllSpaces)
         popover.panel.collectionBehavior.remove(.transient)
@@ -85,6 +86,7 @@ final class MenuBarItem {
         // Escape closes it.
         popover.panel.makeKey()
         button.highlight(true)
+        didOpen(true)
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.popover?.panel.close(reason: .outsideClick)
@@ -97,31 +99,18 @@ final class MenuBarItem {
             clicksAtClose = Self.clickCount()
         }
         popover = nil
-        item?.button?.highlight(false)
+        item.button?.highlight(false)
         if let clickMonitor {
             NSEvent.removeMonitor(clickMonitor)
         }
         clickMonitor = nil
+        didOpen(false)
     }
 
     /// How many times a mouse button has gone down, in any app.
     private static func clickCount() -> UInt32 {
         [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].reduce(0) { count, type in
             count &+ CGEventSource.counterForEventType(.combinedSessionState, eventType: type)
-        }
-    }
-
-    private func run(_ action: MenuBarAction) {
-        popover?.close(animated: false)
-        switch action {
-        case .open(let key):
-            delegate?.showMainWindow { $0.actions.perform(.openWork(key, place: nil)) }
-        case .showHome:
-            delegate?.showMainWindow { $0.actions.perform(.showHome) }
-        case .openEspalier:
-            delegate?.showMainWindow()
-        case .quit:
-            AppTermination.quit()
         }
     }
 }

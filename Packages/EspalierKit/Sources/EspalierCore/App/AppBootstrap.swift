@@ -37,10 +37,14 @@ public enum AppBootstrap {
     ///   - defaults: Where settings, accounts, and endpoint versions are kept.
     ///   - phonePresentation: What the UI makes of the work, for a paired
     ///     iPhone.
+    ///   - isHeadless: Whether it runs with no window (in the menu bar, with
+    ///     Espalier quit): git's questions are dismissed, nothing is
+    ///     notified on the Mac, and no branches are pruned.
     public static func launch(
         bundle: Bundle = .main,
         defaults: UserDefaults = .standard,
-        phonePresentation: any PhonePresentation = PlainPhonePresentation()
+        phonePresentation: any PhonePresentation = PlainPhonePresentation(),
+        isHeadless: Bool = false
     ) async throws -> LaunchedApp {
         // 0. The user's shell environment, when the app didn't start from a
         // terminal: git needs the shell's `PATH` to find tools such as `gpg`
@@ -55,6 +59,9 @@ public enum AppBootstrap {
         let secrets = KeychainSecretStore()
         let directories = AppDirectories.live(bundle: bundle)
         let prompts = PromptCenter()
+        if isHeadless {
+            prompts.responder = { $0.cancelledAnswer }
+        }
         let appVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? espalierVersion
 
         // 2. GitHub. Its responses get an HTTP cache of their own: GitHub's
@@ -135,7 +142,7 @@ public enum AppBootstrap {
             fileWatcher: FSEventsFileWatcher(),
             trash: FileManagerTrash(),
             workspace: NSWorkspaceService(),
-            notifications: UserNotificationCenterPoster(),
+            notifications: isHeadless ? SilentNotificationPoster() : UserNotificationCenterPoster(),
             editors: ExternalEditorLookup(),
             shells: ShellLookup(),
             launcher: ChildProcessLauncher(),
@@ -143,6 +150,7 @@ public enum AppBootstrap {
             aiSession: defaultAIURLSession,
             appVersion: appVersion,
             skew: AppEnvironment.liveSkew,
+            backgroundServices: isHeadless ? .headless : .all,
             phone: .live(bundle: bundle, presentation: phonePresentation)
         )
 
@@ -175,10 +183,10 @@ public final class LaunchedApp {
 
     /// Quits: stops the services and loops, writes the repository list, then
     /// stops the trampoline server. Ask about `model.runningMutations`
-    /// first.
-    public func terminate() async {
+    /// first. `handsOver` is as in `AppModel.prepareForTermination`.
+    public func terminate(handsOver: Bool = false) async {
         activity.stop()
-        await model.prepareForTermination()
+        await model.prepareForTermination(handsOver: handsOver)
         tokenRegistration.cancel()
         await server.stop()
     }

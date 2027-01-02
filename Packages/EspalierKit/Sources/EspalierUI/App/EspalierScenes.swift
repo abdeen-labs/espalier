@@ -46,7 +46,6 @@ public struct EspalierScenes: Scene {
             // With the main window minimized (no window key), the menus act
             // on the main window and bring it back.
             EspalierCommands(updater: delegate.updater, mainWindowContext: { [delegate] in delegate.mainWindowContext })
-            QuitCommand(delegate: delegate)
         }
 
         Settings {
@@ -87,21 +86,6 @@ private struct MainWindowScene: View {
         )
         .onAppear {
             delegate.updater.start()
-        }
-    }
-}
-
-/// Quit Espalier. While Espalier is in the menu bar, it closes the window and
-/// Espalier keeps running.
-private struct QuitCommand: Commands {
-    let delegate: EspalierAppDelegate
-
-    var body: some Commands {
-        CommandGroup(replacing: .appTermination) {
-            Button("Quit Espalier") {
-                delegate.quitFromMenu()
-            }
-            .keyboardShortcut("q")
         }
     }
 }

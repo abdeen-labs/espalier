@@ -1,6 +1,7 @@
 // Which background services start on their own. The app starts all of
-// them; tests start only the ones they check (`AppHarness`), so a fetch or
-// a poll never lands in a test that didn't ask for it.
+// them, and the menu bar app the `headless` ones while Espalier is quit;
+// tests start only the ones they check (`AppHarness`), so a fetch or a poll
+// never lands in a test that didn't ask for it.
 
 /// The background services that start on their own when their conditions
 /// hold (`BackgroundCoordinator`'s table, the notifications poller, and the
@@ -38,4 +39,8 @@ public struct BackgroundServices: OptionSet, Sendable {
     public static let all: BackgroundServices = [
         .fetcher, .pruner, .pullRequests, .notifications, .branchPullRequests, .worktreeActivityAutosave, .workClock,
     ]
+
+    /// What runs in the menu bar while Espalier is quit: what keeps the
+    /// repositories' status current, without deleting branches or notifying.
+    public static let headless: BackgroundServices = all.subtracting([.pruner, .notifications])
 }

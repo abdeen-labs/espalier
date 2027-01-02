@@ -260,6 +260,25 @@ struct PhoneFeedTests {
         await app.prepareForTermination()
     }
 
+    @Test("handing over to another process leaves the iPhone its channel and its Live Activity, which that one goes on with")
+    func handOver() async throws {
+        let (fixture, phone, worktree) = try await started()
+        fixture.relay.setPushKinds([.activityStart, .activity], phone.pairing.channel)
+        await fixture.settle()
+        await fixture.app.prepareForTermination(handsOver: true)
+        #expect(try phone.keptSnapshot()?.absence == nil)
+        #expect(try phone.activities().allSatisfy { $0.event != .end })
+
+        let next = PhoneFixture(relay: fixture.relay, harness: fixture.harness, app: await fixture.harness.loadedApp(), power: fixture.power, input: fixture.input)
+        next.app.setActive(false)
+        await next.settle()
+        #expect(next.app.phone.phones.map(\.name) == fixture.app.phone.phones.map(\.name))
+        try await edit("a.txt", "9\n", in: worktree, next)
+        #expect(try phone.activities().filter { $0.event == .start }.count == 1)
+        await next.app.prepareForTermination()
+        #expect(try phone.keptSnapshot()?.absence == .quit)
+    }
+
     // MARK: Notifications
 
     /// Pairs an iPhone the relay can push to, whose user is away from the

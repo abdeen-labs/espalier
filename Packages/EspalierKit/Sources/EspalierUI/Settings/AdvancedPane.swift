@@ -76,15 +76,14 @@ struct AdvancedForm: View {
     }
 }
 
-/// Whether Espalier is in the menu bar and keeps running there, here and in
-/// Settings ▸ iPhone.
+/// Whether Espalier is in the menu bar, here and in Settings ▸ iPhone.
 struct MenuBarItemRow: View {
     @Bindable var preferences: Preferences
 
     var body: some View {
         SettingsToggleRow(
             "Show Espalier in the menu bar",
-            description: "Keeps Espalier running when you close the window or press \u{2318}Q. Use Quit Espalier in the menu bar to quit completely.",
+            description: "Stays in the menu bar after you quit Espalier. Use Quit Espalier in the menu bar to quit both.",
             isOn: $preferences.showsMenuBarItem
         )
     }

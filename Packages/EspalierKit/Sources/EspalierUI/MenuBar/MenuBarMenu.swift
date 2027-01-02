@@ -13,99 +13,26 @@ enum MenuBarAction {
     case quit
 }
 
-/// The line counts the card shows, kept between openings.
-@MainActor @Observable
-final class MenuBarModel {
-    private(set) var counts: [WorktreeKey: WorkLineCounts] = [:]
-    @ObservationIgnored private let app: AppModel
-
-    init(app: AppModel) {
-        self.app = app
-    }
-
-    /// Counts the lines of the work changing now, one piece at a time,
-    /// until it's cancelled.
-    func loadCounts(_ keys: [WorktreeKey]) async {
-        for piece in app.board.inProgress where keys.contains(piece.id) {
-            let loaded = await app.loadLineCounts(of: piece)
-            guard !Task.isCancelled else {
-                return
-            }
-            counts[piece.id] = loaded
-        }
-    }
-}
-
-/// What the card shows.
-struct MenuBarContent: Equatable {
-    /// The most rows a section shows.
-    static let rowLimit = 5
-
-    var inProgress: [HomeProgressRow]
-    var needsYou: [HomeCard]
-    var isStatusOff = false
-    var isChecking = false
-
-    init(_ home: HomeContent) {
-        inProgress = home.inProgress
-        needsYou = home.cards
-        isStatusOff = home.isStatusOff
-        isChecking = home.checkingCount > 0
-    }
-
-    /// The rows changing now, whose lines are counted.
-    var changing: [WorktreeKey] {
-        inProgress.prefix(Self.rowLimit).compactMap { row in
-            if case .changingNow = row.phase { row.id } else { nil }
-        }
-    }
-}
-
-/// The card, following the app.
+/// The card, following the item's content.
 struct MenuBarMenu: View {
-    let app: AppModel
-    let model: MenuBarModel
+    let item: MenuBarItem
     let perform: (MenuBarAction) -> Void
 
-    /// What the counts are loaded again for: the work changing, and when
-    /// each last changed.
-    private struct Load: Equatable {
-        var keys: [WorktreeKey]
-        var times: [Date?]
-    }
-
     var body: some View {
-        let board = app.board
-        let content = MenuBarContent(HomeContent.make(board: board, branchColor: { _, branch in
-            TrackPalette.color(forBranch: branch, isCurrent: false, isDefault: false)
-        }))
-        let changing = content.changing
-        let times = board.inProgress.filter { changing.contains($0.id) }.map(\.lastChanged)
-        let preferences = app.preferences
-        MenuBarCard(content: content, counts: model.counts, phones: app.phone.phones, perform: perform)
-            .task(id: Load(keys: changing, times: times)) {
-                await model.loadCounts(changing)
-            }
-            .environment(\.numberFormat, preferences.numberFormat)
-            .environment(\.dateTimeFormatting, DateTimeFormatting(
-                preferAbsoluteDates: preferences.preferAbsoluteDates,
-                dateFormat: preferences.dateFormat,
-                timeFormat: preferences.timeFormat
-            ))
+        MenuBarCard(content: item.content, perform: perform)
+            .environment(\.numberFormat, Preferences(store: PreferenceStore(.standard)).numberFormat)
     }
 }
 
 /// The card's drawing.
 struct MenuBarCard: View {
     let content: MenuBarContent
-    let counts: [WorktreeKey: WorkLineCounts]
-    let phones: [PairedPhone]
     var perform: (MenuBarAction) -> Void = { _ in }
     @Environment(\.numberFormat) private var numberFormat
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if content.inProgress.isEmpty, content.needsYou.isEmpty {
+            if content.inProgress.rows.isEmpty, content.needsYou.rows.isEmpty {
                 Text(emptyMessage)
                     .font(Typography.row)
                     .foregroundStyle(.text2)
@@ -113,24 +40,10 @@ struct MenuBarCard: View {
                     .padding(.horizontal, Metrics.MenuBar.rowPadding)
                     .padding(.vertical, Metrics.insetSmall)
             }
-            section("In Progress", content.inProgress) { row in
-                workRow(row.id, title: row.title, owner: row.owner, branch: row.branch) {
-                    if case .changingNow = row.phase {
-                        if let counts = counts[row.id] {
-                            LineCountPills(added: counts.added, deleted: counts.deleted)
-                        }
-                    } else {
-                        status(row.phase.mark, row.phase.title)
-                    }
-                }
-            }
-            section("Needs You", content.needsYou) { card in
-                workRow(card.id, title: card.title, owner: card.owner, branch: card.branch) {
-                    status(card.headline.mark, card.headline.title(numberFormat))
-                }
-            }
+            section("In Progress", content.inProgress)
+            section("Needs You", content.needsYou)
             divider
-            ForEach(phones) { phone in
+            ForEach(content.phones) { phone in
                 HStack(spacing: Metrics.insetSmall) {
                     Image(systemName: "iphone")
                         .frame(width: Metrics.symbolWidth)
@@ -139,7 +52,7 @@ struct MenuBarCard: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer(minLength: Metrics.insetSmall)
-                    Text(phoneStatus(phone))
+                    Text(phone.status)
                         .foregroundStyle(.text3)
                         .lineLimit(1)
                         .layoutPriority(1)
@@ -150,7 +63,7 @@ struct MenuBarCard: View {
                 .frame(height: Metrics.MenuBar.rowHeight)
                 .accessibilityElement(children: .combine)
             }
-            if !phones.isEmpty {
+            if !content.phones.isEmpty {
                 divider
             }
             commandRow("Open Espalier", .openEspalier)
@@ -171,19 +84,18 @@ struct MenuBarCard: View {
     }
 
     @ViewBuilder
-    private func section<Row: Identifiable>(_ title: String, _ rows: [Row], @ViewBuilder row: @escaping (Row) -> some View) -> some View {
-        if !rows.isEmpty {
+    private func section(_ title: String, _ section: MenuBarContent.Section) -> some View {
+        if !section.rows.isEmpty {
             SectionLabel(title)
                 .padding(.horizontal, Metrics.MenuBar.rowPadding)
                 .padding(.top, Metrics.insetSmall)
                 .padding(.bottom, Metrics.grid)
-            ForEach(rows.prefix(MenuBarContent.rowLimit)) { row($0) }
-            let more = rows.count - MenuBarContent.rowLimit
-            if more > 0 {
+            ForEach(section.rows) { workRow($0) }
+            if section.more > 0 {
                 MenuBarRow {
                     perform(.showHome)
                 } label: {
-                    Text("\(formatCount(more, numberFormat)) more")
+                    Text("\(formatCount(section.more, numberFormat)) more")
                         .font(Typography.row)
                         .foregroundStyle(.text2)
                     Spacer(minLength: 0)
@@ -192,26 +104,36 @@ struct MenuBarCard: View {
         }
     }
 
-    private func workRow(
-        _ key: WorktreeKey,
-        title: String,
-        owner: String?,
-        branch: HomeBranchLabel?,
-        @ViewBuilder trailing: () -> some View
-    ) -> some View {
-        let trailing = trailing()
-        return MenuBarRow {
-            perform(.open(key))
+    private func workRow(_ row: MenuBarContent.Row) -> some View {
+        MenuBarRow {
+            perform(.open(row.id))
         } label: {
-            HomeRepositoryTitle(title: title, owner: owner, font: Typography.row.weight(.bold))
-            if let branch {
-                HomeBranchView(branch: branch, size: .small)
+            HomeRepositoryTitle(title: row.title, owner: row.owner, font: Typography.row.weight(.bold))
+            if let branch = row.branch {
+                HomeBranchView(branch: label(branch), size: .small)
             }
             Spacer(minLength: Metrics.grid)
-            trailing
-                .fixedSize()
-                .layoutPriority(1)
+            Group {
+                switch row.status {
+                case .changing(let counts):
+                    if let counts {
+                        LineCountPills(added: counts.added, deleted: counts.deleted)
+                    }
+                case .other(let mark, let title):
+                    status(mark, title)
+                }
+            }
+            .fixedSize()
+            .layoutPriority(1)
         }
+    }
+
+    private func label(_ branch: MenuBarContent.Branch) -> HomeBranchLabel {
+        HomeBranchLabel(
+            text: branch.name,
+            isDetached: branch.isDetached,
+            color: branch.isDetached ? Palette.text3 : TrackPalette.color(forBranch: branch.name, isCurrent: false, isDefault: false)
+        )
     }
 
     private func status(_ mark: WorkMark, _ title: String) -> some View {
@@ -224,14 +146,6 @@ struct MenuBarCard: View {
         }
         .font(Typography.secondary)
         .lineLimit(1)
-    }
-
-    private func phoneStatus(_ phone: PairedPhone) -> String {
-        switch phone.status {
-        case .connected: "Connected"
-        case .away: "Not connected"
-        case .macOffline: "Offline"
-        }
     }
 
     private func commandRow(_ title: String, _ action: MenuBarAction) -> some View {
