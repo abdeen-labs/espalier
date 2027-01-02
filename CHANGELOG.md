@@ -16,6 +16,19 @@ install the update.
      below, so the entries fall under it; then repoint the [Unreleased] link
      and add a compare-link at the bottom. -->
 
+## [1.11.7] - 2027-01-01
+
+### Changed
+
+- Quitting Espalier now quits it, even with "Show Espalier in the menu bar" on. The menu bar item is a separate app that stays after you press ⌘Q or close the window, and keeps its card and your paired iPhones up to date. Use Quit Espalier in the menu bar to quit both.
+- While Espalier is quit and only the menu bar item is running, your Mac shows no Espalier notifications, and merged branches aren't cleaned up until you open Espalier again.
+- With "Open at login" and the menu bar item both on, logging in shows only the menu bar item.
+- Changes and All Work list files in the same order as Git and History, so names starting with a capital letter come first.
+
+### Fixed
+
+- Fixed an unfinished commit message still being there after you quit and reopened Espalier with the menu bar item on.
+
 ## [1.11.6] - 2026-12-29
 
 ### Changed
@@ -514,7 +527,8 @@ All three are off until you turn them on in Settings ▸ Advanced.
 
 The first release.
 
-[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.6...HEAD
+[Unreleased]: https://github.com/abdeen-labs/espalier/compare/v1.11.7...HEAD
+[1.11.7]: https://github.com/abdeen-labs/espalier/compare/v1.11.6...v1.11.7
 [1.11.6]: https://github.com/abdeen-labs/espalier/compare/v1.11.5...v1.11.6
 [1.11.5]: https://github.com/abdeen-labs/espalier/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/abdeen-labs/espalier/compare/v1.11.3...v1.11.4
